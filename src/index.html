@@ -2,13 +2,12 @@
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'" />
     <title>Cat Panial</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <div id="stage">
-      <canvas id="cat" width="16" height="16"></canvas>
-    </div>
+    <canvas id="cat" width="24" height="20"></canvas>
     <script type="module" src="renderer.js"></script>
   </body>
 </html>
