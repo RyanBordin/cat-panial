@@ -1,0 +1,179 @@
+// Configuração do gato, no mesmo arquivo JSON da versão antiga (Electron):
+// %APPDATA%\Cat Panial\cat-panial-config.json. Assim quem atualiza não perde
+// cor, tamanho e energia. Um leitor de JSON mínimo, só para esse objeto raso.
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Config {
+    pub color: String,
+    pub scale: u32,
+    pub climb: bool,
+    pub hide_fullscreen: bool,
+    pub energy: u8,
+    pub lock_display: Option<u64>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            color: "laranja".into(),
+            scale: 4,
+            climb: true,
+            hide_fullscreen: true,
+            energy: 5,
+            lock_display: None,
+        }
+    }
+}
+
+pub const COLORS: [(&str, &str, u32); 5] = [
+    ("laranja", "Laranja", 0xe8893f),
+    ("preto", "Preto", 0x2a2c4e),
+    ("cinza", "Cinza", 0x8c95a3),
+    ("branco", "Branco", 0xfbf7ee),
+    ("creme", "Creme", 0xe7c48e),
+];
+
+pub const SIZES: [(u32, &str); 4] = [(3, "Pequeno"), (4, "Médio"), (5, "Grande"), (6, "Enorme")];
+
+impl Config {
+    pub fn rgb(&self) -> u32 {
+        COLORS
+            .iter()
+            .find(|c| c.0 == self.color)
+            .unwrap_or(&COLORS[0])
+            .2
+    }
+
+    pub fn parse(text: &str) -> Config {
+        let mut c = Config::default();
+        for (k, v) in parse_flat(text) {
+            match (k.as_str(), v) {
+                ("color", Val::Str(s)) if COLORS.iter().any(|c| c.0 == s) => c.color = s,
+                ("scale", Val::Num(n)) if (1.0..=12.0).contains(&n) => c.scale = n as u32,
+                ("climb", Val::Bool(b)) => c.climb = b,
+                ("hideFullscreen", Val::Bool(b)) => c.hide_fullscreen = b,
+                ("energy", Val::Num(n)) if (1.0..=5.0).contains(&n) => c.energy = n as u8,
+                ("lockDisplay", Val::Num(n)) if n >= 0.0 => c.lock_display = Some(n as u64),
+                _ => {}
+            }
+        }
+        c
+    }
+
+    pub fn to_json(&self) -> String {
+        format!(
+            "{{\n  \"color\": \"{}\",\n  \"scale\": {},\n  \"climb\": {},\n  \"hideFullscreen\": {},\n  \"energy\": {},\n  \"lockDisplay\": {}\n}}\n",
+            self.color,
+            self.scale,
+            self.climb,
+            self.hide_fullscreen,
+            self.energy,
+            self.lock_display.map_or("null".to_string(), |v| v.to_string())
+        )
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Val {
+    Str(String),
+    Num(f64),
+    Bool(bool),
+    Other,
+}
+
+/// Lê pares chave/valor de um objeto JSON raso. Ignora o que não entende.
+fn parse_flat(text: &str) -> Vec<(String, Val)> {
+    let mut out = Vec::new();
+    let b: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    let skip_ws = |i: &mut usize| {
+        while *i < b.len()
+            && (b[*i].is_whitespace() || b[*i] == ',' || b[*i] == '{' || b[*i] == '}')
+        {
+            *i += 1;
+        }
+    };
+    let read_str = |i: &mut usize| -> String {
+        let mut s = String::new();
+        *i += 1;
+        while *i < b.len() && b[*i] != '"' {
+            if b[*i] == '\\' && *i + 1 < b.len() {
+                *i += 1;
+            }
+            s.push(b[*i]);
+            *i += 1;
+        }
+        *i += 1;
+        s
+    };
+    loop {
+        skip_ws(&mut i);
+        if i >= b.len() || b[i] != '"' {
+            break;
+        }
+        let key = read_str(&mut i);
+        while i < b.len() && (b[i].is_whitespace() || b[i] == ':') {
+            i += 1;
+        }
+        if i >= b.len() {
+            break;
+        }
+        let val = if b[i] == '"' {
+            Val::Str(read_str(&mut i))
+        } else {
+            let start = i;
+            while i < b.len() && !matches!(b[i], ',' | '}' | '\n' | '\r') {
+                i += 1;
+            }
+            let raw: String = b[start..i].iter().collect();
+            let raw = raw.trim();
+            match raw {
+                "true" => Val::Bool(true),
+                "false" => Val::Bool(false),
+                _ => raw.parse::<f64>().map(Val::Num).unwrap_or(Val::Other),
+            }
+        };
+        out.push((key, val));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn le_o_arquivo_da_versao_antiga() {
+        let c = Config::parse("{\n  \"color\": \"cinza\",\n  \"scale\": 5,\n  \"climb\": false,\n  \"hideFullscreen\": true,\n  \"energy\": 2,\n  \"lockDisplay\": null\n}");
+        assert_eq!(
+            c,
+            Config {
+                color: "cinza".into(),
+                scale: 5,
+                climb: false,
+                hide_fullscreen: true,
+                energy: 2,
+                lock_display: None
+            }
+        );
+    }
+
+    #[test]
+    fn ida_e_volta() {
+        let c = Config {
+            lock_display: Some(123456789),
+            energy: 3,
+            ..Default::default()
+        };
+        assert_eq!(Config::parse(&c.to_json()), c);
+    }
+
+    #[test]
+    fn lixo_vira_padrao() {
+        assert_eq!(Config::parse("nada"), Config::default());
+        assert_eq!(
+            Config::parse("{\"energy\": 99, \"color\": \"roxo\"}"),
+            Config::default()
+        );
+    }
+}
