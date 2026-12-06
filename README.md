@@ -68,6 +68,13 @@ dormir. Com mais de um monitor, ele passa de um para o outro.
   - **4 · Brincalhão**: pula bastante e emenda uns pulos.
   - **5 · Elétrico**: pula de janela em janela sem parar e joga a bolinha
     longe.
+  - Do 3 pra cima ele caça a bolinha: pula em cima dela, pula pro outro lado,
+    dá tapa e repete.
+  - No 4 e no 5 ele também escala a lateral do monitor e anda de ponta-cabeça
+    pelo teto, até se soltar e cair de pé.
+- **Travar neste monitor** (com mais de um monitor): ele fica só no monitor
+  onde está. Se você arrastar ele para o outro, a trava vai junto. Solto, ele
+  passeia pelos dois, mas prefere o monitor onde está o mouse.
 - **Cor** e **Dormir**.
 
 ### Menu da bandeja

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCat, step, grab, release, poke, command, pickJump, ballistic, TUNING } from '../src/cat/brain.js';
-import { buildSurfaces, subtract } from '../src/world/surfaces.js';
+import { buildSurfaces, buildWorld, subtract } from '../src/world/surfaces.js';
 import { createBall, stepBall, grabBall, releaseBall } from '../src/cat/ball.js';
 
 const S = 4;
@@ -359,4 +359,86 @@ test('no nível 1 ele chega na bolinha e se deita junto dela', () => {
     }
   }
   assert.ok(napped);
+});
+
+const left = { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
+const right = { id: 2, bounds: { x: 1920, y: 0, width: 1920, height: 1080 }, workArea: { x: 1920, y: 0, width: 1920, height: 1040 } };
+
+test('as laterais livres dos monitores viram parede; a do meio não', () => {
+  const w = buildWorld([left, right], []);
+  const [a, b] = w.screens;
+  assert.deepEqual([a.edgeL, a.edgeR, b.edgeL, b.edgeR], [true, false, false, true]);
+  const lk = buildWorld([left, right], [], { lockId: 2 });
+  assert.deepEqual([lk.screens.length, lk.screens[0].edgeL, lk.bounds.x1], [1, true, 1920]);
+});
+
+test('no nível 5 ele escala a lateral do monitor e anda de ponta-cabeça no teto', () => {
+  const w = buildWorld([display], []);
+  const seen = new Set();
+  for (let k = 0; k < 3 && !seen.has('ceiling'); k += 1) {
+    const cat = createCat({ x: 960, y: 1040, scale: S });
+    cat.energy = 5;
+    for (let i = 0; i < 60 * 300; i += 1) {
+      step(cat, 1 / 60, w);
+      seen.add(cat.st);
+      if (cat.st === 'ceiling') assert.equal(cat.y, 0);
+    }
+  }
+  assert.ok(seen.has('ceiling'));
+});
+
+test('nos níveis 1 a 3 ele não sobe pela lateral do monitor', () => {
+  const w = buildWorld([display], []);
+  for (const energy of [1, 2, 3]) {
+    const cat = createCat({ x: 960, y: 1040, scale: S });
+    cat.energy = energy;
+    for (let i = 0; i < 60 * 200; i += 1) {
+      step(cat, 1 / 60, w);
+      assert.notEqual(cat.st, 'ceiling');
+    }
+  }
+});
+
+test('travado num monitor, ele nunca sai dele', () => {
+  const w = buildWorld([left, right], [], { lockId: 1 });
+  const cat = createCat({ x: 1800, y: 1040, scale: S });
+  cat.energy = 5;
+  for (let i = 0; i < 60 * 300; i += 1) {
+    step(cat, 1 / 60, w);
+    assert.ok(cat.x <= 1920, `saiu para ${cat.x}`);
+  }
+});
+
+test('solto, ele vai para o monitor onde está o mouse', () => {
+  const w = buildWorld([left, right], [], { cursor: { x: 2800, y: 500 } });
+  const cat = createCat({ x: 300, y: 1040, scale: S });
+  let onRight = 0;
+  for (let i = 0; i < 60 * 300; i += 1) {
+    step(cat, 1 / 60, w);
+    if (i > 60 * 60 && cat.x > 1920) onRight += 1;
+  }
+  assert.ok(onRight > 60 * 200, `ficou ${onRight / 60}s no monitor do mouse`);
+});
+
+test('a partir do nível 3 ele caça a bolinha pulando dos dois lados dela', () => {
+  const w = buildWorld([display], []);
+  const cat = createCat({ x: 600, y: 1040, scale: S });
+  cat.energy = 3;
+  run(cat, w, 1);
+  const b = createBall({ x: 800, y: 1040, scale: S });
+  b.st = 'roll';
+  b.key = 'ground:1';
+  command(cat, 'ball');
+  const sides = new Set();
+  let hops = 0;
+  let prev = cat.st;
+  for (let i = 0; i < 60 * 60; i += 1) {
+    stepBall(b, 1 / 60, w);
+    step(cat, 1 / 60, { ...w, ball: b });
+    if (cat.st === 'air' && prev !== 'air') hops += 1;
+    if (cat.st === 'sit' && Math.abs(cat.x - b.x) < 20 * S) sides.add(Math.sign(cat.x - b.x));
+    prev = cat.st;
+  }
+  assert.ok(hops > 10, `só ${hops} pulos`);
+  assert.ok(sides.has(1) && sides.has(-1), 'não rodeou a bolinha');
 });

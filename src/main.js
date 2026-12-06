@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createCat, step, pose, grab, release, poke, command, TUNING, ENERGY } from './cat/brain.js';
 import { BALL, createBall, stepBall, grabBall, releaseBall } from './cat/ball.js';
 import { CW, CH, anchor, pixels } from './cat/layout.js';
-import { buildSurfaces } from './world/surfaces.js';
+import { buildWorld } from './world/surfaces.js';
 import { createWin32Lister } from './world/win32.js';
 import { createX11Lister } from './world/x11.js';
 
@@ -29,7 +29,7 @@ const SIZES = [
   { scale: 5, label: 'Grande' },
   { scale: 6, label: 'Enorme' },
 ];
-const DEFAULTS = { color: 'laranja', scale: 4, climb: true, hideFullscreen: true, energy: 5 };
+const DEFAULTS = { color: 'laranja', scale: 4, climb: true, hideFullscreen: true, energy: 5, lockDisplay: null };
 
 let win = null;
 let tray = null;
@@ -118,20 +118,13 @@ function displayAt(x, y) {
 
 function worldFor(c) {
   const S = c.scale;
-  // O mundo é a área de todos os monitores juntos, para ele passar de um
-  // para o outro.
-  const x1 = Math.min(...displays.map((d) => d.bounds.x));
-  const x2 = Math.max(...displays.map((d) => d.bounds.x + d.bounds.width));
-  const top = Math.min(...displays.map((d) => d.workArea.y));
-  const bottom = Math.max(...displays.map((d) => d.workArea.y + d.workArea.height));
-  return {
-    surfaces: buildSurfaces(displays, config.climb ? windowRects : [], {
-      minWidth: 2 * TUNING.edgeMargin * S + 4 * S,
-      headroom: TUNING.headroom * S,
-    }),
-    bounds: { x1, x2, top, bottom },
+  const lockId = displays.some((d) => d.id === config.lockDisplay) ? config.lockDisplay : null;
+  return buildWorld(displays, config.climb ? windowRects : [], {
+    lockId,
     cursor: screen.getCursorScreenPoint(),
-  };
+    minWidth: 2 * TUNING.edgeMargin * S + 4 * S,
+    headroom: TUNING.headroom * S,
+  });
 }
 
 // --- Janela do gato ----------------------------------------------------------
@@ -312,6 +305,30 @@ function energyMenu() {
   }));
 }
 
+function lockMenuItem() {
+  return {
+    label: 'Travar neste monitor',
+    type: 'checkbox',
+    checked: config.lockDisplay != null,
+    visible: displays.length > 1,
+    click: (item) => {
+      config.lockDisplay = item.checked ? displayAt(cat.x, cat.y - 4).id : null;
+      saveConfig();
+      refreshTray();
+    },
+  };
+}
+
+// Travado e solto em outro monitor pela mão do dono: a trava vai junto.
+function followLock() {
+  if (config.lockDisplay == null) return;
+  const id = displayAt(cat.x, cat.y - 4).id;
+  if (id !== config.lockDisplay) {
+    config.lockDisplay = id;
+    saveConfig();
+  }
+}
+
 function ballMenuItem() {
   return ball
     ? { label: 'Guardar a bolinha', click: stopBall }
@@ -322,6 +339,7 @@ function popupMenu(owner) {
   const menu = Menu.buildFromTemplate([
     ballMenuItem(),
     { label: 'Energia', submenu: energyMenu() },
+    lockMenuItem(),
     { label: 'Cor', submenu: colorMenu() },
     { label: 'Dormir', click: () => command(cat, 'sleep') },
   ]);
@@ -435,8 +453,10 @@ ipcMain.on('release', (e) => {
     ballPressed = false;
     return;
   }
-  if (cat.hold) release(cat);
-  else if (pressed) poke(cat);
+  if (cat.hold) {
+    release(cat);
+    followLock();
+  } else if (pressed) poke(cat);
   pressed = null;
 });
 
@@ -447,7 +467,8 @@ function callCat() {
   const d = displayAt(c.x, c.y);
   pressed = null;
   if (cat.hold) release(cat);
-  Object.assign(cat, { x: c.x, y: d.workArea.y + 10, vx: 0, vy: 0, st: 'air', surfKey: null, target: null });
+  Object.assign(cat, { x: c.x, y: d.workArea.y + 10, vx: 0, vy: 0, st: 'air', surfKey: null, target: null, wall: null, ceil: null });
+  followLock();
 }
 
 function buildTrayMenu() {
@@ -460,6 +481,7 @@ function buildTrayMenu() {
     { label: 'Chamar o gato até o mouse', click: callCat },
     { type: 'separator' },
     { label: 'Energia', submenu: energyMenu() },
+    lockMenuItem(),
     {
       label: 'Cor',
       submenu: colorMenu(),
