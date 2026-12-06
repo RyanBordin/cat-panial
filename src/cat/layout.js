@@ -17,6 +17,13 @@ for (const [name, rows] of Object.entries(FRAMES)) {
   parsed[name] = { w, h: rows.length, px };
 }
 
+// Escalando: o quadro de andar deitado de lado, com as patas na parede
+// (à direita do gato quando face = 1) e a cabeça para cima.
+for (let k = 1; k <= 4; k += 1) {
+  const f = parsed[`walk${k}`];
+  parsed[`climb${k}`] = { w: f.h, h: f.w, px: f.px.map(([x, y]) => [y, f.w - 1 - x]) };
+}
+
 const tailTip = (() => {
   const f = parsed.hang;
   const last = f.px.filter(([, y]) => y === f.h - 1);
@@ -43,6 +50,12 @@ export function anchor(p) {
 export function pixels(p) {
   const f = parsed[p.frame] || parsed.sit_a;
   const out = [];
+  if (p.mode === 'climb') {
+    // A parede fica na coluna CENTER (lado direito quando face = 1).
+    const base = CH - 1 - f.h;
+    for (const [x, y] of f.px) out.push([p.face > 0 ? CENTER - f.w + x : CENTER + (f.w - 1 - x), base + y]);
+    return out;
+  }
   if (p.mode === 'scruff' || p.mode === 'tail') {
     const top = p.mode === 'scruff' ? 5 - HANG_SCRUFF_ROW : 1;
     for (const [x, y] of f.px) {

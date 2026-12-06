@@ -3,7 +3,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createCat, step, pose, grab, release, poke, command, TUNING } from './cat/brain.js';
-import { CW, CH, anchor } from './cat/layout.js';
+import { CW, CH, anchor, pixels } from './cat/layout.js';
 import { buildSurfaces } from './world/surfaces.js';
 import { createWin32Lister } from './world/win32.js';
 import { createX11Lister } from './world/x11.js';
@@ -185,6 +185,28 @@ function createWindow() {
   });
 }
 
+// O mouse está em cima de um pixel do gato (com 1 pixel de folga)? Feito
+// aqui, a cada quadro, porque o gato se mexe embaixo de um mouse parado e aí
+// a página não recebe evento nenhum para saber.
+function cursorOverCat(cursor) {
+  if (!win || !win.isVisible()) return false;
+  const b = win.getBounds();
+  const S = config.scale;
+  const lx = Math.floor((cursor.x - b.x) / S);
+  const ly = Math.floor((cursor.y - b.y) / S);
+  if (lx < -1 || ly < -1 || lx > CW || ly > CH) return false;
+  return pixels(pose(cat)).some(([x, y]) => Math.abs(x - lx) <= 1 && Math.abs(y - ly) <= 1);
+}
+
+// O Windows deixa outra janela "sempre no topo" (barra de tarefas, menu
+// Iniciar, alguns apps) passar na frente. De tempos em tempos o gato volta
+// para cima de tudo, sem roubar o foco.
+function keepOnTop() {
+  if (!win || win.isDestroyed() || !win.isVisible()) return;
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.moveTop();
+}
+
 function placeWindow() {
   if (!win || win.isDestroyed()) return;
   const S = config.scale;
@@ -228,6 +250,7 @@ function tick() {
   const world = worldFor(cat);
   step(cat, dt, world);
   placeWindow();
+  if (!pressed && !cat.hold) setIgnoreMouse(!cursorOverCat(cursor));
   if (process.env.CAT_PANIAL_DEBUG && now - (tick.lastLog || 0) > 1000) {
     tick.lastLog = now;
     console.log('DEBUG', cat.st, cat.surfKey, Math.round(cat.x), Math.round(cat.y), world.surfaces.length);
@@ -235,8 +258,6 @@ function tick() {
 }
 
 // --- IPC ---------------------------------------------------------------------
-
-ipcMain.on('hover', (_e, over) => setIgnoreMouse(!over));
 
 ipcMain.on('grab', (_e, { lx }) => {
   const cursor = screen.getCursorScreenPoint();
@@ -372,6 +393,7 @@ if (!app.requestSingleInstanceLock()) {
       polling = false;
     }, pollMs);
     setInterval(tick, TICK_MS);
+    setInterval(keepOnTop, 1000);
 
     if (process.env.CAT_PANIAL_SMOKE) {
       // Usado em teste automatizado: roda alguns segundos e sai.

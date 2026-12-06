@@ -25,6 +25,9 @@ export function subtract(a, b, cuts) {
  *   primeira é a que está na frente), já em DIP.
  * Devolve [{ key, kind, ox, x1, x2, y }]; `ox` é a borda esquerda da dona
  * (janela ou monitor), usada para o gato acompanhar quando ela se move.
+ * Nas janelas vêm também as laterais, para ele escalar: `wx1`/`wx2` (bordas
+ * esquerda e direita), `wy2` (base) e `cornerL`/`cornerR` (o canto de cima
+ * daquele lado está à vista, então dá para chegar no topo por ali).
  */
 export function buildSurfaces(displays, windows, { minWidth = 40, headroom = 40 } = {}) {
   const out = [];
@@ -51,7 +54,20 @@ export function buildSurfaces(displays, windows, { minWidth = 40, headroom = 40 
     const x1 = Math.max(w.x, wa.x);
     const x2 = Math.min(w.x + w.width, wa.x + wa.width);
     for (const [p1, p2] of subtract(x1, x2, cuts)) {
-      if (p2 - p1 >= minWidth) out.push({ key: `win:${w.key}`, kind: 'window', ox: w.x, x1: p1, x2: p2, y });
+      if (p2 - p1 < minWidth) continue;
+      out.push({
+        key: `win:${w.key}`,
+        kind: 'window',
+        ox: w.x,
+        x1: p1,
+        x2: p2,
+        y,
+        wx1: w.x,
+        wx2: w.x + w.width,
+        wy2: w.y + w.height,
+        cornerL: p1 === w.x,
+        cornerR: p2 === w.x + w.width,
+      });
     }
   });
   return out;

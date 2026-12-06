@@ -156,3 +156,63 @@ test('vive dez minutos sem sair da tela nem travar', () => {
   }
   for (const st of ['sit', 'move', 'air', 'land']) assert.ok(seen.has(st), `nunca entrou em ${st}`);
 });
+
+test('a lateral visível de uma janela alta vira caminho para escalar', () => {
+  const s = buildSurfaces([display], [{ key: 't', x: 600, y: 200, width: 500, height: 840 }]);
+  const top = s.find((x) => x.key === 'win:t');
+  assert.equal(top.cornerL, true);
+  assert.equal(top.cornerR, true);
+  assert.equal(top.wy2, 1040);
+});
+
+function climbTo(windows, startX) {
+  const w = world(windows);
+  for (let tries = 0; tries < 40; tries += 1) {
+    const cat = createCat({ x: startX, y: 1040, scale: S });
+    run(cat, w, 0.5);
+    const cur = w.surfaces.find((s) => s.kind === 'ground');
+    let j = null;
+    for (let k = 0; k < 50 && !(j && j.climb); k += 1) j = pickJump(cat, cur, w.surfaces, bounds);
+    if (!j || !j.climb) continue;
+    cat.target = j;
+    cat.st = 'move';
+    cat.t = 0;
+    const seen = new Set();
+    for (let i = 0; i < 60 * 40 && cat.surfKey !== j.climb.key; i += 1) {
+      step(cat, 1 / 60, w);
+      seen.add(cat.st);
+    }
+    return { cat, seen, key: j.climb.key };
+  }
+  return null;
+}
+
+test('sozinho, ele escala a lateral de uma janela alta e chega no topo', () => {
+  const r = climbTo([{ key: 't', x: 600, y: 200, width: 500, height: 840 }], 300);
+  assert.ok(r, 'não achou escalada');
+  assert.ok(r.seen.has('climb'));
+  assert.equal(r.cat.surfKey, 'win:t');
+  assert.equal(r.cat.y, 200);
+});
+
+test('numa janela que não encosta no chão, ele pula, agarra na base e sobe', () => {
+  const r = climbTo([{ key: 'f', x: 600, y: 250, width: 500, height: 650 }], 300);
+  assert.ok(r, 'não achou escalada');
+  assert.ok(r.seen.has('climb'));
+  assert.equal(r.cat.surfKey, 'win:f');
+  assert.equal(r.cat.y, 250);
+});
+
+test('sem mexer em nada, em alguns minutos ele chega no topo de janelas altas', () => {
+  const cat = createCat({ x: 100, y: 1040, scale: S });
+  const w = world([
+    { key: 'a', x: 300, y: 150, width: 600, height: 890 },
+    { key: 'b', x: 1100, y: 300, width: 600, height: 600 },
+  ]);
+  const visited = new Set();
+  for (let i = 0; i < 60 * 600; i += 1) {
+    step(cat, 1 / 60, w);
+    if (cat.surfKey) visited.add(cat.surfKey);
+  }
+  assert.ok(visited.has('win:a') || visited.has('win:b'), [...visited].join());
+});
