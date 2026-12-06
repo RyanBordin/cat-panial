@@ -37,3 +37,4 @@ strip = true
 [build-dependencies]
 embed-resource = "2"
 png = "0.17"
+roxmltree = "0.20"

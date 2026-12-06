@@ -213,6 +213,33 @@ npm run medir -- 30 native/target/release/cat-panial.exe
 Por enquanto a versão nativa é só para Windows; no Linux continua a versão
 Electron.
 
+## A casinha do gato
+
+Abrindo o exe, abre a casinha: uma janela com um cômodo em pixel art e o gato
+vivendo lá dentro (anda, senta, se lambe, deita e dorme na caminha). Dentro de
+casa ele não sai sozinho.
+
+- **Soltar no PC:** pegue o gato com o mouse e solte fora da janela. Ele vira o
+  gatinho da tela de sempre, e aí dá para minimizar ou fechar a casinha.
+- **Guardar em casa:** arraste o gato do PC e solte em cima da casinha.
+- **Abrir o exe de novo** reabre a casinha (não abre um segundo gato).
+- Fechar a casinha com o gato dentro fecha o jogo. Abrindo junto com o
+  Windows (`--pc`), o gato vai direto para a tela.
+
+Os cômodos são feitos no [Tiled](https://www.mapeditor.org) e ficam em
+`pixelartpack/mapas/*.tmx`, junto com as folhas de pixel art compradas, fora do
+Git (como `cats_clipart`). O `build.rs` lê os mapas e põe tudo dentro do exe:
+- camadas de blocos de 16 px: blocos com a propriedade `solido` (em
+  `piso.tsx`) são parede, e o gato não pisa neles;
+- objetos de tipo `parede` e `tapete` vão para o fundo; os de tipo `chao` são
+  móveis, desenhados na frente ou atrás do gato conforme a profundidade, e a
+  parte de baixo deles (o "pé", ou a propriedade `pe` em pixels) é sólida;
+- o objeto chamado `caminha` é onde ele dorme, e o ponto `entrada` é onde ele
+  aparece.
+
+Outra pasta de mapas: `CAT_PANIAL_MAPAS=caminho`. Sem os mapas ou sem o
+pacote de gatos, o exe funciona como antes, sem a casinha.
+
 ## Estrutura do projeto
 
 ```
