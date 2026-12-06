@@ -8,6 +8,7 @@ pub mod brain;
 pub mod config;
 pub mod frames;
 pub mod layout;
+pub mod pack;
 pub mod rng;
 pub mod world;
 

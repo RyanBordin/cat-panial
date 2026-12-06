@@ -187,6 +187,10 @@ pub enum St {
     Stretch,
     /// Em pé nas patas de trás, tentando pegar a bolinha na mão do dono.
     Beg,
+    /// Sentadinho se limpando: patinha na boca, lambe, lambe.
+    Groom,
+    /// Deitado esparramado de lado, mexendo o rabo.
+    Sprawl,
 }
 
 impl St {
@@ -1072,6 +1076,10 @@ const CARRY_AROUND: f64 = 0.025;
 /// No Automático, quando o dono para: chance de, em vez de dormir, levar a
 /// bolinha lá pro alto e ficar de esfinge ao lado dela.
 const REST_AWAY: f64 = 0.4;
+/// Descansando: chance de deitar esparramado em vez de esfinge.
+const SPRAWL: f64 = 0.45;
+/// A cada decisão (sem nada pra fazer), chance de parar e se limpar.
+const GROOM: f64 = 0.1;
 /// Deitado em cima de uma janela: chance de deixar o rabo pendurado na frente.
 const TAIL_DOWN: f64 = 0.5;
 
@@ -1387,9 +1395,19 @@ fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
     if !spree && sleepy {
         return lie_down(cat, true);
     }
-    // Às vezes só deita um pouco para descansar, sem dormir.
+    // Às vezes só deita um pouco para descansar, sem dormir: de esfinge ou
+    // esparramado.
     if !spree && chance(e.rest) {
+        if chance(SPRAWL) {
+            cat.target = None;
+            return cat.go(St::Sprawl, rnd_range(5.0, 12.0));
+        }
         return lie_down(cat, false);
+    }
+    // E de vez em quando para e se limpa.
+    if !spree && chance(GROOM) {
+        cat.target = None;
+        return cat.go(St::Groom, rnd_range(2.5, 4.5));
     }
     if !spree && r < e.play {
         cat.play = rnd_range(3.0, 7.0).floor() as i32;
@@ -2056,6 +2074,36 @@ fn step_inner(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>
             cat.frame = "loaf";
             if cat.t > cat.dur {
                 cat.go(St::Stretch, 1.0);
+            }
+        }
+        St::Groom | St::Sprawl => {
+            // Bolinha voando ou na mão de alguém: para e presta atenção.
+            if ball.as_deref().map_or(false, |b| {
+                b.hold.is_some() || (b.st == BallSt::Air && !b.gentle)
+            }) {
+                cat.go(St::Sit, 0.2);
+                return;
+            }
+            let left = cat.dur - cat.t;
+            cat.frame = if cat.st == St::Groom {
+                if cat.t < 0.3 || left < 0.3 {
+                    "groom1"
+                } else if (cat.t * 3.0).floor() as i64 % 2 == 0 {
+                    "groom2"
+                } else {
+                    "groom3"
+                }
+            } else if cat.t < 0.15 || left < 0.15 {
+                "lie1"
+            } else if cat.t < 0.3 || left < 0.3 {
+                "lie2"
+            } else if (cat.t * 0.9).floor() as i64 % 4 == 3 {
+                "lie4"
+            } else {
+                "lie3"
+            };
+            if cat.t > cat.dur {
+                cat.go(St::Sit, rnd_range(1.0, 2.5));
             }
         }
         St::Stretch => {

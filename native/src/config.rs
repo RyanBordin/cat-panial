@@ -12,6 +12,8 @@ pub struct Config {
     /// Energia Automática: acompanha o uso do computador (padrão).
     pub energy_auto: bool,
     pub lock_display: Option<u64>,
+    /// "simples" (os quadros de '#') ou "detalhada" (o pacote de gatos).
+    pub skin: String,
 }
 
 impl Default for Config {
@@ -24,17 +26,25 @@ impl Default for Config {
             energy: 5,
             energy_auto: true,
             lock_display: None,
+            skin: "detalhada".into(),
         }
     }
 }
 
-pub const COLORS: [(&str, &str, u32); 5] = [
+/// Pelagens: id, nome no menu e a cor na skin simples. Todas existem nas
+/// duas skins.
+pub const COLORS: [(&str, &str, u32); 8] = [
     ("laranja", "Laranja", 0xe8893f),
-    ("preto", "Preto", 0x2a2c4e),
     ("cinza", "Cinza", 0x8c95a3),
+    ("preto", "Preto", 0x2a2c4e),
     ("branco", "Branco", 0xfbf7ee),
+    ("tricolor", "Tricolor", 0xfbf7ee),
+    ("amarelo", "Amarelo", 0xf2b84b),
+    ("roxo", "Roxo", 0xa06ad8),
     ("creme", "Creme", 0xe7c48e),
 ];
+
+pub const SKINS: [(&str, &str); 2] = [("simples", "Simples"), ("detalhada", "Detalhada")];
 
 pub const SIZES: [(u32, &str); 4] = [(3, "Pequeno"), (4, "Médio"), (5, "Grande"), (6, "Enorme")];
 
@@ -45,6 +55,16 @@ impl Config {
             .find(|c| c.0 == self.color)
             .unwrap_or(&COLORS[0])
             .2
+    }
+
+    /// Paleta da skin simples: fundo e as duas manchas (só a tricolor tem).
+    pub fn simple_pal(&self) -> [u32; 3] {
+        if self.color == "tricolor" {
+            [0xfbf7ee, 0x2e2a2c, 0xb5652a]
+        } else {
+            let c = self.rgb();
+            [c, c, c]
+        }
     }
 
     pub fn parse(text: &str) -> Config {
@@ -58,6 +78,7 @@ impl Config {
                 ("energy", Val::Num(n)) if (1.0..=5.0).contains(&n) => c.energy = n as u8,
                 ("energyAuto", Val::Bool(b)) => c.energy_auto = b,
                 ("lockDisplay", Val::Num(n)) if n >= 0.0 => c.lock_display = Some(n as u64),
+                ("skin", Val::Str(s)) if SKINS.iter().any(|k| k.0 == s) => c.skin = s,
                 _ => {}
             }
         }
@@ -66,14 +87,15 @@ impl Config {
 
     pub fn to_json(&self) -> String {
         format!(
-            "{{\n  \"color\": \"{}\",\n  \"scale\": {},\n  \"climb\": {},\n  \"hideFullscreen\": {},\n  \"energy\": {},\n  \"energyAuto\": {},\n  \"lockDisplay\": {}\n}}\n",
+            "{{\n  \"color\": \"{}\",\n  \"scale\": {},\n  \"climb\": {},\n  \"hideFullscreen\": {},\n  \"energy\": {},\n  \"energyAuto\": {},\n  \"lockDisplay\": {},\n  \"skin\": \"{}\"\n}}\n",
             self.color,
             self.scale,
             self.climb,
             self.hide_fullscreen,
             self.energy,
             self.energy_auto,
-            self.lock_display.map_or("null".to_string(), |v| v.to_string())
+            self.lock_display.map_or("null".to_string(), |v| v.to_string()),
+            self.skin
         )
     }
 }
@@ -159,7 +181,8 @@ mod tests {
                 hide_fullscreen: true,
                 energy: 2,
                 energy_auto: true,
-                lock_display: None
+                lock_display: None,
+                skin: "detalhada".into(),
             }
         );
     }
@@ -170,6 +193,8 @@ mod tests {
             lock_display: Some(123456789),
             energy: 3,
             energy_auto: false,
+            skin: "simples".into(),
+            color: "tricolor".into(),
             ..Default::default()
         };
         assert_eq!(Config::parse(&c.to_json()), c);
@@ -179,7 +204,7 @@ mod tests {
     fn lixo_vira_padrao() {
         assert_eq!(Config::parse("nada"), Config::default());
         assert_eq!(
-            Config::parse("{\"energy\": 99, \"color\": \"roxo\"}"),
+            Config::parse("{\"energy\": 99, \"color\": \"verde\", \"skin\": \"enorme\"}"),
             Config::default()
         );
     }
