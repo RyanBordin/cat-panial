@@ -35,7 +35,7 @@ fn gato_vive_na_casinha() {
     let dump = std::env::var("CASA_DUMP").ok();
     let (mut px, mut py) = (h.cat.x, h.cat.y);
     for i in 0..(20 * 60 * 5) {
-        h.step(0.05);
+        h.step(0.05, &casa::Input::default());
         walked += ((h.cat.x - px).powi(2) + (h.cat.y - py).powi(2)).sqrt();
         px = h.cat.x;
         py = h.cat.y;
@@ -65,4 +65,64 @@ fn gato_vive_na_casinha() {
     }
     assert!(walked > 200.0, "andou só {walked}");
     assert!(slept, "não dormiu na caminha em 5 minutos");
+}
+
+#[test]
+fn jogador_controla_o_gato() {
+    if !casa::available() {
+        return;
+    }
+    let mut h = House::new().unwrap();
+    h.set_manual(true);
+    let r = |h: &House| {
+        let c = ((h.cat.x as i32) / CELL, (h.cat.y as i32) / CELL);
+        h.room.free[(c.1 * h.room.gw + c.0) as usize]
+    };
+    // Parado, não sai do lugar sozinho.
+    let (x0, y0) = (h.cat.x, h.cat.y);
+    h.step(20.0, &casa::Input::default());
+    assert_eq!((h.cat.x, h.cat.y), (x0, y0));
+    // Segurando para a direita e para cima: anda, sem atravessar nada.
+    for _ in 0..200 {
+        h.step(
+            0.02,
+            &casa::Input {
+                dx: 1.0,
+                dy: -0.5,
+                run: true,
+                action: false,
+            },
+        );
+        assert!(
+            r(&h)
+                || h.room
+                    .open_at(h.cat.x.round() as i32, h.cat.y.round() as i32)
+        );
+    }
+    assert!(h.cat.x > x0 + 20.0, "não andou: {} -> {}", x0, h.cat.x);
+    assert_eq!(h.cat.face, 1);
+    // Vai até a caminha clicando, e o botão de ação deita nela.
+    let (bx, by) = h.room.bed_spot().unwrap();
+    h.cat.walk_to(&h.room, bx, by + 6.0);
+    for _ in 0..600 {
+        h.step(0.05, &casa::Input::default());
+    }
+    h.step(
+        0.02,
+        &casa::Input {
+            action: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(h.cat.act, casa::Act::Sleep);
+    assert_eq!((h.cat.x, h.cat.y), (bx, by));
+    // Andar de novo tira ele da caminha.
+    h.step(
+        0.3,
+        &casa::Input {
+            dx: -1.0,
+            ..Default::default()
+        },
+    );
+    assert!(h.cat.moving);
 }

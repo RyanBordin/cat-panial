@@ -136,7 +136,7 @@ impl Room {
     }
 
     /// Os pés do gato cabem em (x, y)? O corpo tem uns 10 px de largura.
-    fn open_at(&self, x: i32, y: i32) -> bool {
+    pub fn open_at(&self, x: i32, y: i32) -> bool {
         const HALF: i32 = 5;
         if x < HALF + 1 || x >= self.data.w - HALF - 1 || y >= self.data.h - 1 {
             return false;
@@ -334,9 +334,27 @@ pub struct Cat {
     pub clock: f64,
     /// Indo para a caminha (para deitar em cima dela no fim).
     pub to_bed: bool,
+    /// Andando pelo controle do jogador neste quadro (e correndo).
+    pub moving: bool,
+    pub running: bool,
+    /// Parado sem comando há quanto tempo (no modo controle).
+    pub still: f64,
+}
+
+/// Comandos do jogador num quadro: direção (-1 a 1 em cada eixo), correr, e
+/// o botão de ação (só no quadro em que foi apertado).
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Input {
+    pub dx: f64,
+    pub dy: f64,
+    pub run: bool,
+    pub action: bool,
 }
 
 const WALK_SPEED: f64 = 30.0;
+/// Controlado pelo jogador: andando e correndo (pixels do mapa por segundo).
+const PLAYER_WALK: f64 = 42.0;
+const PLAYER_RUN: f64 = 80.0;
 
 impl Cat {
     pub fn new(room: &Room) -> Cat {
@@ -356,6 +374,9 @@ impl Cat {
             left: 1.5,
             clock: 0.0,
             to_bed: false,
+            moving: false,
+            running: false,
+            still: 0.0,
         }
     }
 
@@ -429,8 +450,103 @@ impl Cat {
         self.rest(a, rnd_range(3.0, 7.0));
     }
 
+    /// Sai da caminha pela beira (antes de andar para outro lugar).
+    fn leave_bed(&mut self, room: &Room) {
+        if self.to_bed && !self.walking() {
+            if let Some(c) = room.nearest_free(self.x, self.y) {
+                let (x, y) = Room::center(c);
+                self.x = x;
+                self.y = y;
+            }
+        }
+        self.to_bed = false;
+    }
+
+    /// Manda o gato andar até (x, y) do mapa e sentar lá.
+    pub fn walk_to(&mut self, room: &Room, x: f64, y: f64) {
+        self.leave_bed(room);
+        if let Some(c) = room.nearest_free(x, y) {
+            if self.go(room, c, Act::Sit) {
+                self.still = 0.0;
+            }
+        }
+    }
+
+    /// Um passo no modo controle: o jogador manda, o gato não decide nada
+    /// sozinho (só descansa se ficar muito tempo parado).
+    pub fn step_player(&mut self, room: &Room, inp: &Input, dt: f64) {
+        self.clock += dt;
+        self.moving = false;
+        let mag = inp.dx.hypot(inp.dy);
+        if inp.action {
+            self.still = 0.0;
+            if matches!(self.act, Act::Sleep | Act::Loaf | Act::Lie) && !self.walking() {
+                // Levanta.
+                self.leave_bed(room);
+                self.act = Act::Sit;
+            } else if let Some((bx, by)) = room
+                .bed_spot()
+                .filter(|b| (b.0 - self.x).hypot(b.1 - self.y) < 22.0)
+            {
+                // Perto da caminha: deita nela e dorme.
+                self.path.clear();
+                self.x = bx;
+                self.y = by;
+                self.to_bed = true;
+                self.act = Act::Sleep;
+            } else {
+                self.path.clear();
+                self.act = Act::Loaf;
+            }
+            return;
+        }
+        if mag > 0.2 {
+            self.leave_bed(room);
+            self.path.clear();
+            self.still = 0.0;
+            self.act = Act::Idle;
+            let speed = if inp.run { PLAYER_RUN } else { PLAYER_WALK } * mag.min(1.0);
+            let (ux, uy) = (inp.dx / mag, inp.dy / mag);
+            if ux.abs() > 0.15 {
+                self.face = if ux > 0.0 { 1 } else { -1 };
+            }
+            // Anda em x e em y separados: encostando num móvel, escorrega
+            // pelo lado em vez de travar.
+            let (nx, ny) = (self.x + ux * speed * dt, self.y + uy * speed * dt);
+            let mut moved = false;
+            if room.open_at(nx.round() as i32, self.y.round() as i32) {
+                self.x = nx;
+                moved = true;
+            }
+            if room.open_at(self.x.round() as i32, ny.round() as i32) {
+                self.y = ny;
+                moved = true;
+            }
+            self.moving = moved;
+            self.running = inp.run && moved;
+            return;
+        }
+        if self.walking() {
+            // Indo até onde o jogador clicou.
+            let to_bed = self.to_bed;
+            self.step(room, dt);
+            self.clock -= dt;
+            self.to_bed = to_bed && self.to_bed;
+            self.left = f64::INFINITY;
+            return;
+        }
+        self.still += dt;
+        match self.act {
+            Act::Idle if self.still > 0.4 => self.act = Act::Sit,
+            Act::Sit if self.still > 30.0 => self.act = Act::Loaf,
+            Act::Loaf if self.still > 70.0 => self.act = Act::Sleep,
+            _ => {}
+        }
+    }
+
     pub fn step(&mut self, room: &Room, dt: f64) {
         self.clock += dt;
+        self.moving = false;
         if let Some(&(tx, ty)) = self.path.first() {
             let (dx, dy) = (tx - self.x, ty - self.y);
             let d = (dx * dx + dy * dy).sqrt();
@@ -479,7 +595,10 @@ impl Cat {
 
     /// Nome do quadro da skin detalhada para agora.
     pub fn frame(&self) -> &'static str {
-        if self.walking() {
+        if self.moving && self.running {
+            return ["run1", "run2", "run3", "run4"][((self.clock * 12.0) as usize) % 4];
+        }
+        if self.walking() || self.moving {
             return ["walk1", "walk2", "walk3", "walk4"][((self.clock * 8.0) as usize) % 4];
         }
         let t = self.clock;
@@ -604,6 +723,8 @@ pub fn render(room: &Room, cat: Option<&Cat>, look: &Look, out: &mut Vec<u32>) {
 pub struct House {
     pub room: Room,
     pub cat: Cat,
+    /// O jogador está controlando o gato.
+    pub manual: bool,
 }
 
 impl House {
@@ -611,14 +732,40 @@ impl House {
         let data = ROOMS.iter().find(|r| r.name == "sala").or(ROOMS.first())?;
         let room = Room::new(data);
         let cat = Cat::new(&room);
-        Some(House { room, cat })
+        Some(House {
+            room,
+            cat,
+            manual: false,
+        })
     }
 
-    pub fn step(&mut self, mut dt: f64) {
+    pub fn step(&mut self, mut dt: f64, inp: &Input) {
+        let mut inp = *inp;
         while dt > 1e-6 {
             let d = dt.min(0.05);
-            self.cat.step(&self.room, d);
+            if self.manual {
+                self.cat.step_player(&self.room, &inp, d);
+                inp.action = false;
+            } else {
+                self.cat.step(&self.room, d);
+            }
             dt -= d;
+        }
+    }
+
+    /// Liga ou desliga o controle. Soltando, ele volta a viver sozinho.
+    pub fn set_manual(&mut self, on: bool) {
+        self.manual = on;
+        self.cat.still = 0.0;
+        self.cat.moving = false;
+        if on {
+            self.cat.path.clear();
+            if !matches!(self.cat.act, Act::Sleep | Act::Loaf | Act::Lie) {
+                self.cat.act = Act::Sit;
+            }
+            self.cat.left = f64::INFINITY;
+        } else {
+            self.cat.left = rnd_range(2.0, 5.0);
         }
     }
 }
@@ -649,7 +796,11 @@ impl House {
             c.y = cy;
         }
         c.face = self.cat.face;
-        c.left = rnd_range(1.0, 2.5);
+        c.left = if self.manual {
+            f64::INFINITY
+        } else {
+            rnd_range(1.0, 2.5)
+        };
         self.cat = c;
     }
 }

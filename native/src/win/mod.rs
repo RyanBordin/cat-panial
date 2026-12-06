@@ -4,6 +4,7 @@
 mod audio;
 mod casinha;
 mod gfx;
+mod pad;
 mod sys;
 
 use crate::activity::{Activity, AWAY_AFTER_SECS};
@@ -102,6 +103,8 @@ enum Ev {
     /// Clique na casinha (ponto da área do desenho).
     CasaDown(i32, i32),
     CasaClose,
+    /// Botão "Controlar o gato" da casinha.
+    CasaControl,
 }
 
 thread_local! {
@@ -286,6 +289,10 @@ struct App {
     casa_fb: Vec<u32>,
     /// O último desenho mostrado (posição, quadro, lado), para não repintar à toa.
     casa_last: Option<(i32, i32, &'static str, i32, bool)>,
+    /// Controle de videogame e as teclas do quadro anterior (para pegar só
+    /// o aperto).
+    pad: pad::Pad,
+    keys_prev: [bool; 3],
     quit: bool,
 }
 
@@ -450,6 +457,8 @@ impl App {
             carry: false,
             casa_fb: Vec::new(),
             casa_last: None,
+            pad: pad::Pad::new(),
+            keys_prev: [false; 3],
             quit: false,
         };
         for (x, y) in app.config.shelves.clone() {
@@ -1089,11 +1098,13 @@ impl App {
         }
         if self.home {
             // O gato está na casinha: ele vive lá, e a janelinha do PC some.
-            let walking = self.tick_house(elapsed);
+            let inp = self.player_input();
+            let walking = self.tick_house(elapsed, &inp);
             self.sprite.show(false);
             self.place_ball();
             self.place_shelves();
-            self.calm = !walking && self.ball.is_none() && self.shelf_drag.is_none();
+            let manual = self.house.as_ref().map_or(false, |h| h.manual);
+            self.calm = !walking && !manual && self.ball.is_none() && self.shelf_drag.is_none();
             return;
         }
         self.draw_house();
@@ -1299,6 +1310,7 @@ impl App {
             }
             Ev::Menu(h) if h == self.casa_hwnd && !h.is_null() => self.popup(true),
             Ev::CasaClose => self.close_house(),
+            Ev::CasaControl => self.toggle_control(),
             Ev::Up(h) if h == self.sprite.hwnd => {
                 if self.cat.hold.is_some() {
                     self.pressed = None;
@@ -1397,11 +1409,11 @@ impl App {
     }
 
     /// Anda o gato da casinha e redesenha. Devolve se ele está andando.
-    fn tick_house(&mut self, elapsed: f64) -> bool {
+    fn tick_house(&mut self, elapsed: f64, inp: &crate::casa::Input) -> bool {
         let Some(h) = self.house.as_mut() else {
             return false;
         };
-        h.step(elapsed);
+        h.step(elapsed, inp);
         let walking = h.cat.walking();
         self.draw_house();
         walking
@@ -1460,7 +1472,15 @@ impl App {
 
     /// Clique na casinha: em cima do gato, tira ele de lá pela mão.
     fn house_down(&mut self, x: i32, y: i32) {
-        if !self.home || !casinha::over_cat(self.casa_hwnd, x, y) {
+        if !self.home {
+            return;
+        }
+        if !casinha::over_cat(self.casa_hwnd, x, y) {
+            // Controlando: clicar no chão manda o gato ir até lá.
+            if let Some(h) = self.house.as_mut().filter(|h| h.manual) {
+                let (mx, my) = casinha::to_map(self.casa_hwnd, x, y);
+                h.cat.walk_to(&h.room, mx, my);
+            }
             return;
         }
         let c = cursor_pos();
@@ -1514,6 +1534,66 @@ impl App {
         self.casa_last = None;
         self.sprite.show(false);
         self.draw_house_now();
+    }
+
+    /// Liga ou desliga o controle do gato na casinha.
+    fn toggle_control(&mut self) {
+        let Some(h) = self.house.as_mut() else { return };
+        let on = !h.manual;
+        h.set_manual(on);
+        casinha::set_control(self.casa_hwnd, on);
+        self.calm = false;
+    }
+
+    /// Teclado (com a casinha na frente) e controle de videogame.
+    fn player_input(&mut self) -> crate::casa::Input {
+        let mut inp = crate::casa::Input::default();
+        let focused =
+            !self.casa_hwnd.is_null() && unsafe { GetForegroundWindow() } == self.casa_hwnd;
+        if !focused || !self.home {
+            self.keys_prev = [true; 3];
+            return inp;
+        }
+        let down = |vk: u16| (unsafe { GetAsyncKeyState(vk as i32) } as u16) & 0x8000 != 0;
+        let any = |vks: &[u16]| vks.iter().any(|&v| down(v));
+        // Tab liga/desliga, Esc desliga, Espaço/E/Enter é a ação.
+        let now = [down(0x09), down(0x1B), any(&[0x20, 0x45, 0x0D])];
+        let prev = self.keys_prev;
+        let hit = |i: usize| now[i] && !prev[i];
+        let (toggle, stop, action) = (hit(0), hit(1), hit(2));
+        self.keys_prev = now;
+        let manual = self.house.as_ref().map_or(false, |h| h.manual);
+        let p = self.pad.read();
+        if toggle || p.toggle || (stop && manual) {
+            self.toggle_control();
+            return inp;
+        }
+        if !manual {
+            return inp;
+        }
+        let mut dx: f64 = 0.0;
+        let mut dy: f64 = 0.0;
+        if any(&[0x41, 0x25]) {
+            dx -= 1.0;
+        }
+        if any(&[0x44, 0x27]) {
+            dx += 1.0;
+        }
+        if any(&[0x57, 0x26]) {
+            dy -= 1.0;
+        }
+        if any(&[0x53, 0x28]) {
+            dy += 1.0;
+        }
+        if dx == 0.0 && dy == 0.0 {
+            dx = p.dx;
+            dy = p.dy;
+        }
+        inp.dx = dx;
+        inp.dy = dy;
+        inp.run = down(0x10) || p.run;
+        inp.action = action || p.action;
+        inp
     }
 
     fn call_cat(&mut self) {

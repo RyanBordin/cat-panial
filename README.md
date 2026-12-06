@@ -223,6 +223,11 @@ casa ele não sai sozinho.
   gatinho da tela de sempre, e aí dá para minimizar ou fechar a casinha.
 - **Guardar em casa:** arraste o gato do PC e solte em cima da casinha.
 - **Abrir o exe de novo** reabre a casinha (não abre um segundo gato).
+- **Controlar o gato:** botão "Controlar o gato" no alto da casinha (ou Tab;
+  Esc para soltar). Anda com WASD ou setas (Shift corre), clicando no chão ele
+  vai até lá, e Espaço/E/Enter deita, levanta ou dorme na caminha (perto
+  dela). Controle de videogame (Xbox/XInput): analógico ou direcional anda,
+  B/X/gatilho direito corre, A é a ação e Start liga e desliga o controle.
 - Fechar a casinha com o gato dentro fecha o jogo. Abrindo junto com o
   Windows (`--pc`), o gato vai direto para a tela.
 

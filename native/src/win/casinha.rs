@@ -11,6 +11,8 @@ use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub const CLASS: &str = "CatPanialCasa";
+/// Botão da barra de cima: ligar e desligar o controle do gato.
+const ID_CONTROL: u32 = 100;
 
 struct Screen {
     /// Pixels do mapa (0xRRGGBB) e o tamanho do mapa.
@@ -38,16 +40,40 @@ fn fit(cw: i32, ch: i32, w: i32, h: i32) -> (f64, i32, i32, i32, i32) {
     (s, (cw - dw) / 2, (ch - dh) / 2, dw, dh)
 }
 
-/// Tamanho das bordas da janela (o que não é área de desenho).
-fn frame_extra() -> (i32, i32) {
-    let mut r = RECT {
-        left: 0,
-        top: 0,
-        right: 100,
-        bottom: 100,
-    };
-    unsafe { AdjustWindowRectEx(&mut r, WS_OVERLAPPEDWINDOW, 0, 0) };
-    (r.right - r.left - 100, r.bottom - r.top - 100)
+/// Tamanho das bordas da janela (o que não é área de desenho, com a barra
+/// de cima).
+fn frame_extra(hwnd: HWND) -> (i32, i32) {
+    let mut wr: RECT = unsafe { zeroed() };
+    unsafe { GetWindowRect(hwnd, &mut wr) };
+    let (cw, ch) = client(hwnd);
+    (wr.right - wr.left - cw, wr.bottom - wr.top - ch)
+}
+
+fn control_label(on: bool) -> &'static str {
+    if on {
+        "■ Parar de controlar  (Esc)"
+    } else {
+        "▶ Controlar o gato  (Tab)"
+    }
+}
+
+/// Troca o texto do botão de controle na barra de cima.
+pub fn set_control(hwnd: HWND, on: bool) {
+    unsafe {
+        let m = GetMenu(hwnd);
+        if m.is_null() {
+            return;
+        }
+        let t = w(control_label(on));
+        ModifyMenuW(
+            m,
+            ID_CONTROL,
+            MF_BYCOMMAND | MF_STRING,
+            ID_CONTROL as usize,
+            t.as_ptr(),
+        );
+        DrawMenuBar(hwnd);
+    }
 }
 
 fn client(hwnd: HWND) -> (i32, i32) {
@@ -153,7 +179,7 @@ pub fn create(hinst: HINSTANCE, icon: HICON, map_w: i32, map_h: i32, dpi: f64) -
             right: map_w * k,
             bottom: map_h * k,
         };
-        AdjustWindowRectEx(&mut r, style, 0, 0);
+        AdjustWindowRectEx(&mut r, style, 1, 0);
         let (ww, wh) = (r.right - r.left, r.bottom - r.top);
         let title = w("Casinha do gato");
         let hwnd = CreateWindowExW(
@@ -170,6 +196,11 @@ pub fn create(hinst: HINSTANCE, icon: HICON, map_w: i32, map_h: i32, dpi: f64) -
             hinst,
             null(),
         );
+        // A barra de cima, com o botão de controlar o gato.
+        let bar = CreateMenu();
+        let t = w(control_label(false));
+        AppendMenuW(bar, MF_STRING, ID_CONTROL as usize, t.as_ptr());
+        SetMenu(hwnd, bar);
         if !icon.is_null() {
             SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, icon as isize);
             SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, icon as isize);
@@ -270,6 +301,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_LBUTTONUP | WM_CAPTURECHANGED => push(Ev::Up(hwnd)),
         WM_RBUTTONUP => push(Ev::Menu(hwnd)),
         WM_CLOSE => push(Ev::CasaClose),
+        WM_COMMAND if (wp & 0xffff) as u32 == ID_CONTROL => push(Ev::CasaControl),
         WM_SETCURSOR if (lp & 0xffff) as u32 == HTCLIENT => {
             let mut p: POINT = zeroed();
             GetCursorPos(&mut p);
@@ -290,7 +322,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 (s.w, s.h)
             });
             if mw > 0 && mh > 0 {
-                let (ex, ey) = frame_extra();
+                let (ex, ey) = frame_extra(hwnd);
                 let cw = (r.right - r.left - ex).max(1);
                 let ch = (r.bottom - r.top - ey).max(1);
                 let edge = wp as u32;
