@@ -179,6 +179,17 @@ cargo test               # os testes do cérebro, em Rust
 cargo build --release    # gera native/target/release/cat-panial.exe
 ```
 
+### Skins
+
+No menu **Visual** dá para escolher entre a skin **Simples** (os quadros
+desenhados aqui no projeto) e a **Detalhada**, feita com um pacote de pixel
+art de gatos com licença de uso. Os desenhos do pacote **não ficam no
+repositório**: coloque a pasta dele em `cats_clipart/cats/` (ou aponte
+`CAT_PANIAL_PACK` para ela) antes do `cargo build`, e o `build.rs` monta os
+quadros de todas as animações dentro do exe. Sem a pasta, o exe sai só com a
+skin Simples. As cores (Laranja, Cinza, Preto, Branco, Tricolor, Amarelo,
+Roxo e Creme) existem nas duas skins.
+
 Para comparar o consumo com a versão Electron:
 
 ```bash

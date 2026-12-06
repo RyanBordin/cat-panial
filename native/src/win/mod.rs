@@ -7,8 +7,8 @@ mod sys;
 use crate::activity::{Activity, AWAY_AFTER_SECS};
 use crate::ball::{Ball, BALL};
 use crate::brain::{self, By, Cat, Command, St, ENERGY, TUNING};
-use crate::config::{Config, COLORS, SIZES};
-use crate::layout::{anchor, js_round, pixels, zzz_pixels, Pose, CH, CW};
+use crate::config::{Config, COLORS, SIZES, SKINS};
+use crate::layout::{js_round, zzz_pixels, Pose, Table, CH, CW};
 use crate::world::{build_world, Display, Win, World, SHELF, SHELF_H, SHELF_W};
 use gfx::{Px, Sprite};
 use std::cell::{Cell, RefCell};
@@ -54,6 +54,7 @@ const ID_SIZE: u32 = 40; // + índice
 const ID_CLIMB: u32 = 50;
 const ID_HIDE_FS: u32 = 51;
 const ID_AUTOSTART: u32 = 52;
+const ID_SKIN: u32 = 70; // + índice
 const ID_SHELF_ADD: u32 = 60;
 const ID_SHELF_DEL: u32 = 61;
 const ID_SHELF_CLEAR: u32 = 62;
@@ -345,8 +346,42 @@ impl App {
 
     /// Tamanho de cada pixel do desenho na tela: o tamanho escolhido vezes o
     /// zoom do Windows, arredondado para o desenho continuar nítido.
+    /// Na skin detalhada (o dobro de resolução) fica sempre par, para cada
+    /// pixel dela ter um tamanho inteiro na tela.
     fn scale(&self) -> i32 {
+        let s = self.base_scale();
+        if self.table().k == 2 {
+            // Cada pixel do pacote com 3/4 do pixel da simples: o gato
+            // detalhado fica do tamanho do simples (ele tem mais pixels).
+            2 * ((s * 3 + 2) / 4).max(1)
+        } else {
+            s
+        }
+    }
+
+    /// O tamanho escolhido vezes o zoom do Windows (bolinha e prateleiras).
+    fn base_scale(&self) -> i32 {
         ((self.config.scale as f64 * self.dpi).round() as i32).max(1)
+    }
+
+    /// Os quadros da skin e pelagem escolhidas.
+    fn table(&self) -> &'static Table {
+        if self.config.skin == "detalhada" {
+            if let Some(t) = Table::detailed(&self.config.color) {
+                return t;
+            }
+        }
+        Table::simple()
+    }
+
+    /// Cor de cada índice dos quadros.
+    fn palette(&self) -> Vec<u32> {
+        if self.table().k == 2 {
+            if let Some(c) = crate::pack::coat(&self.config.color) {
+                return c.pal.to_vec();
+            }
+        }
+        self.config.simple_pal().to_vec()
     }
 
     fn save(&self) {
@@ -471,37 +506,51 @@ impl App {
 
     // --- Desenho -----------------------------------------------------------
 
-    fn cat_grid(p: &Pose, rgb: u32) -> Vec<Option<Px>> {
-        let mut g = vec![None; (CW * CH) as usize];
-        let px = pixels(p);
-        for &(x, y) in &px {
-            if (0..CW).contains(&x) && (0..CH).contains(&y) {
-                g[(y * CW + x) as usize] = Some(Px::Color(rgb));
+    fn cat_grid(&self, p: &Pose) -> Vec<Option<Px>> {
+        let t = self.table();
+        let pal = self.palette();
+        let (cw, ch) = (t.cw(), t.ch());
+        let mut g = vec![None; (cw * ch) as usize];
+        let px = t.pixels(p);
+        for &(x, y, v) in &px {
+            if (0..cw).contains(&x) && (0..ch).contains(&y) {
+                g[(y * cw + x) as usize] = Some(Px::Color(pal[v as usize % pal.len()]));
             }
         }
-        // Folga de 1 pixel em volta, invisível, para ficar fácil de pegar.
-        for &(x, y) in &px {
-            for dy in -1..=1 {
-                for dx in -1..=1 {
+        // Folga em volta, invisível, para ficar fácil de pegar.
+        let r = t.k;
+        for &(x, y, _) in &px {
+            for dy in -r..=r {
+                for dx in -r..=r {
                     let (nx, ny) = (x + dx, y + dy);
-                    if (0..CW).contains(&nx)
-                        && (0..CH).contains(&ny)
-                        && g[(ny * CW + nx) as usize].is_none()
+                    if (0..cw).contains(&nx)
+                        && (0..ch).contains(&ny)
+                        && g[(ny * cw + nx) as usize].is_none()
                     {
-                        g[(ny * CW + nx) as usize] = Some(Px::Grip);
+                        g[(ny * cw + nx) as usize] = Some(Px::Grip);
                     }
                 }
             }
         }
-        // O "zzz" dormindo, num tom mais claro da cor do gato.
-        let light = |c: u32, sh: u32| {
-            let v = (c >> sh) & 0xff;
-            (v + (255 - v) * 45 / 100) << sh
-        };
-        let soft = light(rgb, 16) | light(rgb, 8) | light(rgb, 0);
-        for (x, y) in zzz_pixels(p) {
-            if (0..CW).contains(&x) && (0..CH).contains(&y) {
-                g[(y * CW + x) as usize] = Some(Px::Color(soft));
+        if t.k == 1 {
+            // O "zzz" dormindo, num tom mais claro da cor do gato.
+            let rgb = pal[0];
+            let light = |c: u32, sh: u32| {
+                let v = (c >> sh) & 0xff;
+                (v + (255 - v) * 45 / 100) << sh
+            };
+            let soft = light(rgb, 16) | light(rgb, 8) | light(rgb, 0);
+            for (x, y) in zzz_pixels(p) {
+                if (0..cw).contains(&x) && (0..ch).contains(&y) {
+                    g[(y * cw + x) as usize] = Some(Px::Color(soft));
+                }
+            }
+        } else {
+            // Na detalhada, o balãozinho de sono do pacote.
+            for (x, y, c) in t.bubble_pixels(p) {
+                if (0..cw).contains(&x) && (0..ch).contains(&y) {
+                    g[(y * cw + x) as usize] = Some(Px::Color(c));
+                }
             }
         }
         g
@@ -524,7 +573,8 @@ impl App {
     fn place_cat(&mut self, now: Instant) {
         let s = self.scale();
         let p = brain::pose(&self.cat);
-        let a = anchor(&p);
+        let t = self.table();
+        let a = t.anchor(&p);
         let x = js_round(self.cat.x - a.0 * s as f64) as i32;
         let y = js_round(self.cat.y - a.1 * s as f64) as i32;
         if (x, y) != (self.sprite.x, self.sprite.y) {
@@ -532,8 +582,8 @@ impl App {
         }
         if self.last_pose != Some(p) || self.sprite.size() != (CW * s, CH * s) {
             self.last_pose = Some(p);
-            let g = Self::cat_grid(&p, self.config.rgb());
-            self.sprite.draw(CW, CH, s, &g, x, y);
+            let g = self.cat_grid(&p);
+            self.sprite.draw(t.cw(), t.ch(), s / t.k, &g, x, y);
         } else {
             self.sprite.move_to(x, y);
         }
@@ -542,7 +592,7 @@ impl App {
     }
 
     fn place_ball(&mut self) {
-        let s = self.scale();
+        let s = self.base_scale();
         let (Some(b), Some(sp)) = (self.ball.as_ref(), self.ball_sprite.as_mut()) else {
             return;
         };
@@ -581,7 +631,7 @@ impl App {
     fn add_shelf_at(&mut self, x: i32, y: i32) {
         let id = self.next_shelf_id;
         self.next_shelf_id += 1;
-        let s = self.scale();
+        let s = self.base_scale();
         self.shelves.push(Shelf {
             id,
             x,
@@ -597,7 +647,7 @@ impl App {
     /// alcança do chão. Já tendo outras ali, a nova vira um degrau acima da
     /// mais alta, um pouco para o lado.
     fn add_shelf(&mut self) {
-        let s = self.scale();
+        let s = self.base_scale();
         let c = cursor_pos();
         let Some(d) = self.display_at(c.0 as f64, c.1 as f64).copied() else {
             return;
@@ -643,7 +693,7 @@ impl App {
     }
 
     fn place_shelves(&mut self) {
-        let s = self.scale();
+        let s = self.base_scale();
         let hide = self.config.hide_fullscreen && self.fg_fullscreen && self.cat.st != St::Held;
         for sh in self.shelves.iter_mut() {
             if sh.sprite.size() != (SHELF_W * s, SHELF_H * s) {
@@ -669,7 +719,7 @@ impl App {
         if self.ball.is_some() {
             return;
         }
-        let s = self.scale() as f64;
+        let s = self.base_scale() as f64;
         let mut b = Ball::new(
             self.cat.x + self.cat.face * 40.0 * s,
             self.cat.y - 60.0 * s,
@@ -747,7 +797,7 @@ impl App {
             }
         }
         self.update_world(cursor);
-        let s = self.scale() as f64;
+        let s = self.base_scale() as f64;
         if let Some(b) = self.ball.as_mut() {
             if let Some(h) = b.hold.as_mut() {
                 h.x = cursor.0 as f64;
@@ -898,7 +948,7 @@ impl App {
                 let s = self.scale();
                 let lx = (x as f64 / s as f64).floor();
                 // Pegou na frente do corpo: pendura pelo cangote. Atrás: pelo rabo.
-                let a = anchor(&brain::pose(&self.cat));
+                let a = self.table().anchor(&brain::pose(&self.cat));
                 let front = (lx + 0.5 - a.0) * self.cat.face > -1.0;
                 let c = cursor_pos();
                 self.pressed = Some(Pressed {
@@ -1007,8 +1057,9 @@ impl App {
     fn apply_scale(&mut self) {
         let s = self.scale() as f64;
         self.cat.scale = s;
+        let bs = self.base_scale() as f64;
         if let Some(b) = self.ball.as_mut() {
-            b.scale = s;
+            b.scale = bs;
         }
         // O gato e a bolinha se redesenham no próximo quadro com o tamanho novo.
         self.last_pose = None;
@@ -1085,6 +1136,19 @@ impl App {
                 ID_COLOR + ci,
             );
 
+            let skins = CreatePopupMenu();
+            for (i, k) in SKINS.iter().enumerate() {
+                let ok = k.0 != "detalhada" || crate::pack::available();
+                add(skins, ID_SKIN + i as u32, k.1, false, ok);
+            }
+            let ki = if self.table().k == 2 { 1 } else { 0 };
+            radio(
+                skins,
+                ID_SKIN,
+                ID_SKIN + SKINS.len() as u32 - 1,
+                ID_SKIN + ki,
+            );
+
             let ball_label = if self.ball.is_some() {
                 "Guardar a bolinha"
             } else {
@@ -1114,6 +1178,7 @@ impl App {
                         true,
                     );
                 }
+                sub(m, skins, "Visual");
                 sub(m, colors, "Cor");
                 let sizes = CreatePopupMenu();
                 for (i, s) in SIZES.iter().enumerate() {
@@ -1161,6 +1226,7 @@ impl App {
                         true,
                     );
                 }
+                sub(m, skins, "Visual");
                 sub(m, colors, "Cor");
                 add(m, ID_SLEEP, "Dormir", false, true);
                 sep(m);
@@ -1226,6 +1292,14 @@ impl App {
                 self.config.color = COLORS[(id - ID_COLOR) as usize].0.to_string();
                 self.save();
                 self.last_pose = None;
+                self.apply_scale();
+                self.add_tray();
+            }
+            _ if (ID_SKIN..ID_SKIN + SKINS.len() as u32).contains(&id) => {
+                self.config.skin = SKINS[(id - ID_SKIN) as usize].0.to_string();
+                self.save();
+                self.last_pose = None;
+                self.apply_scale();
                 self.add_tray();
             }
             _ if (ID_SIZE..ID_SIZE + SIZES.len() as u32).contains(&id) => {
@@ -1279,7 +1353,9 @@ impl App {
                 shear: 0.0,
                 zzz: -1,
             };
-            let px = pixels(&p);
+            let t = self.table();
+            let pal = self.palette();
+            let px = t.pixels(&p);
             let (minx, maxx) = (
                 px.iter().map(|p| p.0).min().unwrap(),
                 px.iter().map(|p| p.0).max().unwrap(),
@@ -1290,8 +1366,9 @@ impl App {
             );
             let (gw, gh) = (maxx - minx + 1, maxy - miny + 1);
             let mut g = vec![None; (gw * gh) as usize];
-            for (x, y) in px {
-                g[((y - miny) * gw + (x - minx)) as usize] = Some(Px::Color(self.config.rgb()));
+            for (x, y, v) in px {
+                g[((y - miny) * gw + (x - minx)) as usize] =
+                    Some(Px::Color(pal[v as usize % pal.len()]));
             }
             let icon = gfx::make_icon(size, gw, gh, &g);
             let mut nid = self.tray_data();
