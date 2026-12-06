@@ -665,6 +665,8 @@ impl App {
         Aware {
             clicks: self.input.clicks.iter().map(|c| (c.0, c.1)).collect(),
             typing_in: if typing { fg } else { None },
+            work: fg,
+            follow: self.config.energy_auto,
             noisy: self.noisy.clone(),
             // Assistindo: tela cheia, ou a janela da frente está tocando.
             quiet: self.fg_fullscreen || fg.is_some_and(|k| self.noisy.contains(&k)),

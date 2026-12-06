@@ -129,6 +129,10 @@ pub struct Aware {
     pub clicks: Vec<(f64, f64)>,
     /// Janela em que o dono está digitando agora.
     pub typing_in: Option<Key>,
+    /// Janela em que o dono está trabalhando (a da frente).
+    pub work: Option<Key>,
+    /// Modo companheiro (Automático): o gato vem ficar onde o dono trabalha.
+    pub follow: bool,
     /// Janelas de programas tocando som ou vídeo: o gato sai de cima delas.
     pub noisy: Vec<Key>,
     /// O dono está assistindo (tela cheia, ou a janela da frente toca som):
@@ -139,10 +143,9 @@ pub struct Aware {
 }
 
 impl Aware {
-    /// Lugar bom para o gato ficar: nem janela barulhenta, nem a janela em
-    /// que o dono está digitando.
+    /// Lugar bom para o gato ficar: não em cima de janela tocando vídeo.
     pub fn ok(&self, key: Key) -> bool {
-        !self.noisy.contains(&key) && self.typing_in != Some(key)
+        !self.noisy.contains(&key)
     }
 
     /// Distância (na horizontal, com a altura pesando) até o clique mais

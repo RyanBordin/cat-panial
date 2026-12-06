@@ -1389,6 +1389,12 @@ fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
                     None,
                 );
             }
+            // Companheiro: leva a bolinha pra janela onde o dono trabalha.
+            if let Some(k) = work_surface(world).map(|o| o.key) {
+                if b.key != Some(k) && chance(FOLLOW_BALL) {
+                    return start_trip(cat, cur, world, ball, true, Then::Play, Some(k));
+                }
+            }
             // Do chão (ou de uma janela baixa) leva mais; de janela em janela, menos.
             let p = if cur.kind == Kind::Window {
                 CARRY_AROUND
@@ -1457,6 +1463,26 @@ fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
         return;
     }
     cat.seek_until = 0.0;
+    // Companheiro: vem pra janela onde o dono está trabalhando, igual gato
+    // que sobe na mesa. Digitando, vem com mais vontade.
+    let work = work_surface(world);
+    let mut spree = spree;
+    if work.is_some_and(|w| w.key == cur.key) && spree {
+        // Chegou na janela do dono: para de pular de janela em janela.
+        cat.spree = 0;
+        spree = false;
+    }
+    if let Some(wk) = work {
+        let p = if aw.typing_in == Some(wk.key) {
+            0.8
+        } else {
+            0.6
+        };
+        if !spree && cur.key != wk.key && chance(p) && go_toward(cat, cur, world, wk.key) {
+            cat.run = cat.run && !quiet;
+            return;
+        }
+    }
     // Acabou de ser pego no colo (ou acordou): se limpa.
     if !spree && cat.needs.groom > 0.8 && chance(0.6) {
         return groom(cat);
@@ -1498,7 +1524,11 @@ fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
         weighted(&[
             (
                 Do::Rest,
-                e.rest * (0.5 + 1.5 * cat.tired) * if quiet { 4.0 } else { 1.0 },
+                if quiet {
+                    0.45
+                } else {
+                    e.rest * (0.5 + 1.5 * cat.tired)
+                },
             ),
             (Do::Groom, GROOM * (0.3 + 2.0 * n.groom)),
             (
@@ -1512,7 +1542,11 @@ fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
             (
                 Do::Explore,
                 if cat.climb {
-                    e.jump * (0.4 + 1.2 * n.curiosity) * if quiet { 0.4 } else { 1.0 }
+                    e.jump
+                        * (0.4 + 1.2 * n.curiosity)
+                        * if quiet { 0.15 } else { 1.0 }
+                        // Já na janela do dono, quase não sai dela.
+                        * if work.is_some_and(|w| w.key == cur.key) { 0.1 } else { 1.0 }
                 } else {
                     0.0
                 },
@@ -1527,7 +1561,8 @@ fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
                 cat.target = None;
                 return cat.go(St::Sprawl, rnd_range(5.0, 12.0));
             }
-            return lie_down(cat, false);
+            // Com o dono vendo filme, um pouco cansado já cochila.
+            return lie_down(cat, quiet && cat.tired > 0.35);
         }
         Some(Do::Groom) => return groom(cat),
         Some(Do::Play) => {
@@ -1558,10 +1593,35 @@ fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
         None => {}
     }
     cat.spree = 0;
+    if quiet && chance(0.75) {
+        // Assistindo junto: fica sentadinho.
+        cat.target = None;
+        return cat.go(St::Sit, rnd_range(8.0, 20.0));
+    }
     cat.target = Some(Target::at(calm_spot(cat, cur, world)));
     cat.run = !quiet && chance(e.run);
     cat.go(St::Rise, 0.16);
 }
+
+/// No modo companheiro, a superfície em cima da janela onde o dono está
+/// trabalhando (se ela tiver espaço em cima e não estiver tocando vídeo).
+fn work_surface(world: &World) -> Option<Surface> {
+    let aw = &world.aware;
+    let k = aw.work.filter(|_| aw.follow)?;
+    if !aw.ok(k) {
+        return None;
+    }
+    world
+        .surfaces
+        .iter()
+        .filter(|o| o.key == k)
+        .max_by(|a, b| (a.x2 - a.x1).total_cmp(&(b.x2 - b.x1)))
+        .copied()
+}
+
+/// Companheiro: chance, a cada decisão com a bolinha parada fora da janela
+/// do dono, de levar ela na boca pra lá.
+const FOLLOW_BALL: f64 = 0.2;
 
 fn groom(cat: &mut Cat) {
     cat.target = None;
@@ -1755,7 +1815,7 @@ fn seek_cursor(cat: &mut Cat, cur: &Surface, world: &World) -> bool {
 }
 
 /// De meio em meio segundo, parado, ele olha em volta: janela tocando vídeo
-/// embaixo dele, o dono digitando nela ou clicando do lado. Se incomoda, sai.
+/// embaixo dele ou o dono clicando do lado. Se incomoda, sai.
 fn look_around(cat: &mut Cat, cur: &Surface, world: &World) -> bool {
     cat.look_at = cat.clock + 0.5;
     if cat.trip.is_some() || cat.go_back.is_some() || cat.stay {
@@ -1772,15 +1832,14 @@ fn look_around(cat: &mut Cat, cur: &Surface, world: &World) -> bool {
         }
         return false;
     }
-    let typing = aw.typing_in == Some(cur.key);
     let clicks = aw.click_dist(cat.x, cat.y - 6.0 * s) < CLICK_ZONE * 0.7 * s;
-    if !(noisy || typing || clicks) {
+    if !(noisy || clicks) {
         return false;
     }
     cat.play = 0;
     cat.spree = 0;
     cat.seek_until = 0.0;
-    if noisy || typing || chance(0.5) {
+    if noisy || chance(0.5) {
         if let Some(j) = smart_jump(cat, cur, world) {
             cat.target = Some(j.into());
             cat.run = false;

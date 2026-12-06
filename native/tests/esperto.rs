@@ -89,13 +89,77 @@ fn dormindo_em_cima_do_video_acorda_e_sai() {
 }
 
 #[test]
-fn sai_da_janela_em_que_o_dono_esta_digitando() {
-    seed(11);
-    let mut w = two_windows();
-    let mut cat = sit_on(&w, 2, 1100.0);
-    w.aware.typing_in = Some(Key::Win(2));
-    run(&mut cat, &w, 12.0);
-    assert_ne!(cat.surf_key, Some(Key::Win(2)));
+fn no_automatico_vem_pra_janela_onde_o_dono_trabalha() {
+    let mut stayed = 0;
+    for sd in 0..10 {
+        seed(150 + sd);
+        let mut w = two_windows();
+        w.aware.follow = true;
+        w.aware.work = Some(Key::Win(2));
+        let mut cat = Cat::new(200.0, 1030.0, S);
+        cat.energy = 4;
+        cat.tired = 0.0;
+        run(&mut cat, &w, 30.0);
+        // Nos 2 minutos seguintes, fica a maior parte do tempo em cima dela.
+        let mut on = 0;
+        for _ in 0..60 * 120 {
+            step(&mut cat, DT, &w, None);
+            on += (cat.surf_key == Some(Key::Win(2))) as i32;
+        }
+        stayed += (on > 60 * 70) as i32;
+    }
+    assert!(
+        stayed >= 8,
+        "ficou na janela do dono só {stayed} de 10 vezes"
+    );
+}
+
+#[test]
+fn sem_o_automatico_nao_persegue_a_janela_do_dono() {
+    let mut total = 0;
+    for sd in 0..10 {
+        seed(170 + sd);
+        let mut w = two_windows();
+        w.aware.work = Some(Key::Win(2));
+        let mut cat = Cat::new(200.0, 1030.0, S);
+        cat.energy = 4;
+        cat.tired = 0.0;
+        for _ in 0..60 * 150 {
+            step(&mut cat, DT, &w, None);
+            total += (cat.surf_key == Some(Key::Win(2))) as i32;
+        }
+    }
+    assert!(
+        total < 10 * 60 * 90,
+        "sem o Automático ficou demais na janela do dono"
+    );
+}
+
+#[test]
+fn leva_a_bolinha_pra_janela_onde_o_dono_trabalha() {
+    use cat_panial::ball::Ball;
+    let mut brought = 0;
+    for sd in 0..10 {
+        seed(180 + sd);
+        let mut w = two_windows();
+        w.aware.follow = true;
+        w.aware.work = Some(Key::Win(2));
+        let mut cat = Cat::new(200.0, 1030.0, S);
+        cat.energy = 3;
+        cat.tired = 0.0;
+        let mut b = Ball::new(150.0, 1030.0, S);
+        let mut got = false;
+        for _ in 0..60 * 120 {
+            b.step(DT, &w);
+            step(&mut cat, DT, &w, Some(&mut b));
+            got |= b.key == Some(Key::Win(2));
+        }
+        brought += got as i32;
+    }
+    assert!(
+        brought >= 7,
+        "levou a bolinha pra janela do dono só {brought} de 10"
+    );
 }
 
 #[test]
