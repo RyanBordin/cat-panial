@@ -1,8 +1,10 @@
 // Os mesmos testes do cérebro da versão em JavaScript (test/brain.test.js).
+// Cada teste fixa a semente dos sorteios, para dar sempre o mesmo resultado.
 
 use cat_panial::ball::{Ball, BallSt};
 use cat_panial::brain::*;
 use cat_panial::world::*;
+use cat_panial::rng::seed;
 use std::collections::HashSet;
 
 const S: f64 = 4.0;
@@ -73,6 +75,7 @@ fn sign(v: f64) -> f64 {
 
 #[test]
 fn subtract_corta_os_trechos_cobertos() {
+    seed(7);
     assert_eq!(
         subtract(0.0, 100.0, &[(20.0, 30.0), (80.0, 200.0)]),
         vec![(0.0, 20.0), (30.0, 80.0)]
@@ -82,6 +85,7 @@ fn subtract_corta_os_trechos_cobertos() {
 
 #[test]
 fn topo_de_janela_vira_plataforma_menos_onde_outra_esta_na_frente() {
+    seed(7);
     let s = build_surfaces(
         &[display()],
         &[
@@ -103,6 +107,7 @@ fn topo_de_janela_vira_plataforma_menos_onde_outra_esta_na_frente() {
 
 #[test]
 fn janela_maximizada_nao_vira_plataforma() {
+    seed(7);
     let s = build_surfaces(
         &[display()],
         &[win(1, 0.0, 0.0, 1920.0, 1040.0)],
@@ -114,6 +119,7 @@ fn janela_maximizada_nao_vira_plataforma() {
 
 #[test]
 fn o_gato_cai_e_pousa_no_chao() {
+    seed(7);
     let mut cat = Cat::new(500.0, 100.0, S);
     run(&mut cat, &world(&[], None), 3.0);
     assert_eq!(cat.y, 1040.0);
@@ -123,6 +129,7 @@ fn o_gato_cai_e_pousa_no_chao() {
 
 #[test]
 fn caindo_ele_pousa_em_cima_de_uma_janela_no_caminho() {
+    seed(7);
     let mut cat = Cat::new(500.0, 100.0, S);
     let w = world(&[win(1, 300.0, 600.0, 500.0, 300.0)], None);
     run(&mut cat, &w, 0.2);
@@ -137,6 +144,7 @@ fn caindo_ele_pousa_em_cima_de_uma_janela_no_caminho() {
 
 #[test]
 fn o_arco_balistico_chega_no_ponto_pedido() {
+    seed(7);
     let g = TUNING.gravity * S;
     let b = ballistic(0.0, 1000.0, 200.0, 700.0, 40.0, g);
     assert!((b.vx * b.t - 200.0).abs() < 1e-6);
@@ -145,6 +153,7 @@ fn o_arco_balistico_chega_no_ponto_pedido() {
 
 #[test]
 fn acha_pulo_para_janela_ao_alcance_e_nao_para_uma_longe() {
+    seed(7);
     let mut cat = Cat::new(500.0, 1040.0, S);
     let near = world(&[win(1, 450.0, 900.0, 400.0, 140.0)], None);
     let cur = ground(&near);
@@ -157,6 +166,7 @@ fn acha_pulo_para_janela_ao_alcance_e_nao_para_uma_longe() {
 
 #[test]
 fn pulando_ele_sobe_numa_janela_e_fica_la() {
+    seed(7);
     let w = world(&[win(1, 450.0, 900.0, 400.0, 140.0)], None);
     let mut ok = false;
     for _ in 0..40 {
@@ -176,6 +186,7 @@ fn pulando_ele_sobe_numa_janela_e_fica_la() {
 
 #[test]
 fn anda_junto_quando_a_janela_e_arrastada() {
+    seed(7);
     let mut cat = Cat::new(500.0, 100.0, S);
     let at = |dx: f64| world(&[win(1, 300.0 + dx, 600.0, 500.0, 300.0)], None);
     run(&mut cat, &at(0.0), 2.0);
@@ -193,6 +204,7 @@ fn anda_junto_quando_a_janela_e_arrastada() {
 
 #[test]
 fn se_a_janela_some_ele_cai_ate_o_chao() {
+    seed(7);
     let mut cat = Cat::new(500.0, 100.0, S);
     run(
         &mut cat,
@@ -206,6 +218,7 @@ fn se_a_janela_some_ele_cai_ate_o_chao() {
 
 #[test]
 fn pendurado_segue_a_mao_e_solto_cai_de_pe() {
+    seed(7);
     let mut cat = Cat::new(500.0, 1040.0, S);
     let w = world(&[], None);
     run(&mut cat, &w, 1.0);
@@ -227,6 +240,7 @@ fn pendurado_segue_a_mao_e_solto_cai_de_pe() {
 
 #[test]
 fn cutucar_acorda_o_gato_dormindo() {
+    seed(7);
     let mut cat = Cat::new(500.0, 1040.0, S);
     let w = world(&[], None);
     run(&mut cat, &w, 1.0);
@@ -239,6 +253,7 @@ fn cutucar_acorda_o_gato_dormindo() {
 
 #[test]
 fn vive_dez_minutos_sem_sair_da_tela_nem_travar() {
+    seed(7);
     let mut cat = Cat::new(900.0, 50.0, S);
     let w = world(
         &[
@@ -262,6 +277,7 @@ fn vive_dez_minutos_sem_sair_da_tela_nem_travar() {
 
 #[test]
 fn lateral_visivel_de_janela_alta_vira_caminho_para_escalar() {
+    seed(7);
     let s = build_surfaces(
         &[display()],
         &[win(1, 600.0, 200.0, 500.0, 840.0)],
@@ -307,6 +323,7 @@ fn climb_to(windows: &[Win], start_x: f64) -> Option<(Cat, HashSet<St>, Option<K
 
 #[test]
 fn sozinho_escala_a_lateral_de_uma_janela_alta() {
+    seed(7);
     let (cat, seen, _) =
         climb_to(&[win(1, 600.0, 200.0, 500.0, 840.0)], 300.0).expect("não achou escalada");
     assert!(seen.contains(&St::Climb));
@@ -316,6 +333,7 @@ fn sozinho_escala_a_lateral_de_uma_janela_alta() {
 
 #[test]
 fn janela_que_nao_encosta_no_chao_pula_agarra_e_sobe() {
+    seed(7);
     let (cat, seen, _) =
         climb_to(&[win(1, 600.0, 250.0, 500.0, 650.0)], 300.0).expect("não achou escalada");
     assert!(seen.contains(&St::Climb));
@@ -325,6 +343,7 @@ fn janela_que_nao_encosta_no_chao_pula_agarra_e_sobe() {
 
 #[test]
 fn em_alguns_minutos_chega_no_topo_de_janelas_altas() {
+    seed(7);
     let mut cat = Cat::new(100.0, 1040.0, S);
     let w = world(
         &[
@@ -345,6 +364,7 @@ fn em_alguns_minutos_chega_no_topo_de_janelas_altas() {
 
 #[test]
 fn passa_de_um_monitor_para_o_outro() {
+    seed(7);
     let left = disp(1, 0.0, 1920.0, 1080.0);
     let right = Display {
         id: 2,
@@ -378,6 +398,7 @@ fn passa_de_um_monitor_para_o_outro() {
 
 #[test]
 fn com_varias_janelas_pula_bastante_entre_elas() {
+    seed(7);
     let mut cat = Cat::new(100.0, 1040.0, S);
     let w = world(
         &[
@@ -403,6 +424,7 @@ fn com_varias_janelas_pula_bastante_entre_elas() {
 
 #[test]
 fn a_bolinha_cai_quica_e_para_em_cima_de_uma_janela() {
+    seed(7);
     let w = world(&[win(1, 300.0, 600.0, 500.0, 300.0)], None);
     let mut b = Ball::new(500.0, 100.0, S);
     for _ in 0..60 * 5 {
@@ -432,16 +454,19 @@ fn chase_test(bx: f64, by: f64, windows: &[Win]) -> i32 {
 
 #[test]
 fn vai_atras_da_bolinha_no_chao() {
+    seed(7);
     assert!(chase_test(1500.0, 900.0, &[]) > 60);
 }
 
 #[test]
 fn vai_atras_da_bolinha_em_cima_de_uma_janela_alta() {
+    seed(7);
     assert!(chase_test(1000.0, 100.0, &[win(1, 800.0, 300.0, 500.0, 740.0)]) > 60);
 }
 
 #[test]
 fn jogada_pelo_mouse_a_bolinha_sai_com_a_velocidade_da_mao() {
+    seed(7);
     let w = world(&[], None);
     let mut b = Ball::new(500.0, 1040.0, S);
     b.grab();
@@ -461,6 +486,7 @@ fn jogada_pelo_mouse_a_bolinha_sai_com_a_velocidade_da_mao() {
 
 #[test]
 fn dormindo_acorda_quando_a_bolinha_e_jogada() {
+    seed(7);
     let w = world(&[], None);
     let mut cat = Cat::new(500.0, 1040.0, S);
     run(&mut cat, &w, 1.0);
@@ -502,6 +528,7 @@ fn activity(energy: u8) -> (i32, i32) {
 
 #[test]
 fn nivel_1_dorme_mais_e_pula_menos_que_o_nivel_5() {
+    seed(7);
     let a = activity(1);
     let z = activity(5);
     assert!(a.0 * 4 < z.0, "pulos {} x {}", a.0, z.0);
@@ -510,6 +537,7 @@ fn nivel_1_dorme_mais_e_pula_menos_que_o_nivel_5() {
 
 #[test]
 fn no_nivel_1_chega_na_bolinha_e_se_deita_junto() {
+    seed(7);
     let w = world(&[], None);
     let mut napped = false;
     for _ in 0..5 {
@@ -544,6 +572,7 @@ fn lr() -> [Display; 2] {
 
 #[test]
 fn laterais_livres_dos_monitores_viram_parede_a_do_meio_nao() {
+    seed(7);
     let w = bw(&lr(), None, None);
     let (a, b) = (w.screens[0], w.screens[1]);
     assert_eq!(
@@ -558,6 +587,7 @@ fn laterais_livres_dos_monitores_viram_parede_a_do_meio_nao() {
 
 #[test]
 fn no_nivel_5_escala_a_lateral_do_monitor_e_anda_no_teto() {
+    seed(7);
     let w = bw(&[display()], None, None);
     let mut seen = HashSet::new();
     for _ in 0..3 {
@@ -579,6 +609,7 @@ fn no_nivel_5_escala_a_lateral_do_monitor_e_anda_no_teto() {
 
 #[test]
 fn nos_niveis_1_a_3_nao_sobe_pela_lateral_do_monitor() {
+    seed(7);
     let w = bw(&[display()], None, None);
     for energy in [1, 2, 3] {
         let mut cat = Cat::new(960.0, 1040.0, S);
@@ -592,6 +623,7 @@ fn nos_niveis_1_a_3_nao_sobe_pela_lateral_do_monitor() {
 
 #[test]
 fn travado_num_monitor_nunca_sai_dele() {
+    seed(7);
     let w = bw(&lr(), Some(1), None);
     let mut cat = Cat::new(1800.0, 1040.0, S);
     cat.energy = 5;
@@ -603,6 +635,7 @@ fn travado_num_monitor_nunca_sai_dele() {
 
 #[test]
 fn solto_vai_para_o_monitor_onde_esta_o_mouse() {
+    seed(7);
     let w = bw(&lr(), None, Some((2800.0, 500.0)));
     let mut cat = Cat::new(300.0, 1040.0, S);
     cat.tired = 0.0;
@@ -622,6 +655,7 @@ fn solto_vai_para_o_monitor_onde_esta_o_mouse() {
 
 #[test]
 fn a_partir_do_nivel_3_caca_a_bolinha_dos_dois_lados() {
+    seed(7);
     let w = bw(&[display()], None, None);
     let mut cat = Cat::new(600.0, 1040.0, S);
     cat.energy = 3;
@@ -653,6 +687,7 @@ fn a_partir_do_nivel_3_caca_a_bolinha_dos_dois_lados() {
 
 #[test]
 fn todo_nivel_dorme() {
+    seed(7);
     let w = bw(&[display()], None, None);
     let mut stats = vec![];
     for energy in [1, 5] {
@@ -681,6 +716,7 @@ fn todo_nivel_dorme() {
 
 #[test]
 fn cacando_salta_por_cima_da_bolinha_e_da_tapa_de_volta() {
+    seed(7);
     let w = bw(&[display()], None, None);
     let mut cat = Cat::new(600.0, 1040.0, S);
     cat.energy = 3;
