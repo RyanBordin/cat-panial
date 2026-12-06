@@ -602,3 +602,107 @@ fn golpes() {
     }
     std::fs::write(path, s).unwrap();
 }
+
+/// Andando para cima o gato aparece de costas; para baixo, de frente; na
+/// diagonal continua como estava; de lado, de lado.
+#[test]
+fn anda_de_frente_e_de_costas() {
+    let Some(mut h) = House::new() else { return };
+    h.set_manual(true);
+    let go = |h: &mut House, dx: f64, dy: f64, n: usize| {
+        for _ in 0..n {
+            h.step(
+                0.02,
+                &casa::Input {
+                    dx,
+                    dy,
+                    ..Default::default()
+                },
+            );
+        }
+    };
+    // Começa no meio da sala, longe das paredes.
+    let (w, hh) = (h.room.data.w as f64, h.room.data.h as f64);
+    h.put_cat(w * 0.45, hh * 0.6);
+    go(&mut h, 0.0, -1.0, 15);
+    if h.cat.moving {
+        assert_eq!(h.cat.view, casa::View::Back);
+        assert!(h.cat.frame().starts_with("r_bwalk"), "{}", h.cat.frame());
+    }
+    go(&mut h, 0.0, 1.0, 12);
+    assert_eq!(h.cat.view, casa::View::Front);
+    assert!(h.cat.frame().starts_with("r_fwalk"), "{}", h.cat.frame());
+    go(&mut h, 0.7, 0.7, 6);
+    assert_eq!(h.cat.view, casa::View::Front);
+    go(&mut h, 1.0, 0.0, 15);
+    assert_eq!(h.cat.view, casa::View::Side);
+    go(&mut h, 0.0, 1.0, 10);
+    go(&mut h, 0.0, 0.0, 30);
+    assert_eq!(h.cat.frame(), "r_fsit");
+}
+
+/// Prévia: andando e correndo nas 8 direções (CASA_OITO=pasta).
+#[test]
+#[ignore]
+fn oito() {
+    let Ok(dir) = std::env::var("CASA_OITO") else {
+        return;
+    };
+    let Some(mut h) = House::new() else { return };
+    let (w, hh) = (h.room.data.w, h.room.data.h);
+    h.put_cat(w as f64 * 0.45, hh as f64 * 0.62);
+    h.set_manual(true);
+    let pal = [0xf08a2cu32; 3];
+    let look = casa::Look {
+        table: cat_panial::layout::Table::simple(),
+        pal: &pal,
+        scale: 2,
+    };
+    let mut buf = Vec::new();
+    let mut n = 0;
+    let dirs = [
+        (0.0, -1.0),
+        (1.0, -1.0),
+        (1.0, 0.0),
+        (1.0, 1.0),
+        (0.0, 1.0),
+        (-1.0, 1.0),
+        (-1.0, 0.0),
+        (-1.0, -1.0),
+    ];
+    let mut script = Vec::new();
+    for run in [false, true] {
+        for &(dx, dy) in &dirs {
+            let m: f64 = (dx * dx + dy * dy as f64).sqrt();
+            script.push((if run { 0.35 } else { 0.6 }, dx / m, dy / m, run));
+            script.push((0.25, 0.0, 0.0, false));
+        }
+    }
+    for (secs, dx, dy, run) in script {
+        let mut t = 0.0;
+        while t < secs {
+            h.step(
+                1.0 / 30.0,
+                &casa::Input {
+                    dx,
+                    dy,
+                    run,
+                    ..Default::default()
+                },
+            );
+            t += 1.0 / 30.0;
+            casa::render(&h.room, Some(&h.cat), &look, &mut buf);
+            let mut s = format!("P6 {w} {hh} 255\n").into_bytes();
+            for p in &buf {
+                s.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
+            }
+            std::fs::write(format!("{dir}/f{n:04}.ppm"), s).unwrap();
+            std::fs::write(
+                format!("{dir}/f{n:04}.pos"),
+                format!("{} {}", h.cat.x, h.cat.y),
+            )
+            .unwrap();
+            n += 1;
+        }
+    }
+}

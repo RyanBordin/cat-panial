@@ -503,6 +503,16 @@ pub struct Cat {
     pub shots: Vec<Arrow>,
     /// Olhando para o mouse: andar não vira o gato.
     pub looking: bool,
+    /// Como está sendo visto: de lado, de frente (indo para baixo) ou de
+    /// costas (indo para cima).
+    pub view: View,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum View {
+    Side,
+    Front,
+    Back,
 }
 
 /// Uma flecha voando (ou cravada na parede, com `stuck` > 0).
@@ -588,6 +598,14 @@ const GUARD_SPEED: f64 = 28.0;
 /// Arco: velocidade da flecha e pausa entre tiros.
 pub const ARROW_SPEED: f64 = 240.0;
 const SHOT_COOL: f64 = 0.35;
+/// Andando e correndo de frente e de costas (4 quadros cada).
+const FWALK: [&str; 4] = ["r_fwalk1", "r_fwalk2", "r_fwalk3", "r_fwalk4"];
+const FRUN: [&str; 4] = ["r_frun1", "r_frun2", "r_frun3", "r_frun4"];
+const BWALK: [&str; 4] = ["r_bwalk1", "r_bwalk2", "r_bwalk3", "r_bwalk4"];
+const BRUN: [&str; 4] = ["r_brun1", "r_brun2", "r_brun3", "r_brun4"];
+/// Quanto anda num ciclo de frente/costas (passos mais curtos).
+const VWALK_CYCLE: f64 = 26.0;
+const VRUN_CYCLE: f64 = 36.0;
 /// Sentado parado (primeiro quadro da folha).
 const SIT: &str = "r_walk1";
 
@@ -629,6 +647,7 @@ impl Cat {
             shot_cool: 0.0,
             shots: Vec::new(),
             looking: false,
+            view: View::Side,
         }
     }
 
@@ -652,6 +671,9 @@ impl Cat {
             _ => &[],
         };
         self.trans.extend_from_slice(t);
+        if !matches!(a, Act::Idle | Act::Sit) {
+            self.view = View::Side;
+        }
         // Dormir: a sequência inteira da folha, do sentado ao enroladinho.
         if a == Act::Sleep {
             self.trans.extend(SLEEP_IN.iter().map(|f| (*f, 0.11)));
@@ -714,6 +736,20 @@ impl Cat {
         let k = (rate * dt / d.max(1e-9)).min(1.0);
         self.vx += dx * k;
         self.vy += dy * k;
+        // De frente ou de costas quando anda mais na vertical (com folga
+        // para não ficar trocando na diagonal).
+        let (ax, ay) = (self.vx.abs(), self.vy.abs());
+        if self.vx.hypot(self.vy) > STOPPED {
+            if ay > ax * 1.3 {
+                self.view = if self.vy > 0.0 {
+                    View::Front
+                } else {
+                    View::Back
+                };
+            } else if ax > ay * 1.3 {
+                self.view = View::Side;
+            }
+        }
         // Vira na hora, sem perder o embalo (a não ser que olhe para o mouse).
         if !self.looking && ux.abs() > 0.3 && ux.signum() as i32 != self.face {
             self.face = ux.signum() as i32;
@@ -871,6 +907,7 @@ impl Cat {
             self.act = Act::Idle;
             self.still = 0.0;
             self.roll = ROLL_TIME;
+            self.view = View::Side;
             self.aiming = None;
             self.step_roll(room, dt);
             return;
@@ -890,6 +927,7 @@ impl Cat {
                 self.face = d.0.signum() as i32;
             }
             self.aiming = Some(d);
+            self.view = View::Side;
             self.brake(room, dt);
             if inp.attack && self.shot_cool <= 0.0 {
                 let (mx, mz) = self.mouth();
@@ -924,6 +962,7 @@ impl Cat {
                 self.face = self.atk_dir.0.signum() as i32;
             }
             self.atk = ATK_TIME;
+            self.view = View::Side;
             self.step_attack(room, dt);
             return;
         }
@@ -931,6 +970,7 @@ impl Cat {
             // Escudo levantado: anda devagar, sem virar.
             self.ready(room);
             self.guarding = true;
+            self.view = View::Side;
             let face = self.face;
             if mag > 0.2 {
                 self.drive(room, inp.dx / mag, inp.dy / mag, GUARD_SPEED, dt);
@@ -1215,6 +1255,17 @@ impl Cat {
         if let Some(t) = self.trans.first() {
             return t.0;
         }
+        if self.moving && self.view != View::Side {
+            let (walk, run) = if self.view == View::Front {
+                (FWALK, FRUN)
+            } else {
+                (BWALK, BRUN)
+            };
+            if self.running {
+                return run[(self.stride / VRUN_CYCLE * 4.0) as usize % 4];
+            }
+            return walk[(self.stride / VWALK_CYCLE * 4.0) as usize % 4];
+        }
         if self.moving {
             if self.running {
                 let i = (self.stride / RUN_CYCLE * 6.0) as usize % 6;
@@ -1225,7 +1276,11 @@ impl Cat {
         }
         let t = self.clock;
         match self.act {
-            Act::Idle | Act::Sit => SIT,
+            Act::Idle | Act::Sit => match self.view {
+                View::Front => "r_fsit",
+                View::Back => "r_bsit",
+                View::Side => SIT,
+            },
             Act::Groom => ["groom1", "groom2", "groom3", "groom2"][((t * 5.0) as usize) % 4],
             Act::Loaf => {
                 if (t % 4.0) < 0.5 {
