@@ -601,13 +601,21 @@ const GUARD_SPEED: f64 = 28.0;
 pub const ARROW_SPEED: f64 = 240.0;
 const SHOT_COOL: f64 = 0.35;
 /// Andando e correndo de frente e de costas (4 quadros cada).
-const FWALK: [&str; 4] = ["r_fwalk1", "r_fwalk2", "r_fwalk3", "r_fwalk4"];
-const FRUN: [&str; 4] = ["r_frun1", "r_frun2", "r_frun3", "r_frun4"];
-const BWALK: [&str; 4] = ["r_bwalk1", "r_bwalk2", "r_bwalk3", "r_bwalk4"];
-const BRUN: [&str; 4] = ["r_brun1", "r_brun2", "r_brun3", "r_brun4"];
+const FWALK: [&str; 7] = [
+    "r_fwalk1", "r_fwalk2", "r_fwalk3", "r_fwalk4", "r_fwalk5", "r_fwalk6", "r_fwalk7",
+];
+const FRUN: [&str; 6] = [
+    "r_frun1", "r_frun2", "r_frun3", "r_frun4", "r_frun5", "r_frun6",
+];
+const BWALK: [&str; 7] = [
+    "r_bwalk1", "r_bwalk2", "r_bwalk3", "r_bwalk4", "r_bwalk5", "r_bwalk6", "r_bwalk7",
+];
+const BRUN: [&str; 6] = [
+    "r_brun1", "r_brun2", "r_brun3", "r_brun4", "r_brun5", "r_brun6",
+];
 /// Quanto anda num ciclo de frente/costas (passos mais curtos).
-const VWALK_CYCLE: f64 = 26.0;
-const VRUN_CYCLE: f64 = 36.0;
+const VWALK_CYCLE: f64 = 36.0;
+const VRUN_CYCLE: f64 = 50.0;
 /// Sentado parado (primeiro quadro da folha).
 const SIT: &str = "r_walk1";
 
@@ -1271,9 +1279,9 @@ impl Cat {
                 (BWALK, BRUN)
             };
             if self.running {
-                return run[(self.stride / VRUN_CYCLE * 4.0) as usize % 4];
+                return run[(self.stride / VRUN_CYCLE * 6.0) as usize % 6];
             }
-            return walk[(self.stride / VWALK_CYCLE * 4.0) as usize % 4];
+            return walk[(self.stride / VWALK_CYCLE * 7.0) as usize % 7];
         }
         if self.moving {
             if self.running {
@@ -1916,18 +1924,27 @@ pub fn sword_pixels(cat: &Cat, frame: &str, scale: i32) -> Vec<(i32, i32, u32, f
     let Some(p) = cat.attack_phase() else {
         return Vec::new();
     };
-    let Some((mx, my)) = mouth_of(frame, cat.face, scale) else {
-        return Vec::new();
-    };
-    // De costas ou de frente a espada sai do meio da cabeça (em cima dela,
-    // ou do queixo).
+    // Visto de cima (indo para cima ou para baixo) a espada sai da ponta da
+    // cabeça; de lado, da boca.
     let s_ = scale.max(1);
-    let (mx, my) = if frame.starts_with("r_b") {
-        (mx - 2 * cat.face * s_, my - 2 * s_)
-    } else if frame.starts_with("r_f") {
-        (mx - 2 * cat.face * s_, my + s_)
+    let top_down = frame.starts_with("r_b") || frame.starts_with("r_f");
+    let Some((mx, my)) = (if top_down {
+        crate::frames::FRAMES
+            .iter()
+            .find(|f| f.0 == frame)
+            .map(|(_, rows)| {
+                let bottom = rows.iter().rposition(|r| r.contains('#')).unwrap_or(0) as i32;
+                let top = rows.iter().position(|r| r.contains('#')).unwrap_or(0) as i32;
+                if frame.starts_with("r_b") {
+                    (0, (top - bottom) * s_)
+                } else {
+                    (0, s_)
+                }
+            })
     } else {
-        (mx, my)
+        mouth_of(frame, cat.face, scale)
+    }) else {
+        return Vec::new();
     };
     let s = scale.max(1) as f64;
     let face = cat.face as f64;
