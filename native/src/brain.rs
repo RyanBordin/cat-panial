@@ -313,6 +313,8 @@ pub struct Trip {
     pub carrying: bool,
     pub then: Then,
     pub steps: i32,
+    /// Para onde vai; sem destino, vai pro lugar mais alto.
+    pub goal: Option<Key>,
 }
 
 #[derive(Clone, Debug)]
@@ -883,6 +885,10 @@ fn chase_ball(cat: &mut Cat, cur: &Surface, world: &World, b: &Ball) {
                 }
                 if chance(e.nap) {
                     let sleepy = cat.tired > 0.3;
+                    if sleepy && chance(CARRY_TO_SLEEP) {
+                        // Vai dormir: leva a bolinha na boca lá pro alto.
+                        return start_trip(cat, cur, world, Some(b), true, Then::Sleep, None);
+                    }
                     return lie_down(cat, sleepy);
                 }
                 if chance(e.bat) {
@@ -1054,12 +1060,15 @@ fn lie_down(cat: &mut Cat, sleepy: bool) {
 }
 
 /// Chance de levar a bolinha junto quando vai dormir: 90% no Automático com
-/// o dono parado, 60% nos outros casos.
-const CARRY_TO_SLEEP: f64 = 0.6;
+/// o dono parado, 80% nos outros casos.
+const CARRY_TO_SLEEP: f64 = 0.8;
 const CARRY_TO_SLEEP_AWAY: f64 = 0.9;
 /// Do nível 3 pra cima, a cada decisão brincando, chance de levar a bolinha
 /// lá pro alto para brincar em cima das janelas.
-const CARRY_TO_PLAY: f64 = 0.03;
+const CARRY_TO_PLAY: f64 = 0.1;
+/// Brincando em cima de uma janela: chance de levar a bolinha na boca para
+/// outra janela do alto.
+const CARRY_AROUND: f64 = 0.025;
 /// No Automático, quando o dono para: chance de, em vez de dormir, levar a
 /// bolinha lá pro alto e ficar de esfinge ao lado dela.
 const REST_AWAY: f64 = 0.4;
@@ -1145,6 +1154,7 @@ fn start_trip(
     ball: Option<&Ball>,
     fetch: bool,
     then: Then,
+    goal: Option<Key>,
 ) {
     cat.spree = 0;
     cat.play = 0;
@@ -1153,6 +1163,7 @@ fn start_trip(
         carrying: false,
         then,
         steps: 0,
+        goal,
     });
     trip_step(cat, cur, world, ball);
 }
@@ -1211,10 +1222,13 @@ fn trip_step(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
         }
         return;
     }
-    let Some(top) = highest(world, s) else {
+    let goal = t
+        .goal
+        .and_then(|k| world.surfaces.iter().find(|o| o.key == k).copied());
+    let Some(top) = goal.or_else(|| highest(world, s)) else {
         return finish_trip(cat);
     };
-    if cur.key == top.key || cur.y <= top.y + 2.0 {
+    if cur.key == top.key || (t.goal.is_none() && cur.y <= top.y + 2.0) {
         return finish_trip(cat);
     }
     if !go_toward(cat, cur, world, top.key) {
@@ -1295,7 +1309,7 @@ fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
     // Às vezes não dorme: leva a bolinha e fica de esfinge do lado dela.
     if cat.away {
         if chance(REST_AWAY) {
-            return start_trip(cat, cur, world, ball, true, Then::Rest);
+            return start_trip(cat, cur, world, ball, true, Then::Rest, None);
         }
         return start_trip(
             cat,
@@ -1304,6 +1318,7 @@ fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
             ball,
             chance(CARRY_TO_SLEEP_AWAY),
             Then::Sleep,
+            None,
         );
     }
     if let Some(b) = ball {
@@ -1317,14 +1332,45 @@ fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
         }
         if b.key.is_some() && b.st != BallSt::Carried {
             if sleepy {
-                return start_trip(cat, cur, world, ball, chance(CARRY_TO_SLEEP), Then::Sleep);
+                return start_trip(
+                    cat,
+                    cur,
+                    world,
+                    ball,
+                    chance(CARRY_TO_SLEEP),
+                    Then::Sleep,
+                    None,
+                );
             }
-            let high = highest(world, cat.scale);
-            if cat.e().hunt
-                && high.is_some_and(|h| h.y < b.y - 24.0 * cat.scale)
-                && chance(CARRY_TO_PLAY)
-            {
-                return start_trip(cat, cur, world, ball, true, Then::Play);
+            // Do chão (ou de uma janela baixa) leva mais; de janela em janela, menos.
+            let p = if cur.kind == Kind::Window {
+                CARRY_AROUND
+            } else {
+                CARRY_TO_PLAY
+            };
+            if cat.e().hunt && chance(p) {
+                // Leva na boca pra brincar numa janela mais alta que a
+                // bolinha (qualquer uma, não só a mais alta de todas).
+                let ups: Vec<Surface> = world
+                    .surfaces
+                    .iter()
+                    .filter(|o| {
+                        let s = cat.scale;
+                        // Do chão, sobe; de uma janela, também passeia com
+                        // ela até outra janela do alto.
+                        let up = o.y < b.y - 24.0 * s
+                            || cur.kind == Kind::Window && o.y < b.y + 40.0 * s;
+                        o.kind == Kind::Window
+                            && o.x2 - o.x1 >= 24.0 * s
+                            && Some(o.key) != b.key
+                            && up
+                    })
+                    .copied()
+                    .collect();
+                if !ups.is_empty() {
+                    let goal = ups[(rnd() * ups.len() as f64) as usize % ups.len()];
+                    return start_trip(cat, cur, world, ball, true, Then::Play, Some(goal.key));
+                }
             }
             // Bolinha em jogo: vai atrás dela.
             return chase_ball(cat, cur, world, b);

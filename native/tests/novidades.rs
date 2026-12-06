@@ -231,7 +231,7 @@ fn parado_ele_quase_sempre_leva_a_bolinha_junto_pro_alto() {
 }
 
 #[test]
-fn preguicoso_com_sono_leva_a_bolinha_pro_alto_mais_ou_menos_60_por_cento() {
+fn preguicoso_com_sono_leva_a_bolinha_pro_alto_mais_ou_menos_80_por_cento() {
     seed(10);
     let w = tall_world();
     let (mut carried, mut naps) = (0, 0);
@@ -264,7 +264,7 @@ fn preguicoso_com_sono_leva_a_bolinha_pro_alto_mais_ou_menos_60_por_cento() {
     }
     assert!(naps >= 15);
     let p = carried as f64 / naps as f64;
-    assert!((0.3..=0.9).contains(&p), "levou {carried} de {naps}");
+    assert!((0.6..=0.97).contains(&p), "levou {carried} de {naps}");
 }
 
 #[test]
@@ -399,4 +399,55 @@ fn sentado_em_cima_da_janela_o_rabo_pende_na_frente() {
         }
     }
     assert!(edge > 60, "o rabo quase não pendeu: {edge}");
+}
+
+#[test]
+fn preguicoso_brincando_leva_a_bolinha_quando_bate_o_sono() {
+    // Níveis 1 e 2 cochilam do lado da bolinha: na maioria das vezes, antes
+    // de dormir, levam ela na boca lá pro alto.
+    seed(15);
+    let w = tall_world();
+    for lvl in [1, 2] {
+        let mut cat = Cat::new(500.0, 1040.0, S);
+        cat.energy = lvl;
+        let mut b = Ball::new(900.0, 1040.0, S);
+        let (mut picks, mut was) = (0, false);
+        for _ in 0..60 * 60 * 20 {
+            b.step(DT, &w);
+            step(&mut cat, DT, &w, Some(&mut b));
+            let now = b.st == BallSt::Carried;
+            picks += (now && !was) as i32;
+            was = now;
+        }
+        assert!(
+            picks >= 3,
+            "nível {lvl} levou a bolinha só {picks} vezes em 20 min"
+        );
+    }
+}
+
+#[test]
+fn nivel_alto_leva_a_bolinha_pra_brincar_varias_vezes() {
+    seed(16);
+    let w = world(
+        &[disp(1, 0.0), disp(2, 1920.0)],
+        &[
+            win(1, 300.0, 700.0, 500.0, 340.0),
+            win(2, 1000.0, 500.0, 500.0, 540.0),
+            win(3, 2600.0, 350.0, 600.0, 690.0),
+            win(4, 150.0, 300.0, 700.0, 300.0),
+        ],
+    );
+    let mut cat = Cat::new(500.0, 1040.0, S);
+    cat.energy = 3;
+    let mut b = Ball::new(900.0, 1040.0, S);
+    let (mut picks, mut was) = (0, false);
+    for _ in 0..60 * 60 * 20 {
+        b.step(DT, &w);
+        step(&mut cat, DT, &w, Some(&mut b));
+        let now = b.st == BallSt::Carried;
+        picks += (now && !was) as i32;
+        was = now;
+    }
+    assert!(picks >= 6, "levou a bolinha só {picks} vezes em 20 min");
 }

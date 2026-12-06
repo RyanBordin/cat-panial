@@ -89,8 +89,9 @@ dormir. Com mais de um monitor, ele passa de um para o outro.
   - Em cima de uma janela ele cuida para ela não cair: se o tapa fosse
     derrubar, 8 em cada 10 vezes ele passa para o outro lado e bate para
     dentro. No chão joga livre.
-  - Às vezes leva a bolinha na boca para o alto: ao ir dormir (6 em cada 10
-    vezes) ou, do 3 pra cima, para brincar lá em cima.
+  - Leva a bolinha na boca para o alto: ao ir dormir (8 em cada 10 vezes,
+    em qualquer nível) e, do 3 pra cima, para brincar em cima das janelas,
+    às vezes passeando com ela de uma janela para outra.
 - Versão nativa, detalhes: descansando sem dormir ele fica de esfinge
   (pãozinho, mexendo a pontinha do rabo); dormindo aparece um "zzz"; sentado
   em cima de uma janela (e às vezes deitado) o rabo pende e dá uma voltinha
