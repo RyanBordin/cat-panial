@@ -34,6 +34,8 @@ const START: u16 = 0x0010;
 const BTN_A: u16 = 0x1000;
 const BTN_B: u16 = 0x2000;
 const BTN_X: u16 = 0x4000;
+const BTN_Y: u16 = 0x8000;
+const BTN_RB: u16 = 0x0200;
 const DEADZONE: f64 = 7849.0;
 
 /// O que o controle mandou neste quadro.
@@ -46,6 +48,12 @@ pub struct PadInput {
     pub action: bool,
     pub roll: bool,
     pub toggle: bool,
+    /// Combate: X bate (ou atira mirando), B segura o escudo, gatilho
+    /// esquerdo mira (o analógico direito aponta).
+    pub attack: bool,
+    pub guard: bool,
+    pub aim: bool,
+    pub aim_dir: Option<(f64, f64)>,
 }
 
 pub struct Pad {
@@ -140,13 +148,21 @@ impl Pad {
         }
         let pressed = b & !self.prev;
         self.prev = b;
+        let (ax, ay) = (
+            stick(g.rx).clamp(-1.0, 1.0),
+            (-stick(g.ry)).clamp(-1.0, 1.0),
+        );
         PadInput {
             dx,
             dy,
-            run: b & BTN_X != 0 || g.right_trigger > 60,
-            action: pressed & BTN_A != 0,
-            roll: pressed & BTN_B != 0,
+            run: g.right_trigger > 60 || b & BTN_RB != 0,
+            action: pressed & BTN_Y != 0,
+            roll: pressed & BTN_A != 0,
             toggle: pressed & START != 0,
+            attack: pressed & BTN_X != 0,
+            guard: b & BTN_B != 0,
+            aim: g.left_trigger > 60,
+            aim_dir: (ax.hypot(ay) > 0.3).then_some((ax, ay)),
         }
     }
 }
