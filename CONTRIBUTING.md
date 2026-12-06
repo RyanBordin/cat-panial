@@ -1,4 +1,4 @@
-# Contribuindo com o Cat Panial
+# Contribuindo com o Prismo
 
 Contribuições são bem-vindas, desde quadros novos de animação até melhorias
 no comportamento do gato ou correções de bugs.
@@ -17,9 +17,9 @@ rodando `npm start`.
 
 Variáveis de ambiente úteis:
 
-- `CAT_PANIAL_DEBUG=1`: imprime no terminal, uma vez por segundo, o estado do
+- `PRISMO_DEBUG=1`: imprime no terminal, uma vez por segundo, o estado do
   gato e onde ele está pisando.
-- `CAT_PANIAL_SMOKE=5000`: abre, roda 5 segundos e fecha (para testes
+- `PRISMO_SMOKE=5000`: abre, roda 5 segundos e fecha (para testes
   automáticos).
 
 ## Desenhando quadros
@@ -59,5 +59,5 @@ carregar, o gato continua funcionando, só que sem subir nas janelas.
 
 ## Reportando problemas
 
-Abra uma issue descrevendo o sistema operacional, a versão do Cat Panial e o
+Abra uma issue descrevendo o sistema operacional, a versão do Prismo e o
 que aconteceu. Prints ou um GIF ajudam bastante para bugs visuais.

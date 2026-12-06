@@ -1,4 +1,4 @@
-//! Cat Panial nativo: o gatinho pixel art que vive na tela.
+//! Prismo nativo: o gatinho pixel art que vive na tela.
 //! A lógica (cérebro, bolinha, superfícies, quadros) não depende do sistema
 //! e é testada com `cargo test`; a parte do Windows fica em `win/`.
 

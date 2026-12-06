@@ -57,10 +57,10 @@ pub mod ao_vivo {
     use std::path::PathBuf;
     use std::time::SystemTime;
 
-    /// A pasta dos mapas: `CAT_PANIAL_MAPAS`, ou pixelartpack/mapas ao lado
+    /// A pasta dos mapas: `PRISMO_MAPAS`, ou pixelartpack/mapas ao lado
     /// do exe ou umas pastas acima (o exe de teste fica em release/nativo).
     pub fn folder() -> Option<PathBuf> {
-        if let Some(d) = std::env::var_os("CAT_PANIAL_MAPAS") {
+        if let Some(d) = std::env::var_os("PRISMO_MAPAS") {
             return Some(PathBuf::from(d));
         }
         let exe = std::env::current_exe().ok()?;

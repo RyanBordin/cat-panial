@@ -1,5 +1,5 @@
 // Configuração do gato, no mesmo arquivo JSON da versão antiga (Electron):
-// %APPDATA%\Cat Panial\cat-panial-config.json. Assim quem atualiza não perde
+// %APPDATA%\Prismo\prismo-config.json. Assim quem atualiza não perde
 // cor, tamanho e energia. Um leitor de JSON mínimo, só para esse objeto raso.
 
 #[derive(Clone, Debug, PartialEq)]

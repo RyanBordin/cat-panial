@@ -11,14 +11,17 @@ import { createX11Lister } from './world/x11.js';
 
 // Sem aceleração de vídeo: o gato é um desenho de 24x20 pixels, e desenhar
 // isso sem a placa de vídeo é de graça. Assim o processo da GPU não carrega o
-// driver de vídeo, o que economiza memória. CAT_PANIAL_GPU=1 liga de volta.
-if (!process.env.CAT_PANIAL_GPU) app.disableHardwareAcceleration();
+// driver de vídeo, o que economiza memória. PRISMO_GPU=1 liga de volta.
+if (!process.env.PRISMO_GPU) app.disableHardwareAcceleration();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Dentro de src/ para ir junto no executável; tray@2x.png é usado sozinho em
 // telas com zoom de 200%.
 const trayIconPath = path.join(__dirname, 'icons', 'tray.png');
-const configPath = path.join(app.getPath('userData'), 'cat-panial-config.json');
+const configPath = path.join(app.getPath('userData'), 'prismo-config.json');
+// Onde a configuração ficava antes do projeto virar Prismo (nome antigo):
+// lida só quando ainda não existe a nova, para ninguém perder os ajustes.
+const oldConfigPath = path.join(app.getPath('appData'), 'Cat Panial', 'cat-panial-config.json'); // nome antigo
 
 // Ritmo do loop: 60 quadros por segundo quando ele se mexe; parado (sentado,
 // deitado, dormindo) e sem o mouse por perto, 8 bastam e a CPU descansa.
@@ -68,7 +71,8 @@ const canIgnoreMouse = process.platform !== 'linux'; // Linux não repassa o mou
 
 function loadConfig() {
   try {
-    return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(configPath, 'utf-8')) };
+    const file = fs.existsSync(configPath) ? configPath : oldConfigPath;
+    return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(file, 'utf-8')) };
   } catch {
     return { ...DEFAULTS };
   }
@@ -489,7 +493,7 @@ function tick() {
   const mouseNear = cursor.x > b.x - b.width && cursor.x < b.x + 2 * b.width && cursor.y > b.y - b.height && cursor.y < b.y + 2 * b.height;
   calm = !ball && !pressed && !cat.hold && !mouseNear && !BUSY_STATES.has(cat.st) && now - lastMoveAt > CALM_AFTER_MS;
 
-  if (process.env.CAT_PANIAL_DEBUG && now - (tick.lastLog || 0) > 1000) {
+  if (process.env.PRISMO_DEBUG && now - (tick.lastLog || 0) > 1000) {
     tick.lastLog = now;
     console.log('DEBUG', cat.st, calm ? 'calmo' : '', cat.surfKey, Math.round(cat.x), Math.round(cat.y), world.surfaces.length, ball ? `ball ${ball.key} ${Math.round(ball.x)},${Math.round(ball.y)}` : '');
   }
@@ -512,7 +516,7 @@ function loop() {
 const fromBall = (e) => ballWin && !ballWin.isDestroyed() && e.sender === ballWin.webContents;
 
 ipcMain.on('menu', (e) => {
-  if (process.env.CAT_PANIAL_DEBUG) console.log('MENU', fromBall(e) ? 'ball' : 'cat');
+  if (process.env.PRISMO_DEBUG) console.log('MENU', fromBall(e) ? 'ball' : 'cat');
   if (fromBall(e)) popupMenu(ballWin);
   else if (win) popupMenu(win);
 });
@@ -558,7 +562,7 @@ function callCat() {
 
 function buildTrayMenu() {
   return Menu.buildFromTemplate([
-    { label: 'Cat Panial', enabled: false },
+    { label: 'Prismo', enabled: false },
     { type: 'separator' },
     ballMenuItem(),
     { label: 'Brincar sozinho', click: () => command(cat, 'play') },
@@ -628,7 +632,7 @@ function refreshTray() {
 function createTray() {
   const icon = nativeImage.createFromPath(trayIconPath);
   tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
-  tray.setToolTip('Cat Panial');
+  tray.setToolTip('Prismo');
   tray.setContextMenu(buildTrayMenu());
   tray.on('click', () => tray.popUpContextMenu());
 }
@@ -664,15 +668,15 @@ if (!app.requestSingleInstanceLock()) {
     loop();
     setInterval(keepOnTop, 1000);
 
-    if (process.env.CAT_PANIAL_BALL) setTimeout(startBall, 1500);
+    if (process.env.PRISMO_BALL) setTimeout(startBall, 1500);
     // Usado para medir o consumo com ele dormindo: manda dormir sempre que acordar.
-    if (process.env.CAT_PANIAL_SLEEP) setInterval(() => cat.st !== 'sleep' && cat.st !== 'loaf' && command(cat, 'sleep'), 1000);
-    if (process.env.CAT_PANIAL_SMOKE) {
+    if (process.env.PRISMO_SLEEP) setInterval(() => cat.st !== 'sleep' && cat.st !== 'loaf' && command(cat, 'sleep'), 1000);
+    if (process.env.PRISMO_SMOKE) {
       // Usado em teste automatizado: roda alguns segundos e sai.
       setTimeout(() => {
         console.log('SMOKE', JSON.stringify({ st: cat.st, x: Math.round(cat.x), y: Math.round(cat.y), lister: Boolean(lister), ball: ball && { key: ball.key, x: Math.round(ball.x), y: Math.round(ball.y) } }));
         app.quit();
-      }, Number(process.env.CAT_PANIAL_SMOKE));
+      }, Number(process.env.PRISMO_SMOKE));
     }
   });
 

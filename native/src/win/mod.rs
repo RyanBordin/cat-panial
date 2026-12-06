@@ -83,7 +83,9 @@ const ID_SHELF_CLEAR: u32 = 62;
 const ID_QUIT: u32 = 99;
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-const RUN_VALUE: &str = "Cat Panial";
+const RUN_VALUE: &str = "Prismo";
+/// O valor da chave Run de antes do novo nome (nome antigo).
+const OLD_RUN_VALUE: &str = "Cat Panial"; // nome antigo
 
 fn w(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -303,10 +305,10 @@ struct App {
 pub fn run() {
     unsafe {
         // Uma instância só: a segunda chama o gato até o mouse e sai.
-        let mutex_name = w("CatPanialNative.SingleInstance");
+        let mutex_name = w("PrismoNative.SingleInstance");
         CreateMutexW(null(), 1, mutex_name.as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            let cls = w("CatPanialApp");
+            let cls = w("PrismoApp");
             let other = FindWindowW(cls.as_ptr(), null());
             if !other.is_null() {
                 PostMessageW(other, WM_CALL, 0, 0);
@@ -314,8 +316,9 @@ pub fn run() {
             return;
         }
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        migrate_autostart();
         let hinst = GetModuleHandleW(null());
-        for (name, cursor) in [("CatPanialApp", false), ("CatPanialSprite", true)] {
+        for (name, cursor) in [("PrismoApp", false), ("PrismoSprite", true)] {
             let cls = w(name);
             let wc = WNDCLASSW {
                 style: 0,
@@ -346,8 +349,8 @@ pub fn run() {
 }
 
 fn sprite_window(hinst: HINSTANCE, w_: i32, h_: i32) -> HWND {
-    let cls = w("CatPanialSprite");
-    let title = w("Cat Panial");
+    let cls = w("PrismoSprite");
+    let title = w("Prismo");
     unsafe {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
@@ -369,8 +372,18 @@ fn sprite_window(hinst: HINSTANCE, w_: i32, h_: i32) -> HWND {
 fn config_path() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|a| {
         PathBuf::from(a)
-            .join("Cat Panial")
-            .join("cat-panial-config.json")
+            .join("Prismo")
+            .join("prismo-config.json")
+    })
+}
+
+/// Onde a configuração ficava antes do projeto virar Prismo (nome antigo).
+/// Só é lida quando ainda não existe a nova, para ninguém perder cor e ajustes.
+fn old_config_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|a| {
+        PathBuf::from(a)
+            .join("Cat Panial") // nome antigo
+            .join("cat-panial-config.json") // nome antigo
     })
 }
 
@@ -386,11 +399,12 @@ impl App {
         let config = path
             .as_ref()
             .and_then(|p| std::fs::read_to_string(p).ok())
+            .or_else(|| old_config_path().and_then(|p| std::fs::read_to_string(p).ok()))
             .map(|t| Config::parse(&t))
             .unwrap_or_default();
         let app_hwnd = unsafe {
-            let cls = w("CatPanialApp");
-            let title = w("Cat Panial");
+            let cls = w("PrismoApp");
+            let title = w("Prismo");
             CreateWindowExW(
                 WS_EX_TOOLWINDOW,
                 cls.as_ptr(),
@@ -487,7 +501,7 @@ impl App {
         app.make_house();
         hook_window_events();
         app.poll_windows();
-        if std::env::var_os("CAT_PANIAL_BALL").is_some() {
+        if std::env::var_os("PRISMO_BALL").is_some() {
             app.start_ball();
         }
         app
@@ -1059,7 +1073,7 @@ impl App {
             self.next_activity = now + Duration::from_secs(1);
             self.sample_activity();
         }
-        if std::env::var_os("CAT_PANIAL_SLEEP").is_some() && now >= self.next_sleep_cmd {
+        if std::env::var_os("PRISMO_SLEEP").is_some() && now >= self.next_sleep_cmd {
             // Usado para medir o consumo com ele dormindo.
             self.next_sleep_cmd = now + Duration::from_secs(1);
             if !matches!(self.cat.st, St::Sleep | St::Loaf) {
@@ -1791,7 +1805,7 @@ impl App {
             };
             let multi = self.displays.len() > 1;
             if tray {
-                add(m, 0, "Cat Panial", false, false);
+                add(m, 0, "Prismo", false, false);
                 sep(m);
                 if self.house.is_some() {
                     add(m, ID_CASA, "Abrir a casinha", false, true);
@@ -2030,7 +2044,7 @@ impl App {
             nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
             nid.uCallbackMessage = WM_TRAY;
             nid.hIcon = icon;
-            for (i, c) in "Cat Panial".encode_utf16().enumerate() {
+            for (i, c) in "Prismo".encode_utf16().enumerate() {
                 nid.szTip[i] = c;
             }
             if Shell_NotifyIconW(NIM_MODIFY, &nid) == 0 {
@@ -2068,6 +2082,29 @@ fn autostart_enabled() -> bool {
             null_mut(),
             null_mut(),
         ) == 0
+    }
+}
+
+/// Quem marcou "Abrir com o Windows" ainda com o nome antigo continua com
+/// ele marcado: troca o valor antigo da chave Run pelo novo, apontando para
+/// este exe.
+fn migrate_autostart() {
+    let key = w(RUN_KEY);
+    let old = w(OLD_RUN_VALUE);
+    let had_old = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            old.as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+        ) == 0
+    };
+    if had_old {
+        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), old.as_ptr()) };
+        set_autostart(true);
     }
 }
 
