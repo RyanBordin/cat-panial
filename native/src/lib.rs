@@ -1,0 +1,14 @@
+//! Cat Panial nativo: o gatinho pixel art que vive na tela.
+//! A lógica (cérebro, bolinha, superfícies, quadros) não depende do sistema
+//! e é testada com `cargo test`; a parte do Windows fica em `win/`.
+
+pub mod ball;
+pub mod brain;
+pub mod config;
+pub mod frames;
+pub mod layout;
+pub mod rng;
+pub mod world;
+
+#[cfg(windows)]
+pub mod win;

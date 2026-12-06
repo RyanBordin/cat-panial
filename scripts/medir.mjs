@@ -1,8 +1,9 @@
 // Mede quanto o gato gasta de CPU e memória: abre o app, espera ele
 // acordar, mede por um tempo com ele ativo e depois dormindo.
 //
-//   npm run medir            (30 s em cada cenário)
-//   npm run medir -- 60      (60 s em cada cenário)
+//   npm run medir                         (30 s em cada cenário, versão Electron)
+//   npm run medir -- 60                   (60 s em cada cenário)
+//   npm run medir -- 30 caminho\do\cat-panial.exe   (mede a versão nativa)
 //
 // Soma o processo principal e todos os filhos (janela, GPU, rede...).
 // CPU em % de UM núcleo (100% = um núcleo inteiro ocupado). Funciona no
@@ -15,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const secs = Number(process.argv[2]) || 30;
+const exe = process.argv[3] ? path.resolve(process.argv[3]) : null;
 const WARMUP = 8;
 const win = process.platform === 'win32';
 const electron = path.join(root, 'node_modules', 'electron', 'dist', win ? 'electron.exe' : 'electron');
@@ -84,7 +86,8 @@ async function sample(rootPid) {
 }
 
 async function scenario(label, env) {
-  const child = spawn(electron, [...(win ? [] : ['--no-sandbox']), root], {
+  const [cmd, args] = exe ? [exe, []] : [electron, [...(win ? [] : ['--no-sandbox']), root]];
+  const child = spawn(cmd, args, {
     env: { ...process.env, ...env },
     stdio: 'ignore',
   });
@@ -108,6 +111,6 @@ async function scenario(label, env) {
   await sleep(1500);
 }
 
-console.log(`Medindo ${secs} s em cada cenário (mais ${WARMUP} s para abrir)...`);
+console.log(`Medindo ${exe ? path.basename(exe) : 'a versão Electron'}: ${secs} s em cada cenário (mais ${WARMUP} s para abrir)...`);
 await scenario('Gato ativo (energia do seu config)', {});
 await scenario('Gato dormindo', { CAT_PANIAL_SLEEP: '1' });
