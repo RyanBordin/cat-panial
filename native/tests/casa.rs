@@ -90,8 +90,7 @@ fn jogador_controla_o_gato() {
                 dx: 1.0,
                 dy: -0.5,
                 run: true,
-                action: false,
-                roll: false,
+                ..Default::default()
             },
         );
         assert!(
@@ -153,7 +152,7 @@ fn filme() {
         dy,
         run,
         action,
-        roll: false,
+        ..Default::default()
     };
     // (segundos, comando)
     let script: Vec<(f64, casa::Input)> = vec![
@@ -179,21 +178,38 @@ fn filme() {
         (0.6, i(0.0, -1.0, false, false)),
         (0.4, i(0.0, 0.0, false, false)),
         (0.8, i(0.0, 0.0, false, false)),
+        (0.3, i(-1.0, 0.0, false, false)),
+        (0.5, i(0.0, 0.0, false, false)),
+        (0.5, i(0.0, 0.0, false, false)),
+        (1.2, i(-1.0, 0.0, false, false)),
+        (0.5, i(0.0, 0.0, false, false)),
+        (0.6, i(0.0, 0.0, false, false)),
+        (1.2, i(0.0, 0.0, false, false)),
     ];
     for (k, (secs, mut inp)) in script.into_iter().enumerate() {
         if k == 10 {
             h.hud.hurt();
         }
         let roll = matches!(k, 16 | 17 | 18);
+        // Combate: espada, espada de novo, escudo, mira e dois tiros.
+        inp.attack = matches!(k, 21 | 22 | 25 | 26);
+        inp.guard = k == 23;
+        inp.aim = matches!(k, 24 | 25 | 26);
+        if inp.aim {
+            inp.aim_dir = Some((1.0, -0.5 + 0.5 * (k - 24) as f64));
+        }
         let mut t = 0.0;
         let mut first = true;
+        let attack = inp.attack;
         while t < secs {
             inp.roll = roll && first;
+            inp.attack = attack && first;
             first = false;
             h.step(1.0 / 30.0, &inp);
             t += 1.0 / 30.0;
             casa::render(&h.room, Some(&h.cat), &look, &mut buf);
             let (w, hh) = (h.room.data.w, h.room.data.h);
+            casa::render_fx(&h, &mut buf);
             casa::render_hud(&h.hud, w, hh, &mut buf);
             let mut s = format!("P6 {w} {hh} 255\n").into_bytes();
             for p in &buf {
@@ -323,4 +339,96 @@ fn rolada_e_rapida_e_invencivel_no_comeco() {
         rolled > 30.0 || !h.room.open_at(h.cat.x as i32 + 6, h.cat.y as i32),
         "rolou só {rolled}"
     );
+}
+
+/// As armas são desenhadas grudadas no gato, dos dois lados.
+#[test]
+fn armas_ficam_no_lugar_do_gato_dos_dois_lados() {
+    let pal = [0xf08a2cu32; 3];
+    let look = casa::Look {
+        table: cat_panial::layout::Table::simple(),
+        pal: &pal,
+        scale: 2,
+    };
+    for frame in ["r_atk1", "r_atk2", "r_atk3", "r_guard", "r_aim", "r_shoot"] {
+        for face in [1, -1] {
+            let cat: std::collections::HashSet<(i32, i32)> = look
+                .pixels(frame, face)
+                .iter()
+                .map(|p| (p.0, p.1))
+                .collect();
+            let arms = casa::weapon_pixels(frame, face, 2);
+            assert!(!arms.is_empty(), "{frame} sem arma");
+            // A arma fica na frente do gato (do lado para onde ele olha).
+            let front = arms.iter().filter(|p| p.0 * face > 0).count();
+            assert!(front * 2 > arms.len(), "{frame} {face}: arma atrás");
+            assert!(
+                arms.iter().all(|p| !cat.contains(&(p.0, p.1))),
+                "{frame} {face}: arma em cima do gato"
+            );
+            // Encosta no gato (pelo menos um pixel vizinho).
+            assert!(
+                arms.iter().any(|p| [(2, 0), (-2, 0), (0, 2), (0, -2)]
+                    .iter()
+                    .any(|d| cat.contains(&(p.0 + d.0, p.1 + d.1)))),
+                "{frame} {face}: arma solta"
+            );
+        }
+    }
+}
+
+/// Espada bate na frente, escudo segura o dano, e a flecha voa e crava.
+#[test]
+fn espada_escudo_e_flecha() {
+    let Some(mut h) = House::new() else { return };
+    h.set_manual(true);
+    let atk = casa::Input {
+        attack: true,
+        ..Default::default()
+    };
+    h.step(0.02, &atk);
+    assert!(h.cat.attack_phase().is_some());
+    for _ in 0..6 {
+        h.step(0.02, &casa::Input::default());
+    }
+    let b = h.cat.sword_box().expect("golpe sem área");
+    assert!(b.0 > h.cat.x - 1.0 || b.2 < h.cat.x + 1.0);
+    for _ in 0..20 {
+        h.step(0.02, &casa::Input::default());
+    }
+    assert!(h.cat.attack_phase().is_none());
+    // Escudo: não perde vida.
+    let guard = casa::Input {
+        guard: true,
+        ..Default::default()
+    };
+    h.step(0.02, &guard);
+    assert!(h.cat.guarding);
+    assert!(!h.hurt());
+    assert_eq!(h.hud.lives, casa::MAX_LIVES);
+    h.step(0.02, &casa::Input::default());
+    assert!(!h.cat.guarding);
+    // Arco: mira e atira; a flecha voa e some ou crava em algo.
+    let aim = casa::Input {
+        aim: true,
+        aim_dir: Some((-1.0, 0.0)),
+        ..Default::default()
+    };
+    h.step(0.02, &aim);
+    assert_eq!(h.cat.face, -1);
+    h.step(
+        0.02,
+        &casa::Input {
+            attack: true,
+            ..aim
+        },
+    );
+    assert_eq!(h.arrows.len(), 1);
+    let x0 = h.arrows[0].x;
+    h.step(0.05, &aim);
+    assert!(h.arrows[0].x < x0 || h.arrows[0].stuck > 0.0);
+    for _ in 0..100 {
+        h.step(0.05, &casa::Input::default());
+    }
+    assert!(h.arrows.is_empty());
 }

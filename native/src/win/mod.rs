@@ -294,6 +294,8 @@ struct App {
     pad: pad::Pad,
     keys_prev: [bool; 4],
     keys_test: [bool; 2],
+    /// Clique esquerdo na casinha controlando: bater (ou atirar).
+    click_attack: bool,
     next_reload: Instant,
     quit: bool,
 }
@@ -462,6 +464,7 @@ impl App {
             pad: pad::Pad::new(),
             keys_prev: [false; 4],
             keys_test: [false; 2],
+            click_attack: false,
             next_reload: now,
             quit: false,
         };
@@ -1320,6 +1323,11 @@ impl App {
                     self.drop_cat();
                 }
             }
+            // Controlando, o botão direito é o escudo (sem menu).
+            Ev::Menu(h)
+                if h == self.casa_hwnd
+                    && !h.is_null()
+                    && self.house.as_ref().map_or(false, |h| h.manual) => {}
             Ev::Menu(h) if h == self.casa_hwnd && !h.is_null() => self.popup(true),
             Ev::CasaClose => self.close_house(),
             Ev::CasaControl => self.toggle_control(),
@@ -1444,7 +1452,9 @@ impl App {
             self.home,
             h.hud.key(),
         );
-        if self.casa_last == Some(key) {
+        // Flechas voando e a mira mudam sem o gato mudar: sempre redesenha.
+        let fx = !h.arrows.is_empty() || h.cat.aiming.is_some();
+        if self.casa_last == Some(key) && !fx {
             return;
         }
         self.casa_last = Some(key);
@@ -1465,6 +1475,7 @@ impl App {
         let (w_, h_) = (h.room.data.w, h.room.data.h);
         if self.home {
             crate::casa::render(&h.room, Some(&h.cat), &look, &mut self.casa_fb);
+            crate::casa::render_fx(h, &mut self.casa_fb);
             crate::casa::render_hud(&h.hud, w_, h_, &mut self.casa_fb);
             let b = crate::casa::cat_box(&h.cat, &look);
             casinha::show(self.casa_hwnd, &self.casa_fb, w_, h_, Some(b));
@@ -1478,6 +1489,11 @@ impl App {
     /// Clique na casinha: em cima do gato, tira ele de lá pela mão.
     fn house_down(&mut self, x: i32, y: i32) {
         if !self.home {
+            return;
+        }
+        // Controlando, o botão esquerdo é a espada (ou o tiro do arco).
+        if self.house.as_ref().map_or(false, |h| h.manual) {
+            self.click_attack = true;
             return;
         }
         if !casinha::over_cat(self.casa_hwnd, x, y) {
@@ -1614,6 +1630,24 @@ impl App {
         inp.run = down(0x10) || p.run;
         inp.action = action || p.action;
         inp.roll = roll || p.roll;
+        // Combate: clique esquerdo bate, direito segura o escudo, F mira o
+        // arco para o mouse (e o clique atira).
+        inp.attack = std::mem::take(&mut self.click_attack) || p.attack;
+        inp.guard = down(0x02) || p.guard;
+        inp.aim = down(0x46) || p.aim;
+        inp.aim_dir = p.aim_dir;
+        if down(0x46) {
+            if let Some(h) = self.house.as_ref() {
+                let c = cursor_pos();
+                let mut pt = POINT { x: c.0, y: c.1 };
+                unsafe {
+                    windows_sys::Win32::Graphics::Gdi::ScreenToClient(self.casa_hwnd, &mut pt)
+                };
+                let (mx, my) = casinha::to_map(self.casa_hwnd, pt.x, pt.y);
+                let (ox, oz) = h.cat.mouth();
+                inp.aim_dir = Some((mx - (h.cat.x + ox), my - (h.cat.y - oz)));
+            }
+        }
         inp
     }
 

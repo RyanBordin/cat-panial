@@ -253,6 +253,17 @@ impl Room {
     }
 
     /// Os pés do gato cabem em (x, y)? O corpo tem uns 10 px de largura.
+    /// Um ponto que segura uma flecha: parede ou o pé de um móvel.
+    pub fn blocks_point(&self, x: f64, y: f64) -> bool {
+        let (x, y) = (x.round() as i32, y.round() as i32);
+        self.solid_tile(x, y)
+            || self.objs.iter().any(|o| {
+                o.foot.map_or(false, |(x0, y0, x1, y1)| {
+                    x >= x0 && x < x1 && y >= y0 && y < y1
+                })
+            })
+    }
+
     pub fn open_at(&self, x: i32, y: i32) -> bool {
         const HALF: i32 = 5;
         if x < HALF + 1 || x >= self.data.w - HALF - 1 || y >= self.data.h - 1 {
@@ -476,6 +487,31 @@ pub struct Cat {
     pub roll: f64,
     pub roll_dir: (f64, f64),
     pub roll_cool: f64,
+    /// Golpe de espada: tempo que falta, e a pausa antes do próximo.
+    pub atk: f64,
+    pub atk_cool: f64,
+    /// Escudo levantado neste quadro.
+    pub guarding: bool,
+    /// Mirando: direção da mira (tamanho 1).
+    pub aiming: Option<(f64, f64)>,
+    /// Quadro da corda solta depois do tiro, e a pausa antes do próximo.
+    pub shot: f64,
+    pub shot_cool: f64,
+    /// Flechas que acabaram de sair (a casinha pega e faz voar).
+    pub shots: Vec<Arrow>,
+}
+
+/// Uma flecha voando (ou cravada na parede, com `stuck` > 0).
+#[derive(Clone, Debug)]
+pub struct Arrow {
+    pub x: f64,
+    pub y: f64,
+    /// Altura acima do chão (sai da boca do gato).
+    pub z: f64,
+    pub vx: f64,
+    pub vy: f64,
+    pub life: f64,
+    pub stuck: f64,
 }
 
 /// Comandos do jogador num quadro: direção (-1 a 1 em cada eixo), correr, e
@@ -488,6 +524,15 @@ pub struct Input {
     pub action: bool,
     /// Rolar (só no quadro em que foi apertado).
     pub roll: bool,
+    /// Bater com a espada, ou atirar se estiver mirando (só no quadro em
+    /// que foi apertado).
+    pub attack: bool,
+    /// Segurando o escudo.
+    pub guard: bool,
+    /// Segurando a mira do arco, e para onde (relativo ao gato; None = para
+    /// a frente ou para onde anda).
+    pub aim: bool,
+    pub aim_dir: Option<(f64, f64)>,
 }
 
 /// Velocidades (pixels do mapa por segundo) e quanto acelera e freia.
@@ -523,6 +568,15 @@ const ROLL_COOL: f64 = 0.12;
 const ROLL: [&str; 8] = [
     "r_roll1", "r_roll2", "r_roll3", "r_roll4", "r_roll5", "r_roll6", "r_roll7", "r_roll8",
 ];
+/// Espada: golpe curto com um passinho para a frente.
+const ATK_TIME: f64 = 0.30;
+const ATK_COOL: f64 = 0.08;
+const ATK_LUNGE: f64 = 110.0;
+/// Escudo: anda devagar com ele levantado.
+const GUARD_SPEED: f64 = 28.0;
+/// Arco: velocidade da flecha e pausa entre tiros.
+pub const ARROW_SPEED: f64 = 240.0;
+const SHOT_COOL: f64 = 0.35;
 /// Sentado parado (primeiro quadro da folha).
 const SIT: &str = "r_walk1";
 
@@ -555,6 +609,13 @@ impl Cat {
             roll: 0.0,
             roll_dir: (1.0, 0.0),
             roll_cool: 0.0,
+            atk: 0.0,
+            atk_cool: 0.0,
+            guarding: false,
+            aiming: None,
+            shot: 0.0,
+            shot_cool: 0.0,
+            shots: Vec::new(),
         }
     }
 
@@ -760,8 +821,17 @@ impl Cat {
         self.clock += dt;
         let mag = inp.dx.hypot(inp.dy);
         self.roll_cool = (self.roll_cool - dt).max(0.0);
+        self.atk_cool = (self.atk_cool - dt).max(0.0);
+        self.shot_cool = (self.shot_cool - dt).max(0.0);
+        self.shot = (self.shot - dt).max(0.0);
+        self.guarding = false;
         if self.roll > 0.0 {
+            self.aiming = None;
             self.step_roll(room, dt);
+            return;
+        }
+        if self.atk > 0.0 {
+            self.step_attack(room, dt);
             return;
         }
         if inp.roll && self.roll_cool <= 0.0 {
@@ -780,7 +850,63 @@ impl Cat {
             self.act = Act::Idle;
             self.still = 0.0;
             self.roll = ROLL_TIME;
+            self.aiming = None;
             self.step_roll(room, dt);
+            return;
+        }
+        if inp.aim {
+            // Mirando: fica firme, vira para a mira, e o botão de bater atira.
+            self.ready(room);
+            let d = inp
+                .aim_dir
+                .filter(|d| d.0.hypot(d.1) > 0.5)
+                .or_else(|| (mag > 0.2).then(|| (inp.dx, inp.dy)))
+                .or(self.aiming)
+                .unwrap_or((self.face as f64, 0.0));
+            let n = d.0.hypot(d.1).max(1e-9);
+            let d = (d.0 / n, d.1 / n);
+            if d.0.abs() > 0.2 {
+                self.face = d.0.signum() as i32;
+            }
+            self.aiming = Some(d);
+            self.brake(room, dt);
+            if inp.attack && self.shot_cool <= 0.0 {
+                let (mx, mz) = self.mouth();
+                self.shots.push(Arrow {
+                    x: self.x + mx,
+                    y: self.y,
+                    z: mz,
+                    vx: d.0 * ARROW_SPEED,
+                    vy: d.1 * ARROW_SPEED,
+                    life: 2.0,
+                    stuck: 0.0,
+                });
+                self.shot = 0.15;
+                self.shot_cool = SHOT_COOL;
+            }
+            return;
+        }
+        self.aiming = None;
+        if inp.attack && self.atk_cool <= 0.0 {
+            self.ready(room);
+            if mag > 0.2 && inp.dx.abs() > 0.2 {
+                self.face = inp.dx.signum() as i32;
+            }
+            self.atk = ATK_TIME;
+            self.step_attack(room, dt);
+            return;
+        }
+        if inp.guard {
+            // Escudo levantado: anda devagar, sem virar.
+            self.ready(room);
+            self.guarding = true;
+            let face = self.face;
+            if mag > 0.2 {
+                self.drive(room, inp.dx / mag, inp.dy / mag, GUARD_SPEED, dt);
+            } else {
+                self.brake(room, dt);
+            }
+            self.face = face;
             return;
         }
         if inp.action {
@@ -866,6 +992,70 @@ impl Cat {
             self.vx = self.roll_dir.0 * PLAYER_WALK;
             self.vy = self.roll_dir.1 * PLAYER_WALK;
         }
+    }
+
+    /// Sai de qualquer pose de descanso para lutar (na hora).
+    fn ready(&mut self, room: &Room) {
+        if self.act != Act::Idle || !self.trans.is_empty() || self.walking() {
+            self.leave_bed(room);
+            self.path.clear();
+            self.trans.clear();
+            self.act = Act::Idle;
+        }
+        self.still = 0.0;
+    }
+
+    /// Para rápido (sem comando).
+    fn brake(&mut self, room: &Room, dt: f64) {
+        if self.speed() > 0.0 {
+            self.drive(room, 0.0, 0.0, 0.0, dt);
+            if !self.moving {
+                self.vx = 0.0;
+                self.vy = 0.0;
+            }
+        }
+        self.moving = false;
+    }
+
+    fn step_attack(&mut self, room: &Room, dt: f64) {
+        self.atk = (self.atk - dt).max(0.0);
+        let p = 1.0 - self.atk / ATK_TIME;
+        // Passinho para a frente no meio do golpe.
+        let v = if (0.25..0.6).contains(&p) {
+            ATK_LUNGE
+        } else {
+            0.0
+        };
+        self.vx = self.face as f64 * v;
+        self.vy = 0.0;
+        self.slide(room, dt);
+        self.moving = false;
+        if self.atk <= 0.0 {
+            self.vx = 0.0;
+            self.atk_cool = ATK_COOL;
+        }
+    }
+
+    /// Em que parte do golpe está (0 a 1), ou None se não está batendo.
+    pub fn attack_phase(&self) -> Option<f64> {
+        (self.atk > 0.0).then(|| 1.0 - self.atk / ATK_TIME)
+    }
+
+    /// A área que a espada acerta agora (x0, y0, x1, y1 no mapa), só na
+    /// hora do golpe.
+    pub fn sword_box(&self) -> Option<(f64, f64, f64, f64)> {
+        let p = self.attack_phase()?;
+        if !(0.3..0.75).contains(&p) {
+            return None;
+        }
+        let f = self.face as f64;
+        let (a, b) = (self.x + f * 6.0, self.x + f * 26.0);
+        Some((a.min(b), self.y - 14.0, a.max(b), self.y + 6.0))
+    }
+
+    /// Boca do gato (de onde sai a flecha): deslocamento em x e altura.
+    pub fn mouth(&self) -> (f64, f64) {
+        (self.face as f64 * 12.0, 12.0)
     }
 
     pub fn rolling(&self) -> bool {
@@ -964,6 +1154,21 @@ impl Cat {
             let p = 1.0 - self.roll / ROLL_TIME;
             return ROLL[((p * 8.0) as usize).min(7)];
         }
+        if let Some(p) = self.attack_phase() {
+            return if p < 0.3 {
+                "r_atk1"
+            } else if p < 0.7 {
+                "r_atk2"
+            } else {
+                "r_atk3"
+            };
+        }
+        if self.aiming.is_some() {
+            return if self.shot > 0.0 { "r_shoot" } else { "r_aim" };
+        }
+        if self.guarding {
+            return "r_guard";
+        }
         if let Some(t) = self.trans.first() {
             return t.0;
         }
@@ -1054,7 +1259,11 @@ pub fn render(room: &Room, cat: Option<&Cat>, look: &Look, out: &mut Vec<u32>) {
     let draw_cat = |out: &mut Vec<u32>| {
         if let Some(cat) = cat {
             let (x0, y0) = (cat.x.round() as i32, feet);
-            for (dx, dy, c) in look.pixels(cat.frame(), cat.face) {
+            let frame = cat.frame();
+            for (dx, dy, c) in look.pixels(frame, cat.face) {
+                put(out, x0 + dx, y0 + dy, c);
+            }
+            for (dx, dy, c) in weapon_pixels(frame, cat.face, look.scale) {
                 put(out, x0 + dx, y0 + dy, c);
             }
         }
@@ -1092,6 +1301,8 @@ pub struct House {
     pub manual: bool,
     /// As setas do canto (vida e brilho).
     pub hud: Hud,
+    /// Flechas voando ou cravadas.
+    pub arrows: Vec<Arrow>,
 }
 
 impl House {
@@ -1105,6 +1316,7 @@ impl House {
                 cat,
                 manual: false,
                 hud: Hud::default(),
+                arrows: Vec::new(),
                 watch: Some(w),
             });
         }
@@ -1116,6 +1328,7 @@ impl House {
             cat,
             manual: false,
             hud: Hud::default(),
+            arrows: Vec::new(),
             #[cfg(feature = "mapas-ao-vivo")]
             watch: None,
         })
@@ -1161,7 +1374,11 @@ impl House {
         let mut inp = *inp;
         self.hud.step(&inp, dt);
         if !self.manual {
-            self.cat.roll = 0.0;
+            let c = &mut self.cat;
+            c.roll = 0.0;
+            c.atk = 0.0;
+            c.guarding = false;
+            c.aiming = None;
         }
         while dt > 1e-6 {
             let d = dt.min(0.05);
@@ -1169,16 +1386,46 @@ impl House {
                 self.cat.step_player(&self.room, &inp, d);
                 inp.action = false;
                 inp.roll = false;
+                inp.attack = false;
             } else {
                 self.cat.step(&self.room, d);
             }
+            self.arrows.append(&mut self.cat.shots);
+            self.step_arrows(d);
             dt -= d;
         }
     }
 
-    /// Dano: tira uma vida, menos no meio da rolada. Devolve se machucou.
+    /// Flechas voam reto e cravam na parede ou no móvel que acertam.
+    fn step_arrows(&mut self, dt: f64) {
+        let room = &self.room;
+        self.arrows.retain_mut(|a| {
+            if a.stuck > 0.0 {
+                a.stuck -= dt;
+                return a.stuck > 0.0;
+            }
+            a.life -= dt;
+            let steps = ((a.vx.hypot(a.vy) * dt) / 2.0).ceil().max(1.0) as i32;
+            for _ in 0..steps {
+                let (nx, ny) = (
+                    a.x + a.vx * dt / steps as f64,
+                    a.y + a.vy * dt / steps as f64,
+                );
+                if room.blocks_point(nx, ny) {
+                    a.stuck = 1.2;
+                    return true;
+                }
+                a.x = nx;
+                a.y = ny;
+            }
+            a.life > 0.0
+        });
+    }
+
+    /// Dano: tira uma vida, menos no meio da rolada ou com o escudo
+    /// levantado. Devolve se machucou.
     pub fn hurt(&mut self) -> bool {
-        if self.cat.invulnerable() {
+        if self.cat.invulnerable() || self.cat.guarding {
             return false;
         }
         self.hud.hurt();
@@ -1394,6 +1641,110 @@ pub fn render_hud(hud: &Hud, w: i32, h: i32, out: &mut [u32]) {
                 if a > 0.0 {
                     put(px, py, col, a);
                 }
+            }
+        }
+    }
+}
+
+// --- Armas -----------------------------------------------------------------
+
+/// Cor de cada letra de arma nos quadros de combate.
+fn weapon_color(c: u8) -> Option<u32> {
+    Some(match c {
+        b's' | b'p' => 0xdfe6ee,
+        b'h' => 0x7a4b25,
+        b'g' => 0xe0b040,
+        b'e' => 0xffffff,
+        b'o' => 0x9aa3b5,
+        b'i' => 0x4f7bd1,
+        b'b' => 0x6b3d1c,
+        b't' => 0xf0f0f0,
+        b'a' => 0xcaa472,
+        _ => return None,
+    })
+}
+
+/// Pixels das armas do quadro, no mesmo lugar dos pixels do gato
+/// (relativos aos pés, virados para onde ele olha).
+pub fn weapon_pixels(frame: &str, face: i32, scale: i32) -> Vec<(i32, i32, u32)> {
+    let Some((_, rows)) = crate::frames::FRAMES.iter().find(|f| f.0 == frame) else {
+        return Vec::new();
+    };
+    let Some(bottom) = rows.iter().rposition(|r| r.contains('#')) else {
+        return Vec::new();
+    };
+    let w = rows.iter().map(|r| r.len()).max().unwrap_or(0) as i32;
+    let cx = w / 2;
+    let s = scale.max(1);
+    let mut out = Vec::new();
+    for (y, r) in rows.iter().enumerate() {
+        for (x, c) in r.bytes().enumerate() {
+            let Some(col) = weapon_color(c) else { continue };
+            let dx = if face < 0 {
+                cx - x as i32
+            } else {
+                x as i32 - cx
+            };
+            let dy = y as i32 - bottom as i32;
+            for yy in 0..s {
+                for xx in 0..s {
+                    let px = if face < 0 {
+                        dx * s - xx + (s - 1)
+                    } else {
+                        dx * s + xx
+                    };
+                    out.push((px, dy * s + yy - (s - 1), col));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Flechas e a mira, por cima da cena.
+pub fn render_fx(house: &House, out: &mut [u32]) {
+    let (w, h) = (house.room.data.w, house.room.data.h);
+    let mut put = |x: i32, y: i32, c: u32, a: f64| {
+        if x >= 0 && y >= 0 && x < w && y < h {
+            let i = (y * w + x) as usize;
+            out[i] = blend(out[i], c, a);
+        }
+    };
+    // Flecha: haste de 8 px com 2 de espessura, ponta clara.
+    for a in &house.arrows {
+        let n = a.vx.hypot(a.vy).max(1e-9);
+        let (ux, uy) = (a.vx / n, a.vy / n);
+        let fade = if a.stuck > 0.0 {
+            (a.stuck / 0.4).min(1.0)
+        } else {
+            1.0
+        };
+        for i in 0..10 {
+            let t = i as f64 - 8.0;
+            let (x, y) = (a.x + ux * t, a.y - a.z + uy * t);
+            let c = if i >= 8 {
+                0xdfe6ee
+            } else if i < 2 {
+                0xffffff
+            } else {
+                0xcaa472
+            };
+            for (ox, oy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                put(x.floor() as i32 + ox, y.floor() as i32 + oy, c, fade);
+            }
+        }
+    }
+    // Mira: pontinhos saindo da boca do gato.
+    let c = &house.cat;
+    if let Some((dx, dy)) = c.aiming {
+        let (mx, mz) = c.mouth();
+        let (x0, y0) = (c.x + mx, c.y - mz);
+        for k in 1..=6 {
+            let t = 10.0 + k as f64 * 9.0;
+            let (x, y) = (x0 + dx * t, y0 + dy * t);
+            let a = 0.75 - k as f64 * 0.08;
+            for (ox, oy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                put(x.floor() as i32 + ox, y.floor() as i32 + oy, 0xffffff, a);
             }
         }
     }
