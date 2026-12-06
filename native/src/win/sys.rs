@@ -103,8 +103,9 @@ fn is_cloaked(h: HWND) -> bool {
     }
 }
 
-/// Janelas abertas de outros programas, da que está na frente para a de trás.
-pub fn windows(own_pid: u32) -> Vec<Win> {
+/// Janelas abertas de outros programas, da que está na frente para a de trás,
+/// e o processo de cada uma.
+pub fn windows(own_pid: u32) -> Vec<(Win, u32)> {
     let mut out = Vec::new();
     unsafe {
         let mut h = GetTopWindow(std::ptr::null_mut());
@@ -125,10 +126,13 @@ pub fn windows(own_pid: u32) -> Vec<Win> {
                     if !IGNORED_CLASSES.contains(&cls.as_str()) {
                         if let Some(r) = rect_of(h) {
                             if r.width >= 120.0 && r.height >= 60.0 {
-                                out.push(Win {
-                                    key: h as usize as u64,
-                                    rect: r,
-                                });
+                                out.push((
+                                    Win {
+                                        key: h as usize as u64,
+                                        rect: r,
+                                    },
+                                    pid,
+                                ));
                             }
                         }
                     }
@@ -140,8 +144,9 @@ pub fn windows(own_pid: u32) -> Vec<Win> {
     out
 }
 
-/// Retângulo da janela em primeiro plano, se for de verdade um programa.
-pub fn foreground(own_pid: u32) -> Option<Rect> {
+/// A janela em primeiro plano (chave e retângulo), se for de verdade um
+/// programa.
+pub fn foreground(own_pid: u32) -> Option<(u64, Rect)> {
     unsafe {
         let fg = GetForegroundWindow();
         if fg.is_null() {
@@ -152,6 +157,30 @@ pub fn foreground(own_pid: u32) -> Option<Rect> {
         if pid == own_pid || IGNORED_CLASSES.contains(&class_name(fg).as_str()) {
             return None;
         }
-        rect_of(fg)
+        rect_of(fg).map(|r| (fg as usize as u64, r))
+    }
+}
+
+/// Nome do programa (o .exe, em minúsculas) de um processo.
+pub fn exe_name(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 520];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut n) != 0;
+        CloseHandle(h);
+        if !ok {
+            return None;
+        }
+        let path = String::from_utf16_lossy(&buf[..n as usize]);
+        Some(path.rsplit('\\').next().unwrap_or(&path).to_lowercase())
     }
 }

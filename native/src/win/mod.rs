@@ -1,6 +1,7 @@
 // O gato no Windows: janelinha transparente, mouse, menus, bandeja e o loop.
 // Mesmo comportamento da versão em Electron (src/main.js), sem navegador.
 
+mod audio;
 mod gfx;
 mod sys;
 
@@ -9,9 +10,10 @@ use crate::ball::{Ball, BALL};
 use crate::brain::{self, By, Cat, Command, St, ENERGY, TUNING};
 use crate::config::{Config, COLORS, SIZES, SKINS};
 use crate::layout::{js_round, zzz_pixels, Pose, Table, CH, CW};
-use crate::world::{build_world, Display, Win, World, SHELF, SHELF_H, SHELF_W};
+use crate::world::{build_world, Aware, Display, Key, Win, World, SHELF, SHELF_H, SHELF_W};
 use gfx::{Px, Sprite};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
@@ -20,11 +22,13 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::System::Threading::*;
+use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows_sys::Win32::UI::HiDpi::{
     GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetLastInputInfo, ReleaseCapture, SetCapture, LASTINPUTINFO,
+    GetAsyncKeyState, GetLastInputInfo, ReleaseCapture, SetCapture, LASTINPUTINFO, VK_LBUTTON,
+    VK_RBUTTON,
 };
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -35,8 +39,20 @@ const TICK: Duration = Duration::from_micros(16_667);
 const CALM_TICK: Duration = Duration::from_millis(125);
 const CALM_AFTER: Duration = Duration::from_millis(400);
 const STEP_MAX: f64 = 0.05;
-const POLL: Duration = Duration::from_millis(250);
-const CALM_POLL: Duration = Duration::from_millis(500);
+// As janelas são relidas quando o Windows avisa que algo mudou (abriu,
+// fechou, minimizou, trocou de janela da frente, arrastou). Sem aviso, uma
+// conferida por segundo pega o resto (maximizar, encaixar com Win+seta).
+const POLL_SOON: Duration = Duration::from_millis(40);
+const POLL_IDLE: Duration = Duration::from_secs(1);
+/// De quanto em quanto tempo vê quem está tocando som.
+const AUDIO_EVERY: Duration = Duration::from_secs(2);
+/// Depois de parar de tocar, ainda conta como tocando por um tempo (pausa
+/// curta, silêncio entre músicas).
+const AUDIO_HOLD: Duration = Duration::from_secs(6);
+/// Digitou há menos que isso: "está digitando".
+const TYPING_HOLD: Duration = Duration::from_secs(4);
+/// Cliques contam por esse tempo.
+const CLICK_HOLD: Duration = Duration::from_secs(8);
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_CALL: u32 = WM_APP + 2;
@@ -83,6 +99,71 @@ enum Ev {
 thread_local! {
     static EVENTS: RefCell<Vec<Ev>> = const { RefCell::new(Vec::new()) };
     static TASKBAR_MSG: Cell<u32> = const { Cell::new(0) };
+    /// O Windows avisou que alguma janela mudou: reler a lista.
+    static WINDOWS_DIRTY: Cell<bool> = const { Cell::new(true) };
+    /// Alguém está arrastando ou redimensionando uma janela.
+    static WINDOW_MOVING: Cell<bool> = const { Cell::new(false) };
+}
+
+const WINEVENT_SKIPOWNPROCESS: u32 = 2;
+
+/// Avisos do Windows sobre janelas (sem ficar perguntando o tempo todo).
+unsafe extern "system" fn win_event(
+    _: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    id_object: i32,
+    id_child: i32,
+    _: u32,
+    _: u32,
+) {
+    if hwnd.is_null() || id_object != OBJID_WINDOW || id_child != 0 {
+        return;
+    }
+    match event {
+        EVENT_SYSTEM_MOVESIZESTART => WINDOW_MOVING.with(|c| c.set(true)),
+        EVENT_SYSTEM_MOVESIZEEND => {
+            WINDOW_MOVING.with(|c| c.set(false));
+            WINDOWS_DIRTY.with(|c| c.set(true));
+        }
+        // Mostrar e esconder acontecem com muita coisinha dentro das
+        // janelas: só interessam as janelas de verdade.
+        EVENT_OBJECT_SHOW | EVENT_OBJECT_HIDE if GetAncestor(hwnd, GA_ROOT) != hwnd => {}
+        _ => WINDOWS_DIRTY.with(|c| c.set(true)),
+    }
+}
+
+fn hook_window_events() {
+    for (a, b) in [
+        (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+        (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
+        (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+        (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
+    ] {
+        unsafe {
+            SetWinEventHook(
+                a,
+                b,
+                null_mut(),
+                Some(win_event),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            );
+        }
+    }
+}
+
+/// O que o app anota do uso do mouse e do teclado: só horários e posições
+/// (nunca quais teclas).
+#[derive(Default)]
+struct Input {
+    last_input: u32,
+    last_cursor: (i32, i32),
+    down: bool,
+    typed_at: Option<Instant>,
+    clicks: Vec<(f64, f64, Instant)>,
+    idle: f64,
 }
 
 fn push(e: Ev) {
@@ -148,7 +229,23 @@ struct App {
     pressed: Option<Pressed>,
     displays: Vec<Display>,
     windows: Vec<Win>,
+    /// Processo de cada janela de `windows`.
+    pids: Vec<u32>,
     fg_fullscreen: bool,
+    /// Janela da frente.
+    fg_key: Option<u64>,
+    input: Input,
+    audio: audio::Audio,
+    next_audio: Instant,
+    /// Nome do .exe de cada processo (cache).
+    exes: HashMap<u32, Option<String>>,
+    /// Programas tocando som e quando foram ouvidos por último.
+    heard: HashMap<String, Instant>,
+    /// Janelas tocando som (pelas chaves).
+    noisy: Vec<Key>,
+    /// Janelas já vistas (para saber quando abre uma nova).
+    seen: HashMap<u64, Instant>,
+    seen_ready: bool,
     world: World,
     world_key: Option<(u64, u64, u64, Option<u64>, i32, Option<u64>)>,
     displays_ver: u64,
@@ -298,7 +395,17 @@ impl App {
             pressed: None,
             displays,
             windows: Vec::new(),
+            pids: Vec::new(),
             fg_fullscreen: false,
+            fg_key: None,
+            input: Input::default(),
+            audio: audio::Audio::new(),
+            next_audio: now,
+            exes: HashMap::new(),
+            heard: HashMap::new(),
+            noisy: Vec::new(),
+            seen: HashMap::new(),
+            seen_ready: false,
             world: World::default(),
             world_key: None,
             displays_ver: 1,
@@ -337,6 +444,7 @@ impl App {
             app.cat.energy = app.activity.level();
         }
         app.add_tray();
+        hook_window_events();
         app.poll_windows();
         if std::env::var_os("CAT_PANIAL_BALL").is_some() {
             app.start_ball();
@@ -409,16 +517,22 @@ impl App {
     }
 
     fn poll_windows(&mut self) {
-        let list = if self.config.climb {
-            sys::windows(self.pid)
+        WINDOWS_DIRTY.with(|c| c.set(false));
+        let (list, pids): (Vec<Win>, Vec<u32>) = if self.config.climb {
+            sys::windows(self.pid).into_iter().unzip()
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         if list != self.windows {
+            self.notice_new(&list);
             self.windows = list;
+            self.pids = pids;
             self.windows_ver += 1;
+            self.update_noisy();
         }
-        self.fg_fullscreen = sys::foreground(self.pid).map_or(false, |r| {
+        let fg = sys::foreground(self.pid);
+        self.fg_key = fg.map(|f| f.0);
+        self.fg_fullscreen = fg.map_or(false, |(_, r)| {
             self.displays.iter().any(|d| {
                 (r.x - d.bounds.x).abs() <= 2.0
                     && (r.y - d.bounds.y).abs() <= 2.0
@@ -426,6 +540,138 @@ impl App {
                     && (r.height - d.bounds.height).abs() <= 2.0
             })
         });
+    }
+
+    /// Abriu uma janela que ele nunca viu (ou não via há muito tempo): o
+    /// gato pode ir ver.
+    fn notice_new(&mut self, list: &[Win]) {
+        let now = Instant::now();
+        let fresh = list
+            .iter()
+            .find(|w| !self.seen.contains_key(&w.key))
+            .map(|w| w.key);
+        for w in list {
+            self.seen.insert(w.key, now);
+        }
+        if self.seen.len() > 400 {
+            self.seen
+                .retain(|_, t| now.duration_since(*t) < Duration::from_secs(600));
+        }
+        if let (Some(k), true) = (fresh, self.seen_ready) {
+            brain::notice(&mut self.cat, Key::Win(k));
+        }
+        self.seen_ready = true;
+    }
+
+    fn exe(&mut self, pid: u32) -> Option<String> {
+        if self.exes.len() > 500 {
+            self.exes.clear();
+        }
+        self.exes
+            .entry(pid)
+            .or_insert_with(|| sys::exe_name(pid))
+            .clone()
+    }
+
+    /// Quem está tocando som agora (de 2 em 2 segundos).
+    fn listen(&mut self) {
+        let now = Instant::now();
+        for pid in self.audio.playing(self.pid) {
+            if let Some(name) = self.exe(pid) {
+                self.heard.insert(name, now);
+            }
+        }
+        self.heard
+            .retain(|_, t| now.duration_since(*t) < AUDIO_HOLD);
+        self.update_noisy();
+    }
+
+    /// Janelas dos programas que estão tocando. O som de um navegador sai de
+    /// outro processo do mesmo programa, por isso compara pelo nome do .exe.
+    fn update_noisy(&mut self) {
+        let mut noisy = Vec::new();
+        if !self.heard.is_empty() {
+            for i in 0..self.windows.len() {
+                let pid = self.pids.get(i).copied().unwrap_or(0);
+                if self.exe(pid).is_some_and(|n| self.heard.contains_key(&n)) {
+                    noisy.push(Key::Win(self.windows[i].key));
+                }
+            }
+        }
+        self.noisy = noisy;
+    }
+
+    /// Mouse e teclado: onde clicou e se está digitando (só horários e
+    /// posições, nunca as teclas). Botão do mouse apertado fora do gato,
+    /// da bolinha e das prateleiras conta como clique.
+    fn sample_input(&mut self, cursor: (i32, i32), now: Instant) {
+        let mut lii = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        let ok = unsafe { GetLastInputInfo(&mut lii) } != 0;
+        let down = unsafe {
+            GetAsyncKeyState(VK_LBUTTON as i32) < 0 || GetAsyncKeyState(VK_RBUTTON as i32) < 0
+        };
+        let inp = &mut self.input;
+        if down
+            && !inp.down
+            && self.pressed.is_none()
+            && !self.ball_pressed
+            && self.shelf_drag.is_none()
+        {
+            let over = |sp: &Sprite| {
+                let (w, h) = sp.size();
+                sp.visible
+                    && cursor.0 >= sp.x
+                    && cursor.0 < sp.x + w
+                    && cursor.1 >= sp.y
+                    && cursor.1 < sp.y + h
+            };
+            let mine = over(&self.sprite)
+                || self.ball_sprite.as_ref().is_some_and(over)
+                || self.shelves.iter().any(|o| over(&o.sprite));
+            if !mine {
+                inp.clicks.push((cursor.0 as f64, cursor.1 as f64, now));
+            }
+        }
+        if ok && lii.dwTime != inp.last_input {
+            // Mexeu em alguma coisa sem mexer o mouse: teclado.
+            if cursor == inp.last_cursor && !down && !inp.down {
+                inp.typed_at = Some(now);
+            }
+            inp.last_input = lii.dwTime;
+        }
+        inp.idle = if ok {
+            unsafe { GetTickCount() }.wrapping_sub(lii.dwTime) as f64 / 1000.0
+        } else {
+            0.0
+        };
+        inp.down = down;
+        inp.last_cursor = cursor;
+        inp.clicks.retain(|c| now.duration_since(c.2) < CLICK_HOLD);
+        if inp.clicks.len() > 8 {
+            inp.clicks.remove(0);
+        }
+    }
+
+    /// O que o gato percebe agora.
+    fn aware(&self, now: Instant) -> Aware {
+        let fg = self.fg_key.map(Key::Win);
+        let typing = self
+            .input
+            .typed_at
+            .is_some_and(|t| now.duration_since(t) < TYPING_HOLD);
+        Aware {
+            clicks: self.input.clicks.iter().map(|c| (c.0, c.1)).collect(),
+            typing_in: if typing { fg } else { None },
+            work: fg,
+            follow: self.config.energy_auto,
+            noisy: self.noisy.clone(),
+            // Assistindo: tela cheia, ou a janela da frente está tocando.
+            quiet: self.fg_fullscreen || fg.is_some_and(|k| self.noisy.contains(&k)),
+            idle: self.input.idle,
+        }
     }
 
     fn lock_id(&self) -> Option<u64> {
@@ -751,9 +997,14 @@ impl App {
             self.next_displays = now + Duration::from_secs(3);
             self.refresh_displays();
         }
-        if now >= self.next_poll {
+        let dirty = WINDOWS_DIRTY.with(|c| c.get()) || WINDOW_MOVING.with(|c| c.get());
+        if now >= self.next_poll || (dirty && now + POLL_IDLE - POLL_SOON >= self.next_poll) {
             self.poll_windows();
-            self.next_poll = now + if self.calm { CALM_POLL } else { POLL };
+            self.next_poll = now + POLL_IDLE;
+        }
+        if now >= self.next_audio {
+            self.next_audio = now + AUDIO_EVERY;
+            self.listen();
         }
         if now >= self.next_top {
             self.next_top = now + Duration::from_secs(1);
@@ -772,6 +1023,7 @@ impl App {
         }
 
         let cursor = cursor_pos();
+        self.sample_input(cursor, now);
         if let Some(p) = &self.pressed {
             if self.cat.hold.is_none() {
                 // Vira arraste se o mouse andou um pouco ou segurou um tempinho.
@@ -797,6 +1049,7 @@ impl App {
             }
         }
         self.update_world(cursor);
+        self.world.aware = self.aware(now);
         let s = self.base_scale() as f64;
         if let Some(b) = self.ball.as_mut() {
             if let Some(h) = b.hold.as_mut() {
