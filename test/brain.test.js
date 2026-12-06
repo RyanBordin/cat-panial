@@ -135,7 +135,7 @@ test('cutucar acorda o gato dormindo', () => {
   const w = world();
   run(cat, w, 1);
   command(cat, 'sleep');
-  run(cat, w, 1);
+  run(cat, w, 2.5);
   assert.equal(cat.st, 'sleep');
   poke(cat);
   assert.equal(cat.st, 'wake');
@@ -303,7 +303,7 @@ test('dormindo, ele acorda quando a bolinha é jogada', () => {
   const cat = createCat({ x: 500, y: 1040, scale: S });
   run(cat, w, 1);
   command(cat, 'sleep');
-  run(cat, w, 1);
+  run(cat, w, 2.5);
   assert.equal(cat.st, 'sleep');
   const b = createBall({ x: 900, y: 500, scale: S });
   step(cat, 1 / 60, { ...w, ball: b });
@@ -412,6 +412,7 @@ test('travado num monitor, ele nunca sai dele', () => {
 test('solto, ele vai para o monitor onde está o mouse', () => {
   const w = buildWorld([left, right], [], { cursor: { x: 2800, y: 500 } });
   const cat = createCat({ x: 300, y: 1040, scale: S });
+  cat.tired = 0;
   let onRight = 0;
   for (let i = 0; i < 60 * 300; i += 1) {
     step(cat, 1 / 60, w);
@@ -441,4 +442,53 @@ test('a partir do nível 3 ele caça a bolinha pulando dos dois lados dela', () 
   }
   assert.ok(hops > 10, `só ${hops} pulos`);
   assert.ok(sides.has(1) && sides.has(-1), 'não rodeou a bolinha');
+});
+
+test('todo nível dorme: o elétrico pouco e raramente, o preguiçoso muito e mais vezes', () => {
+  const w = buildWorld([display], []);
+  const stats = {};
+  for (const energy of [1, 5]) {
+    const cat = createCat({ x: 960, y: 1040, scale: S });
+    cat.energy = energy;
+    cat.tired = 0;
+    let naps = 0;
+    let asleep = 0;
+    let prev = '';
+    for (let i = 0; i < 60 * 60 * 30; i += 1) {
+      step(cat, 1 / 60, w);
+      if (cat.st === 'sleep') asleep += 1;
+      if (cat.st === 'sleep' && prev !== 'sleep') naps += 1;
+      prev = cat.st;
+    }
+    stats[energy] = { naps, asleep };
+  }
+  assert.ok(stats[5].naps >= 1, 'o elétrico nunca dormiu');
+  assert.ok(stats[1].naps > stats[5].naps, `sonecas ${stats[1].naps} x ${stats[5].naps}`);
+  assert.ok(stats[1].asleep > stats[5].asleep * 4, `sono ${stats[1].asleep} x ${stats[5].asleep}`);
+});
+
+test('caçando, ele salta por cima da bolinha e dá tapa de volta', () => {
+  const w = buildWorld([display], []);
+  const cat = createCat({ x: 600, y: 1040, scale: S });
+  cat.energy = 3;
+  cat.tired = 0;
+  run(cat, w, 1);
+  const b = createBall({ x: 900, y: 1040, scale: S });
+  b.st = 'roll';
+  b.key = 'ground:1';
+  command(cat, 'ball');
+  let overs = 0;
+  let swats = 0;
+  let prev = '';
+  let before = 0;
+  for (let i = 0; i < 60 * 60; i += 1) {
+    stepBall(b, 1 / 60, w);
+    if (cat.st !== 'air') before = Math.sign(cat.x - b.x);
+    step(cat, 1 / 60, { ...w, ball: b });
+    if (prev === 'air' && cat.st !== 'air' && before && Math.sign(cat.x - b.x) === -before) overs += 1;
+    if (cat.st === 'swat' && prev !== 'swat') swats += 1;
+    prev = cat.st;
+  }
+  assert.ok(overs >= 5, `só saltou por cima ${overs}x`);
+  assert.ok(swats >= 5, `só ${swats} tapas`);
 });

@@ -68,8 +68,12 @@ dormir. Com mais de um monitor, ele passa de um para o outro.
   - **4 · Brincalhão**: pula bastante e emenda uns pulos.
   - **5 · Elétrico**: pula de janela em janela sem parar e joga a bolinha
     longe.
-  - Do 3 pra cima ele caça a bolinha: pula em cima dela, pula pro outro lado,
-    dá tapa e repete.
+  - Do 3 pra cima ele caça a bolinha: espreita rebolando, salta por cima
+    dela (ou em cima, para prender), vira e dá um tapa de volta, jogando a
+    bolinha de um lado pro outro.
+  - Todos dormem quando ficam cansados: o preguiçoso cansa rápido e dorme
+    muito; o elétrico só tira cochilos curtos de vez em quando. Correr, pular
+    e escalar cansa mais. Acordado antes da hora, ele volta a dormir mais cedo.
   - No 4 e no 5 ele também escala a lateral do monitor e anda de ponta-cabeça
     pelo teto, até se soltar e cair de pé.
 - **Travar neste monitor** (com mais de um monitor): ele fica só no monitor
