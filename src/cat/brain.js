@@ -17,8 +17,8 @@ export const TUNING = {
   gravity: 420,
   jumpArc: 10, // altura extra do arco do pulo, acima do ponto mais alto
   hopArc: 6, // bote em cima da mesma superfície
-  maxJumpUp: 70, // o quanto ele consegue pular para cima
-  maxJumpSide: 90, // distância horizontal máxima de um pulo
+  maxJumpUp: 90, // o quanto ele consegue pular para cima
+  maxJumpSide: 130, // distância horizontal máxima de um pulo
   edgeMargin: 6, // distância mínima da beirada ao parar ou pousar
   headroom: 12, // espaço livre exigido acima de uma superfície
   maxThrow: 900, // velocidade máxima (DIP/s) ao ser arremessado
@@ -189,7 +189,10 @@ export function pickJump(cat, cur, surfaces, bounds) {
     if (s.key === cur.key && Math.abs(s.y - cur.y) < 2) continue;
     if (s.y - TUNING.headroom * S < bounds.top) continue;
     const up = cur.y - s.y;
-    if (up > TUNING.maxJumpUp * S) continue;
+    // Entre o chão de um monitor e o do outro ele pula mais alto, para não
+    // ficar preso num monitor só.
+    const reach = (s.kind === 'ground' && cur.kind === 'ground' ? 2.5 : 1) * TUNING.maxJumpUp * S;
+    if (up > reach) continue;
     if (up < 0 && s.kind !== 'ground' && -up < 8 * S) continue;
     let lx;
     if (up >= 0) {
@@ -210,11 +213,17 @@ export function pickJump(cat, cur, surfaces, bounds) {
       // Pulo quase vertical: só se houver espaço para o arco.
       if (cur.y - up - TUNING.jumpArc * S < bounds.top) continue;
     }
-    opts.push({ x: tx, jump: { x: lx, y: s.y, key: s.key, arc: TUNING.jumpArc * S } });
+    opts.push({ x: tx, w: s.kind === 'window' ? 3 : 1, jump: { x: lx, y: s.y, key: s.key, arc: TUNING.jumpArc * S } });
   }
-  if (cat.climb !== false) opts.push(...climbOptions(cat, cur, surfaces, bounds));
+  if (cat.climb !== false) opts.push(...climbOptions(cat, cur, surfaces, bounds).map((o) => ({ ...o, w: 2 })));
   if (!opts.length) return null;
-  return opts[Math.floor(Math.random() * opts.length)];
+  // Prefere janelas a voltar para o chão.
+  let r = Math.random() * opts.reduce((a, o) => a + o.w, 0);
+  for (const o of opts) {
+    r -= o.w;
+    if (r <= 0) return o;
+  }
+  return opts[opts.length - 1];
 }
 
 function randomSpot(cat, cur) {
@@ -226,19 +235,23 @@ function randomSpot(cat, cur) {
 function decide(cat, cur, world) {
   const r = Math.random();
   if (cat.play > 0) return startPlayMove(cat, cur, world);
-  if (r < 0.12) return go(cat, 'loaf', 0.45);
-  if (r < 0.22) {
+  // Numa sequência de pulos ele emenda um no outro, de janela em janela.
+  const spree = cat.spree > 0;
+  if (!spree && r < 0.06) return go(cat, 'loaf', 0.45);
+  if (!spree && r < 0.16) {
     cat.play = Math.floor(rnd(3, 7));
     return startPlayMove(cat, cur, world);
   }
-  if (r < 0.62 && cat.climb) {
+  if ((spree || r < 0.78) && cat.climb) {
     const j = pickJump(cat, cur, world.surfaces, world.bounds);
     if (j) {
+      cat.spree = spree ? cat.spree - 1 : Math.floor(rnd(1, 5));
       cat.target = j;
-      cat.run = Math.abs(j.x - cat.x) > 40 * cat.scale;
-      return go(cat, 'rise', 0.16);
+      cat.run = spree || Math.abs(j.x - cat.x) > 40 * cat.scale;
+      return go(cat, 'rise', spree ? 0.08 : 0.16);
     }
   }
+  cat.spree = 0;
   cat.target = { x: randomSpot(cat, cur) };
   cat.run = chance(0.25);
   go(cat, 'rise', 0.16);
@@ -273,6 +286,7 @@ export function grab(cat, by) {
   cat.target = null;
   cat.wall = null;
   cat.play = 0;
+  cat.spree = 0;
   go(cat, 'held');
 }
 
@@ -458,14 +472,14 @@ export function step(cat, dt, world) {
           go(cat, 'crouch', rnd(0.3, 0.55));
         } else {
           cat.target = null;
-          go(cat, cat.run ? 'stop' : 'sit', cat.run ? 0.22 : rnd(2.5, 6));
+          go(cat, cat.run ? 'stop' : 'sit', cat.run ? 0.22 : rnd(1, 3.5));
         }
       }
       break;
     }
     case 'stop':
       cat.frame = cat.t < 0.1 ? 'run4' : 'rise';
-      if (cat.t > cat.dur) go(cat, 'sit', rnd(2.5, 6));
+      if (cat.t > cat.dur) go(cat, 'sit', rnd(1, 3.5));
       break;
     case 'crouch':
       // Rebola o bumbum antes de pular.
@@ -482,7 +496,7 @@ export function step(cat, dt, world) {
       cat.frame = cat.t < cat.dur * 0.4 ? 'fall' : 'run4';
       if (cat.t > cat.dur) {
         if (cat.play > 0) startPlayMove(cat, cur, world);
-        else go(cat, 'sit', rnd(1.5, 4));
+        else go(cat, 'sit', cat.spree > 0 ? rnd(0.25, 0.8) : rnd(1, 3));
       }
       break;
     case 'loaf':

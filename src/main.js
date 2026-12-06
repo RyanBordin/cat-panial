@@ -109,19 +109,19 @@ function displayAt(x, y) {
 }
 
 function worldFor(c) {
-  const d = displayAt(c.x, c.y);
   const S = c.scale;
+  // O mundo é a área de todos os monitores juntos, para ele passar de um
+  // para o outro.
+  const x1 = Math.min(...displays.map((d) => d.bounds.x));
+  const x2 = Math.max(...displays.map((d) => d.bounds.x + d.bounds.width));
+  const top = Math.min(...displays.map((d) => d.workArea.y));
+  const bottom = Math.max(...displays.map((d) => d.workArea.y + d.workArea.height));
   return {
     surfaces: buildSurfaces(displays, config.climb ? windowRects : [], {
       minWidth: 2 * TUNING.edgeMargin * S + 4 * S,
       headroom: TUNING.headroom * S,
     }),
-    bounds: {
-      x1: d.bounds.x,
-      x2: d.bounds.x + d.bounds.width,
-      top: d.workArea.y,
-      bottom: d.workArea.y + d.workArea.height,
-    },
+    bounds: { x1, x2, top, bottom },
     cursor: screen.getCursorScreenPoint(),
   };
 }
@@ -133,9 +133,15 @@ function sizeWindow() {
   win.setBounds({ width: CW * S, height: CH * S });
 }
 
+let ignoreSetAt = 0;
 function setIgnoreMouse(ignore) {
-  if (!canIgnoreMouse || !win || mouseIgnored === ignore) return;
+  if (!canIgnoreMouse || !win || win.isDestroyed()) return;
+  // Reaplica de tempos em tempos: o Windows às vezes "esquece" o estado
+  // quando a janela troca de monitor.
+  const now = Date.now();
+  if (mouseIgnored === ignore && now - ignoreSetAt < 500) return;
   mouseIgnored = ignore;
+  ignoreSetAt = now;
   win.setIgnoreMouseEvents(ignore, { forward: true });
 }
 
@@ -190,10 +196,11 @@ function createWindow() {
 // a página não recebe evento nenhum para saber.
 function cursorOverCat(cursor) {
   if (!win || !win.isVisible()) return false;
+  // Usa o tamanho real da janela: entre monitores com escalas diferentes
+  // (100%, 125%, 150%...) o Windows pode mudar o tamanho dela.
   const b = win.getBounds();
-  const S = config.scale;
-  const lx = Math.floor((cursor.x - b.x) / S);
-  const ly = Math.floor((cursor.y - b.y) / S);
+  const lx = Math.floor(((cursor.x - b.x) / b.width) * CW);
+  const ly = Math.floor(((cursor.y - b.y) / b.height) * CH);
   if (lx < -1 || ly < -1 || lx > CW || ly > CH) return false;
   return pixels(pose(cat)).some(([x, y]) => Math.abs(x - lx) <= 1 && Math.abs(y - ly) <= 1);
 }
@@ -217,7 +224,9 @@ function placeWindow() {
   const key = `${x},${y}`;
   if (key !== lastPos) {
     lastPos = key;
-    win.setPosition(x, y);
+    // setBounds em vez de setPosition: com monitores de escalas diferentes,
+    // setPosition deixa o Windows mudar o tamanho da janela.
+    win.setBounds({ x, y, width: CW * S, height: CH * S });
   }
   const pk = JSON.stringify(p);
   if (pk !== lastPose) {
