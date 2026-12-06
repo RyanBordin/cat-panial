@@ -12,6 +12,8 @@ pub struct Config {
     /// Energia Automática: acompanha o uso do computador (padrão).
     pub energy_auto: bool,
     pub lock_display: Option<u64>,
+    /// Prateleiras: canto de cima à esquerda de cada uma, em pixels da tela.
+    pub shelves: Vec<(i32, i32)>,
 }
 
 impl Default for Config {
@@ -24,6 +26,7 @@ impl Default for Config {
             energy: 5,
             energy_auto: true,
             lock_display: None,
+            shelves: Vec::new(),
         }
     }
 }
@@ -58,6 +61,7 @@ impl Config {
                 ("energy", Val::Num(n)) if (1.0..=5.0).contains(&n) => c.energy = n as u8,
                 ("energyAuto", Val::Bool(b)) => c.energy_auto = b,
                 ("lockDisplay", Val::Num(n)) if n >= 0.0 => c.lock_display = Some(n as u64),
+                ("shelves", Val::Str(s)) => c.shelves = parse_points(&s),
                 _ => {}
             }
         }
@@ -66,16 +70,32 @@ impl Config {
 
     pub fn to_json(&self) -> String {
         format!(
-            "{{\n  \"color\": \"{}\",\n  \"scale\": {},\n  \"climb\": {},\n  \"hideFullscreen\": {},\n  \"energy\": {},\n  \"energyAuto\": {},\n  \"lockDisplay\": {}\n}}\n",
+            "{{\n  \"color\": \"{}\",\n  \"scale\": {},\n  \"climb\": {},\n  \"hideFullscreen\": {},\n  \"energy\": {},\n  \"energyAuto\": {},\n  \"lockDisplay\": {},\n  \"shelves\": \"{}\"\n}}\n",
             self.color,
             self.scale,
             self.climb,
             self.hide_fullscreen,
             self.energy,
             self.energy_auto,
-            self.lock_display.map_or("null".to_string(), |v| v.to_string())
+            self.lock_display.map_or("null".to_string(), |v| v.to_string()),
+            self.shelves
+                .iter()
+                .map(|(x, y)| format!("{x},{y}"))
+                .collect::<Vec<_>>()
+                .join(";")
         )
     }
+}
+
+/// "x,y;x,y" em lista de pontos (o que não entende, pula).
+fn parse_points(s: &str) -> Vec<(i32, i32)> {
+    s.split(';')
+        .filter_map(|p| {
+            let (x, y) = p.split_once(',')?;
+            Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+        })
+        .take(50)
+        .collect()
 }
 
 #[derive(Debug, PartialEq)]
@@ -159,7 +179,8 @@ mod tests {
                 hide_fullscreen: true,
                 energy: 2,
                 energy_auto: true,
-                lock_display: None
+                lock_display: None,
+                shelves: Vec::new(),
             }
         );
     }
@@ -170,6 +191,7 @@ mod tests {
             lock_display: Some(123456789),
             energy: 3,
             energy_auto: false,
+            shelves: vec![(100, 800), (-1500, 320)],
             ..Default::default()
         };
         assert_eq!(Config::parse(&c.to_json()), c);

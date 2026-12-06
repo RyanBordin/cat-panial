@@ -8,8 +8,8 @@ use crate::activity::{Activity, AWAY_AFTER_SECS};
 use crate::ball::{Ball, BALL};
 use crate::brain::{self, By, Cat, Command, St, ENERGY, TUNING};
 use crate::config::{Config, COLORS, SIZES};
-use crate::layout::{anchor, js_round, pixels, Pose, CH, CW};
-use crate::world::{build_world, Display, Win, World};
+use crate::layout::{anchor, js_round, pixels, zzz_pixels, Pose, CH, CW};
+use crate::world::{build_world, Display, Win, World, SHELF, SHELF_H, SHELF_W};
 use gfx::{Px, Sprite};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -54,6 +54,9 @@ const ID_SIZE: u32 = 40; // + índice
 const ID_CLIMB: u32 = 50;
 const ID_HIDE_FS: u32 = 51;
 const ID_AUTOSTART: u32 = 52;
+const ID_SHELF_ADD: u32 = 60;
+const ID_SHELF_DEL: u32 = 61;
+const ID_SHELF_CLEAR: u32 = 62;
 const ID_QUIT: u32 = 99;
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -121,6 +124,14 @@ struct Pressed {
     by: By,
 }
 
+/// Uma prateleira: tábua que o dono põe onde quiser, na frente de tudo.
+struct Shelf {
+    id: u64,
+    x: i32,
+    y: i32,
+    sprite: Sprite,
+}
+
 struct App {
     hinst: HINSTANCE,
     app_hwnd: HWND,
@@ -138,7 +149,7 @@ struct App {
     windows: Vec<Win>,
     fg_fullscreen: bool,
     world: World,
-    world_key: Option<(u64, u64, Option<u64>, i32, Option<u64>)>,
+    world_key: Option<(u64, u64, u64, Option<u64>, i32, Option<u64>)>,
     displays_ver: u64,
     windows_ver: u64,
     last_pose: Option<Pose>,
@@ -152,6 +163,13 @@ struct App {
     next_activity: Instant,
     activity: Activity,
     tray_icon: HICON,
+    shelves: Vec<Shelf>,
+    shelves_ver: u64,
+    next_shelf_id: u64,
+    /// Arrastando uma prateleira: qual, e onde o mouse pegou nela.
+    shelf_drag: Option<(u64, i32, i32)>,
+    /// Prateleira em que o menu foi aberto.
+    menu_shelf: Option<u64>,
     quit: bool,
 }
 
@@ -295,8 +313,16 @@ impl App {
             next_activity: now,
             activity: Activity::default(),
             tray_icon: null_mut(),
+            shelves: Vec::new(),
+            shelves_ver: 1,
+            next_shelf_id: 1,
+            shelf_drag: None,
+            menu_shelf: None,
             quit: false,
         };
+        for (x, y) in app.config.shelves.clone() {
+            app.add_shelf_at(x, y);
+        }
         let s = app.scale();
         let (x, y) = app
             .displays
@@ -403,18 +429,36 @@ impl App {
         } else {
             None
         };
-        let key = (self.displays_ver, self.windows_ver, lock, s, home);
+        let key = (
+            self.displays_ver,
+            self.windows_ver,
+            self.shelves_ver,
+            lock,
+            s,
+            home,
+        );
         if self.world_key != Some(key) {
-            let none: [Win; 0] = [];
-            let wins: &[Win] = if self.config.climb {
-                &self.windows
-            } else {
-                &none
-            };
+            // As prateleiras ficam na frente de todas as janelas.
+            let mut wins: Vec<Win> = self
+                .shelves
+                .iter()
+                .map(|sh| Win {
+                    key: SHELF | sh.id,
+                    rect: crate::world::Rect {
+                        x: sh.x as f64,
+                        y: sh.y as f64,
+                        width: (SHELF_W * s) as f64,
+                        height: (SHELF_H * s) as f64,
+                    },
+                })
+                .collect();
+            if self.config.climb {
+                wins.extend_from_slice(&self.windows);
+            }
             let sf = s as f64;
             self.world = build_world(
                 &self.displays,
-                wins,
+                &wins,
                 lock,
                 Some((cx, cy)),
                 2.0 * TUNING.edge_margin * sf + 4.0 * sf,
@@ -447,6 +491,17 @@ impl App {
                         g[(ny * CW + nx) as usize] = Some(Px::Grip);
                     }
                 }
+            }
+        }
+        // O "zzz" dormindo, num tom mais claro da cor do gato.
+        let light = |c: u32, sh: u32| {
+            let v = (c >> sh) & 0xff;
+            (v + (255 - v) * 45 / 100) << sh
+        };
+        let soft = light(rgb, 16) | light(rgb, 8) | light(rgb, 0);
+        for (x, y) in zzz_pixels(p) {
+            if (0..CW).contains(&x) && (0..CH).contains(&y) {
+                g[(y * CW + x) as usize] = Some(Px::Color(soft));
             }
         }
         g
@@ -499,6 +554,113 @@ impl App {
             sp.move_to(x, y);
         }
         sp.show(true);
+    }
+
+    // --- Prateleiras --------------------------------------------------------
+
+    fn shelf_grid() -> Vec<Option<Px>> {
+        const TOP: u32 = 0xd9a066;
+        const WOOD: u32 = 0xa8703c;
+        const DARK: u32 = 0x7a4a22;
+        let (gw, gh) = (SHELF_W, SHELF_H);
+        let mut g = vec![None; (gw * gh) as usize];
+        for x in 0..gw {
+            g[x as usize] = Some(Px::Color(TOP));
+            g[(gw + x) as usize] = Some(Px::Color(WOOD));
+        }
+        // Mãos-francesas embaixo, nas duas pontas.
+        for (y, cols) in [(2, [2, 3, 4]), (3, [2, 3, -1]), (4, [2, -1, -1])] {
+            for c in cols.into_iter().filter(|c| *c >= 0) {
+                g[(y * gw + c) as usize] = Some(Px::Color(DARK));
+                g[(y * gw + gw - 1 - c) as usize] = Some(Px::Color(DARK));
+            }
+        }
+        g
+    }
+
+    fn add_shelf_at(&mut self, x: i32, y: i32) {
+        let id = self.next_shelf_id;
+        self.next_shelf_id += 1;
+        let s = self.scale();
+        self.shelves.push(Shelf {
+            id,
+            x,
+            y,
+            sprite: Sprite::new(sprite_window(self.hinst, SHELF_W * s, SHELF_H * s)),
+        });
+        self.shelves_ver += 1;
+        self.place_shelves();
+        self.keep_on_top();
+    }
+
+    /// Prateleira nova: no meio do monitor do mouse, numa altura que ele
+    /// alcança do chão. Já tendo outras ali, a nova vira um degrau acima da
+    /// mais alta, um pouco para o lado.
+    fn add_shelf(&mut self) {
+        let s = self.scale();
+        let c = cursor_pos();
+        let Some(d) = self.display_at(c.0 as f64, c.1 as f64).copied() else {
+            return;
+        };
+        let (wx, wy) = (d.work.x as i32, d.work.y as i32);
+        let (ww, wh) = (d.work.width as i32, d.work.height as i32);
+        let sw = SHELF_W * s;
+        let mine: Vec<&Shelf> = self
+            .shelves
+            .iter()
+            .filter(|o| o.x + sw / 2 >= wx && o.x + sw / 2 < wx + ww)
+            .collect();
+        let top_limit = wy + (TUNING.headroom as i32 + 16) * s;
+        let (x, y) = match mine.iter().min_by_key(|o| o.y) {
+            None => (wx + ww / 2 - sw / 2, wy + wh - 60 * s),
+            Some(hi) => {
+                let side = if mine.len() % 2 == 1 { 1 } else { -1 };
+                let y = hi.y - 55 * s;
+                if y < top_limit {
+                    (wx + ww / 2 - sw / 2, wy + wh / 2)
+                } else {
+                    (hi.x + side * 50 * s, y)
+                }
+            }
+        };
+        let x = x.clamp(wx, wx + ww - sw);
+        self.add_shelf_at(x, y.max(top_limit));
+        self.save_shelves();
+    }
+
+    fn remove_shelf(&mut self, id: u64) {
+        if let Some(i) = self.shelves.iter().position(|o| o.id == id) {
+            let mut sh = self.shelves.remove(i);
+            sh.sprite.destroy();
+            self.shelves_ver += 1;
+            self.save_shelves();
+        }
+    }
+
+    fn save_shelves(&mut self) {
+        self.config.shelves = self.shelves.iter().map(|o| (o.x, o.y)).collect();
+        self.save();
+    }
+
+    fn place_shelves(&mut self) {
+        let s = self.scale();
+        let hide = self.config.hide_fullscreen && self.fg_fullscreen && self.cat.st != St::Held;
+        for sh in self.shelves.iter_mut() {
+            if sh.sprite.size() != (SHELF_W * s, SHELF_H * s) {
+                sh.sprite
+                    .draw(SHELF_W, SHELF_H, s, &Self::shelf_grid(), sh.x, sh.y);
+            } else {
+                sh.sprite.move_to(sh.x, sh.y);
+            }
+            sh.sprite.show(!hide);
+        }
+    }
+
+    fn shelf_of(&self, h: HWND) -> Option<u64> {
+        self.shelves
+            .iter()
+            .find(|o| o.sprite.hwnd == h)
+            .map(|o| o.id)
     }
 
     // --- Bolinha -----------------------------------------------------------
@@ -574,6 +736,16 @@ impl App {
             h.x = cursor.0 as f64;
             h.y = cursor.1 as f64;
         }
+        if let Some((id, dx, dy)) = self.shelf_drag {
+            if let Some(sh) = self.shelves.iter_mut().find(|o| o.id == id) {
+                let (x, y) = (cursor.0 - dx, cursor.1 - dy);
+                if (x, y) != (sh.x, sh.y) {
+                    sh.x = x;
+                    sh.y = y;
+                    self.shelves_ver += 1;
+                }
+            }
+        }
         self.update_world(cursor);
         let s = self.scale() as f64;
         if let Some(b) = self.ball.as_mut() {
@@ -593,6 +765,7 @@ impl App {
         }
         self.place_cat(now);
         self.place_ball();
+        self.place_shelves();
 
         // Ritmo calmo: parado, sem bolinha, sem ninguém segurando e sem o
         // mouse perto (para pegar o gato responder na hora).
@@ -601,6 +774,7 @@ impl App {
         let (cx, cy) = (cursor.0 as i64, cursor.1 as i64);
         let near = cx > sx - ww && cx < sx + 2 * ww && cy > sy - wh && cy < sy + 2 * wh;
         self.calm = self.ball.is_none()
+            && self.shelf_drag.is_none()
             && self.pressed.is_none()
             && self.cat.hold.is_none()
             && !near
@@ -630,7 +804,14 @@ impl App {
     }
 
     fn keep_on_top(&self) {
-        for sp in std::iter::once(&self.sprite).chain(self.ball_sprite.as_ref()) {
+        // Prateleiras primeiro: o gato e a bolinha ficam na frente delas.
+        let order = self
+            .shelves
+            .iter()
+            .map(|o| &o.sprite)
+            .chain(self.ball_sprite.as_ref())
+            .chain(std::iter::once(&self.sprite));
+        for sp in order {
             if sp.visible {
                 unsafe {
                     SetWindowPos(
@@ -728,6 +909,26 @@ impl App {
                 });
                 unsafe { SetCapture(h) };
                 self.calm = false;
+            }
+            Ev::Down(h, _, _) if self.shelf_of(h).is_some() => {
+                let id = self.shelf_of(h).unwrap();
+                let c = cursor_pos();
+                if let Some(sh) = self.shelves.iter().find(|o| o.id == id) {
+                    self.shelf_drag = Some((id, c.0 - sh.x, c.1 - sh.y));
+                    unsafe { SetCapture(h) };
+                    self.calm = false;
+                }
+            }
+            Ev::Up(h) if self.shelf_of(h).is_some() => {
+                if self.shelf_drag.take().is_some() {
+                    unsafe { ReleaseCapture() };
+                    self.save_shelves();
+                }
+            }
+            Ev::Menu(h) if self.shelf_of(h).is_some() => {
+                self.menu_shelf = self.shelf_of(h);
+                self.popup(false);
+                self.menu_shelf = None;
             }
             Ev::Down(h, _, _) if self.is_ball(h) => {
                 if let Some(b) = self.ball.as_mut() {
@@ -898,6 +1099,11 @@ impl App {
                 add(m, ID_SLEEP, "Dormir", false, true);
                 add(m, ID_CALL, "Chamar o gato até o mouse", false, true);
                 sep(m);
+                add(m, ID_SHELF_ADD, "Adicionar prateleira", false, true);
+                if !self.shelves.is_empty() {
+                    add(m, ID_SHELF_CLEAR, "Tirar todas as prateleiras", false, true);
+                }
+                sep(m);
                 sub(m, energy, "Energia");
                 if multi {
                     add(
@@ -957,6 +1163,11 @@ impl App {
                 }
                 sub(m, colors, "Cor");
                 add(m, ID_SLEEP, "Dormir", false, true);
+                sep(m);
+                add(m, ID_SHELF_ADD, "Adicionar prateleira", false, true);
+                if self.menu_shelf.is_some() {
+                    add(m, ID_SHELF_DEL, "Tirar esta prateleira", false, true);
+                }
             }
 
             // O menu só fecha direito (clicando fora) se a dona dele estiver
@@ -1033,6 +1244,17 @@ impl App {
                 self.save();
             }
             ID_AUTOSTART => set_autostart(!autostart_enabled()),
+            ID_SHELF_ADD => self.add_shelf(),
+            ID_SHELF_DEL => {
+                if let Some(id) = self.menu_shelf {
+                    self.remove_shelf(id);
+                }
+            }
+            ID_SHELF_CLEAR => {
+                for id in self.shelves.iter().map(|o| o.id).collect::<Vec<_>>() {
+                    self.remove_shelf(id);
+                }
+            }
             ID_QUIT => self.quit = true,
             _ => {}
         }
@@ -1055,6 +1277,7 @@ impl App {
                 face: 1,
                 mode: crate::layout::Mode::Stand,
                 shear: 0.0,
+                zzz: -1,
             };
             let px = pixels(&p);
             let (minx, maxx) = (

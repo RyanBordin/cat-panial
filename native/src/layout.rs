@@ -1,14 +1,17 @@
 // Como um quadro vira pixels dentro da janelinha do gato, e qual ponto da
 // janela corresponde à posição do gato no mundo.
 
-use crate::frames::{FRAMES, HANG_SCRUFF_ROW};
+use crate::frames::{BELOW, FRAMES, HANG_SCRUFF_ROW};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// Tamanho da janela do gato, em pixels do desenho.
 pub const CW: i32 = 24;
-pub const CH: i32 = 20;
+pub const CH: i32 = 24;
 const CENTER: i32 = 12;
+/// Linha do chão: as patas ficam logo acima dela. As linhas de baixo são
+/// para o rabo pendurado na frente da janela.
+const GROUND: i32 = 19;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -25,11 +28,15 @@ pub struct Pose {
     pub face: i32,
     pub mode: Mode,
     pub shear: f64,
+    /// Dormindo: em que ponto da animação do "zzz" está (-1 = sem zzz).
+    pub zzz: i32,
 }
 
 struct Frame {
     w: i32,
     h: i32,
+    /// Linhas abaixo do chão.
+    below: i32,
     px: Vec<(i32, i32)>,
 }
 
@@ -47,11 +54,13 @@ fn table() -> &'static HashMap<&'static str, Frame> {
                     }
                 }
             }
+            let below = BELOW.iter().find(|b| b.0 == *name).map_or(0, |b| b.1);
             t.insert(
                 *name,
                 Frame {
                     w,
                     h: rows.len() as i32,
+                    below,
                     px,
                 },
             );
@@ -63,6 +72,7 @@ fn table() -> &'static HashMap<&'static str, Frame> {
             let c = Frame {
                 w: f.h,
                 h: f.w,
+                below: 0,
                 px: f.px.iter().map(|&(x, y)| (y, f.w - 1 - x)).collect(),
             };
             t.insert(*name, c);
@@ -96,7 +106,7 @@ pub fn anchor(p: &Pose) -> (f64, f64) {
         Mode::Scruff => (CENTER as f64 + 0.5, 5.5),
         Mode::Ceiling => (CENTER as f64, 1.0),
         Mode::Tail => (col(frame("hang"), tail_tip(), p.face) as f64 + 0.5, 1.5),
-        _ => (CENTER as f64, (CH - 1) as f64),
+        _ => (CENTER as f64, GROUND as f64),
     }
 }
 
@@ -113,7 +123,7 @@ pub fn pixels(p: &Pose) -> Vec<(i32, i32)> {
         }
         Mode::Climb => {
             // A parede fica na coluna CENTER (lado direito quando face = 1).
-            let base = CH - 1 - f.h;
+            let base = GROUND - f.h;
             for &(x, y) in &f.px {
                 out.push((
                     if p.face > 0 {
@@ -141,9 +151,41 @@ pub fn pixels(p: &Pose) -> Vec<(i32, i32)> {
             }
         }
         Mode::Stand => {
-            let base = CH - 1 - f.h; // última linha do quadro em CH-2
+            let base = GROUND - (f.h - f.below); // pés logo acima do chão
             for &(x, y) in &f.px {
                 out.push((col(f, x, p.face), base + y));
+            }
+        }
+    }
+    out
+}
+
+/// O "zzz" de quem está dormindo: letras subindo ao lado da cabeça.
+pub fn zzz_pixels(p: &Pose) -> Vec<(i32, i32)> {
+    const SMALL: [&str; 4] = ["###", "..#", ".#.", "###"];
+    const BIG: [&str; 5] = ["####", "...#", "..#.", ".#..", "####"];
+    // Caminho de cada letra (canto de cima, olhando para a direita): nasce
+    // pequena perto da cabeça, sobe e cresce, e some.
+    const PATH: [(i32, i32, bool); 3] = [(13, 10, false), (15, 6, false), (17, 1, true)];
+    let mut out = Vec::new();
+    if p.zzz < 0 {
+        return out;
+    }
+    // Duas letras, uma atrás da outra.
+    for k in [0, 2] {
+        let i = (p.zzz + k) as usize % 4;
+        let Some(&(x0, y0, big)) = PATH.get(i) else {
+            continue; // intervalo entre uma e outra
+        };
+        let rows: &[&str] = if big { &BIG } else { &SMALL };
+        let w = rows[0].len() as i32;
+        // Olhando para a esquerda, o caminho vira, mas a letra não.
+        let left = if p.face > 0 { x0 } else { CW - x0 - w };
+        for (y, r) in rows.iter().enumerate() {
+            for (x, c) in r.bytes().enumerate() {
+                if c == b'#' {
+                    out.push((left + x as i32, y0 + y as i32));
+                }
             }
         }
     }
@@ -169,12 +211,26 @@ mod tests {
                         face,
                         mode,
                         shear: 0.0,
+                        zzz: -1,
                     }) {
                         assert!(
                             (0..CW).contains(&x) && (0..CH).contains(&y),
                             "{name} {mode:?} {face}: {x},{y}"
                         );
                     }
+                }
+            }
+        }
+        for zzz in 0..10 {
+            for face in [1, -1] {
+                for (x, y) in zzz_pixels(&Pose {
+                    frame: "sleep1",
+                    face,
+                    mode: Mode::Stand,
+                    shear: 0.0,
+                    zzz,
+                }) {
+                    assert!((0..CW).contains(&x) && (0..CH).contains(&y));
                 }
             }
         }
@@ -185,6 +241,7 @@ mod tests {
                     face,
                     mode: Mode::Climb,
                     shear: 0.0,
+                    zzz: -1,
                 }) {
                     assert!((0..CW).contains(&x) && (0..CH).contains(&y));
                 }

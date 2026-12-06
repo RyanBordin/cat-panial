@@ -301,6 +301,8 @@ pub struct Ceil {
 pub enum Then {
     Sleep,
     Play,
+    /// Fica de esfinge ao lado da bolinha, sem dormir.
+    Rest,
 }
 
 /// Uma ida até o lugar mais alto: buscar a bolinha (se `fetch`), levar na
@@ -311,6 +313,8 @@ pub struct Trip {
     pub carrying: bool,
     pub then: Then,
     pub steps: i32,
+    /// Para onde vai; sem destino, vai pro lugar mais alto.
+    pub goal: Option<Key>,
 }
 
 #[derive(Clone, Debug)]
@@ -348,6 +352,25 @@ pub struct Cat {
     pub drop_ball: bool,
     /// O dono está longe do computador (só no modo Automático).
     pub away: bool,
+    /// Apoiado em cima de uma janela (o rabo pode pender na frente dela).
+    pub on_window: bool,
+    /// Deitado com o rabo pendurado na frente da janela (às vezes).
+    pub tail_down: bool,
+    /// Fica de esfinge enquanto o dono estiver longe.
+    pub stay: bool,
+    /// Onde estava quando foi pego (para voltar se for jogado longe).
+    pub grabbed_from: Option<GoBack>,
+    /// Foi jogado: corre de volta para onde estava.
+    pub go_back: Option<GoBack>,
+}
+
+/// Um lugar para voltar: a superfície e a distância até a borda esquerda da
+/// dona dela (assim acompanha se a janela andar).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GoBack {
+    pub key: Key,
+    pub dx: f64,
+    pub steps: i32,
 }
 
 impl Cat {
@@ -383,6 +406,11 @@ impl Cat {
             trip: None,
             drop_ball: false,
             away: false,
+            on_window: false,
+            tail_down: false,
+            stay: false,
+            grabbed_from: None,
+            go_back: None,
         }
     }
 
@@ -391,6 +419,9 @@ impl Cat {
     }
 
     fn go(&mut self, st: St, dur: f64) {
+        if st != St::Loaf {
+            self.stay = false;
+        }
         self.st = st;
         self.t = 0.0;
         self.dur = dur;
@@ -869,6 +900,10 @@ fn chase_ball(cat: &mut Cat, cur: &Surface, world: &World, b: &Ball) {
                 }
                 if chance(e.nap) {
                     let sleepy = cat.tired > 0.3;
+                    if sleepy && chance(CARRY_TO_SLEEP) {
+                        // Vai dormir: leva a bolinha na boca lá pro alto.
+                        return start_trip(cat, cur, world, Some(b), true, Then::Sleep, None);
+                    }
                     return lie_down(cat, sleepy);
                 }
                 if chance(e.bat) {
@@ -1025,6 +1060,8 @@ fn bat_ball(cat: &Cat, b: Option<&mut Ball>, soft: bool) {
 /// Deita (enroladinho). Com sono, dorme em seguida; sem sono, só descansa.
 fn lie_down(cat: &mut Cat, sleepy: bool) {
     cat.to_sleep = sleepy;
+    cat.tail_down = chance(TAIL_DOWN);
+    cat.frame = "loaf";
     cat.target = None;
     cat.spree = 0;
     cat.go(
@@ -1038,12 +1075,20 @@ fn lie_down(cat: &mut Cat, sleepy: bool) {
 }
 
 /// Chance de levar a bolinha junto quando vai dormir: 90% no Automático com
-/// o dono parado, 60% nos outros casos.
-const CARRY_TO_SLEEP: f64 = 0.6;
+/// o dono parado, 80% nos outros casos.
+const CARRY_TO_SLEEP: f64 = 0.8;
 const CARRY_TO_SLEEP_AWAY: f64 = 0.9;
 /// Do nível 3 pra cima, a cada decisão brincando, chance de levar a bolinha
 /// lá pro alto para brincar em cima das janelas.
-const CARRY_TO_PLAY: f64 = 0.03;
+const CARRY_TO_PLAY: f64 = 0.1;
+/// Brincando em cima de uma janela: chance de levar a bolinha na boca para
+/// outra janela do alto.
+const CARRY_AROUND: f64 = 0.025;
+/// No Automático, quando o dono para: chance de, em vez de dormir, levar a
+/// bolinha lá pro alto e ficar de esfinge ao lado dela.
+const REST_AWAY: f64 = 0.4;
+/// Deitado em cima de uma janela: chance de deixar o rabo pendurado na frente.
+const TAIL_DOWN: f64 = 0.5;
 
 /// A superfície mais alta de todas (de todos os monitores, se estiver solto).
 fn highest(world: &World, s: f64) -> Option<Surface> {
@@ -1124,6 +1169,7 @@ fn start_trip(
     ball: Option<&Ball>,
     fetch: bool,
     then: Then,
+    goal: Option<Key>,
 ) {
     cat.spree = 0;
     cat.play = 0;
@@ -1132,6 +1178,7 @@ fn start_trip(
         carrying: false,
         then,
         steps: 0,
+        goal,
     });
     trip_step(cat, cur, world, ball);
 }
@@ -1145,6 +1192,10 @@ fn finish_trip(cat: &mut Cat) {
     match t.then {
         Then::Sleep => lie_down(cat, true),
         Then::Play => cat.go(St::Sit, 0.6),
+        Then::Rest => {
+            lie_down(cat, false);
+            cat.stay = true;
+        }
     }
 }
 
@@ -1186,10 +1237,13 @@ fn trip_step(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
         }
         return;
     }
-    let Some(top) = highest(world, s) else {
+    let goal = t
+        .goal
+        .and_then(|k| world.surfaces.iter().find(|o| o.key == k).copied());
+    let Some(top) = goal.or_else(|| highest(world, s)) else {
         return finish_trip(cat);
     };
-    if cur.key == top.key || cur.y <= top.y + 2.0 {
+    if cur.key == top.key || (t.goal.is_none() && cur.y <= top.y + 2.0) {
         return finish_trip(cat);
     }
     if !go_toward(cat, cur, world, top.key) {
@@ -1260,6 +1314,9 @@ fn keep_ball_up(cat: &mut Cat, cur: &Surface, b: &Ball, dir: f64, strong: bool) 
 
 fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
     let r = rnd();
+    if cat.go_back.is_some() && go_back_step(cat, cur, world) {
+        return;
+    }
     if cat.trip.is_some() {
         return trip_step(cat, cur, world, ball);
     }
@@ -1267,7 +1324,11 @@ fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
     let sleepy = cat.tired >= 1.0 || (cat.tired > 0.55 && chance((cat.tired - 0.55) * 0.8));
     // Dono parado (modo Automático): vai dormir no lugar mais alto, quase
     // sempre levando a bolinha junto.
+    // Às vezes não dorme: leva a bolinha e fica de esfinge do lado dela.
     if cat.away {
+        if chance(REST_AWAY) {
+            return start_trip(cat, cur, world, ball, true, Then::Rest, None);
+        }
         return start_trip(
             cat,
             cur,
@@ -1275,6 +1336,7 @@ fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
             ball,
             chance(CARRY_TO_SLEEP_AWAY),
             Then::Sleep,
+            None,
         );
     }
     if let Some(b) = ball {
@@ -1288,14 +1350,45 @@ fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
         }
         if b.key.is_some() && b.st != BallSt::Carried {
             if sleepy {
-                return start_trip(cat, cur, world, ball, chance(CARRY_TO_SLEEP), Then::Sleep);
+                return start_trip(
+                    cat,
+                    cur,
+                    world,
+                    ball,
+                    chance(CARRY_TO_SLEEP),
+                    Then::Sleep,
+                    None,
+                );
             }
-            let high = highest(world, cat.scale);
-            if cat.e().hunt
-                && high.is_some_and(|h| h.y < b.y - 24.0 * cat.scale)
-                && chance(CARRY_TO_PLAY)
-            {
-                return start_trip(cat, cur, world, ball, true, Then::Play);
+            // Do chão (ou de uma janela baixa) leva mais; de janela em janela, menos.
+            let p = if cur.kind == Kind::Window {
+                CARRY_AROUND
+            } else {
+                CARRY_TO_PLAY
+            };
+            if cat.e().hunt && chance(p) {
+                // Leva na boca pra brincar numa janela mais alta que a
+                // bolinha (qualquer uma, não só a mais alta de todas).
+                let ups: Vec<Surface> = world
+                    .surfaces
+                    .iter()
+                    .filter(|o| {
+                        let s = cat.scale;
+                        // Do chão, sobe; de uma janela, também passeia com
+                        // ela até outra janela do alto.
+                        let up = o.y < b.y - 24.0 * s
+                            || cur.kind == Kind::Window && o.y < b.y + 40.0 * s;
+                        o.kind == Kind::Window
+                            && o.x2 - o.x1 >= 24.0 * s
+                            && Some(o.key) != b.key
+                            && up
+                    })
+                    .copied()
+                    .collect();
+                if !ups.is_empty() {
+                    let goal = ups[(rnd() * ups.len() as f64) as usize % ups.len()];
+                    return start_trip(cat, cur, world, ball, true, Then::Play, Some(goal.key));
+                }
             }
             // Bolinha em jogo: vai atrás dela.
             return chase_ball(cat, cur, world, b);
@@ -1399,6 +1492,17 @@ fn pounce(cat: &mut Cat, cur: &Surface) {
 }
 
 pub fn grab(cat: &mut Cat, by: By) {
+    // Pego parado numa superfície: lembra de onde. Pego no meio de um
+    // arremesso, continua querendo voltar para o lugar de antes.
+    cat.grabbed_from = match cat.surf_key {
+        Some(key) if !cat.st.busy() => Some(GoBack {
+            key,
+            dx: cat.x - cat.surf_x1,
+            steps: 0,
+        }),
+        _ => cat.go_back.or(cat.grabbed_from),
+    };
+    cat.go_back = None;
     cat.hold = Some(Hold {
         by,
         x: cat.x,
@@ -1427,7 +1531,53 @@ pub fn release(cat: &mut Cat) {
     // Solto pelo cangote, os pés ficam uns pixels abaixo da mão.
     cat.x = h.x;
     cat.y = h.y + (if h.by == By::Scruff { 10.0 } else { 3.0 }) * cat.scale;
+    // Jogado (e não só colocado em outro lugar): volta correndo para onde
+    // estava, como gato brincando na cama.
+    let thrown = cat.vx.hypot(cat.vy) > THROWN * cat.scale;
+    cat.go_back = if thrown {
+        cat.grabbed_from.take()
+    } else {
+        None
+    };
+    cat.grabbed_from = None;
     cat.go(St::Air, 1.0);
+}
+
+/// Velocidade (pixels do desenho por segundo) a partir da qual soltar o gato
+/// conta como jogar.
+pub const THROWN: f64 = 70.0;
+
+/// Um passo da volta depois de ser jogado. Devolve false se não tem mais o
+/// que fazer (chegou, ou não tem como chegar).
+fn go_back_step(cat: &mut Cat, cur: &Surface, world: &World) -> bool {
+    let s = cat.scale;
+    let Some(mut g) = cat.go_back else {
+        return false;
+    };
+    g.steps += 1;
+    cat.go_back = Some(g);
+    if g.steps > 30 {
+        cat.go_back = None;
+        return false;
+    }
+    if cur.key == g.key {
+        cat.go_back = None;
+        let m = TUNING.edge_margin * s;
+        let x = (cur.ox + g.dx).clamp(cur.x1 + m, cur.x2 - m);
+        if (x - cat.x).abs() < 4.0 * s {
+            return false;
+        }
+        cat.target = Some(Target::at(x));
+        cat.run = true;
+        cat.go(St::Rise, 0.05);
+        return true;
+    }
+    if !go_toward(cat, cur, world, g.key) {
+        cat.go_back = None;
+        return false;
+    }
+    cat.run = true;
+    true
 }
 
 /// Toque rápido no gato (sem arrastar).
@@ -1544,6 +1694,11 @@ pub fn set_away(cat: &mut Cat, away: bool) {
     if cat.away && !away && cat.st == St::Sleep {
         // Voltou: acorda daqui a pouco.
         cat.dur = cat.dur.min(cat.t + rnd_range(2.0, 8.0));
+    }
+    if cat.away && !away && cat.stay {
+        // Estava de esfinge esperando: levanta daqui a pouco.
+        cat.stay = false;
+        cat.dur = cat.dur.min(cat.t + rnd_range(1.0, 4.0));
     }
     cat.away = away;
 }
@@ -1713,6 +1868,7 @@ fn step_inner(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>
     }
     cat.y = cur.y;
     cat.x = cat.x.clamp(cur.x1, cur.x2);
+    cat.on_window = cur.kind == Kind::Window;
 
     match cat.st {
         St::Sit => {
@@ -1901,7 +2057,10 @@ fn step_inner(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>
                 "run4"
             };
             if cat.t > cat.dur {
-                if cat.trip.is_some() || ball.as_deref().is_some_and(|b| b.hold.is_some()) {
+                if cat.trip.is_some()
+                    || cat.go_back.is_some()
+                    || ball.as_deref().is_some_and(|b| b.hold.is_some())
+                {
                     cat.go(St::Sit, 0.12);
                 } else if ball
                     .as_deref()
@@ -1944,7 +2103,15 @@ fn step_inner(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>
                 }
                 return;
             }
-            cat.frame = "loaf";
+            // De esfinge, de vez em quando mexe a pontinha do rabo.
+            cat.frame = if (cat.t * 0.8).floor() as i64 % 6 == 5 {
+                "loaf2"
+            } else {
+                "loaf"
+            };
+            if cat.stay && cat.away {
+                return; // espera o dono voltar
+            }
             if cat.t > cat.dur {
                 if cat.to_sleep || cat.tired > 0.6 {
                     let e = cat.e();
@@ -1994,6 +2161,7 @@ pub fn pose(cat: &Cat) -> Pose {
                     Mode::Tail
                 },
                 shear: js_round(h.shear * 10.0) / 10.0,
+                zzz: -1,
             }
         }
         St::Climb => Pose {
@@ -2001,18 +2169,48 @@ pub fn pose(cat: &Cat) -> Pose {
             face,
             mode: Mode::Climb,
             shear: 0.0,
+            zzz: -1,
         },
         St::Ceiling => Pose {
             frame: cat.frame,
             face,
             mode: Mode::Ceiling,
             shear: 0.0,
+            zzz: -1,
         },
         _ => Pose {
-            frame: cat.frame,
+            frame: edge_frame(cat),
             face,
             mode: Mode::Stand,
             shear: 0.0,
+            zzz: if cat.st == St::Sleep {
+                (cat.t * 1.6).floor() as i32 % 4
+            } else {
+                -1
+            },
         },
+    }
+}
+
+/// Em cima de uma janela, sentado um tempinho ou deitado (às vezes), o rabo
+/// pende e dá uma voltinha na frente da borda dela.
+fn edge_frame(cat: &Cat) -> &'static str {
+    let down = cat.on_window
+        && match cat.st {
+            St::Sit => cat.dur >= 1.5 && cat.t > 0.5,
+            St::Loaf | St::Sleep | St::Wake => cat.tail_down,
+            _ => false,
+        };
+    if !down {
+        return cat.frame;
+    }
+    match cat.frame {
+        "sit_a" => "sit_a_edge",
+        "sit_b" => "sit_b_edge",
+        "loaf" => "loaf_edge",
+        "loaf2" => "loaf2_edge",
+        "sleep1" => "sleep1_edge",
+        "sleep2" => "sleep2_edge",
+        f => f,
     }
 }
