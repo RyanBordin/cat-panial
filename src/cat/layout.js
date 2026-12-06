@@ -42,6 +42,7 @@ function col(f, x, face) {
  */
 export function anchor(p) {
   if (p.mode === 'scruff') return { x: CENTER + 0.5, y: 5.5 };
+  if (p.mode === 'ceiling') return { x: CENTER, y: 1 };
   if (p.mode === 'tail') return { x: col(parsed.hang, tailTip, p.face) + 0.5, y: 1.5 };
   return { x: CENTER, y: CH - 1 };
 }
@@ -50,6 +51,11 @@ export function anchor(p) {
 export function pixels(p) {
   const f = parsed[p.frame] || parsed.sit_a;
   const out = [];
+  if (p.mode === 'ceiling') {
+    // De ponta-cabeça: o quadro virado de cima para baixo, patas no teto.
+    for (const [x, y] of f.px) out.push([col(f, x, p.face), 1 + (f.h - 1 - y)]);
+    return out;
+  }
   if (p.mode === 'climb') {
     // A parede fica na coluna CENTER (lado direito quando face = 1).
     const base = CH - 1 - f.h;

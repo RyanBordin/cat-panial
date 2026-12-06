@@ -72,3 +72,56 @@ export function buildSurfaces(displays, windows, { minWidth = 40, headroom = 40 
   });
   return out;
 }
+
+/**
+ * Monta o mundo inteiro do gato: superfícies, limites, laterais dos monitores
+ * e o monitor "de casa" (onde está o mouse).
+ *
+ * lockId: id do monitor onde ele está travado, ou null para solto. Travado,
+ * o mundo é só aquele monitor e as duas laterais dele viram parede.
+ */
+export function buildWorld(displays, windows, { lockId = null, cursor = null, minWidth = 40, headroom = 40 } = {}) {
+  const locked = lockId == null ? null : displays.find((d) => d.id === lockId) || null;
+  const ds = locked ? [locked] : displays;
+  const bounds = {
+    x1: Math.min(...ds.map((d) => d.bounds.x)),
+    x2: Math.max(...ds.map((d) => d.bounds.x + d.bounds.width)),
+    top: Math.min(...ds.map((d) => d.workArea.y)),
+    bottom: Math.max(...ds.map((d) => d.workArea.y + d.workArea.height)),
+  };
+  let surfaces = buildSurfaces(displays, windows, { minWidth, headroom });
+  if (locked) {
+    surfaces = surfaces
+      .map((s) => ({ ...s, x1: Math.max(s.x1, bounds.x1), x2: Math.min(s.x2, bounds.x2) }))
+      .filter((s) => s.x2 - s.x1 >= minWidth && s.y >= bounds.top && s.y <= bounds.bottom);
+  }
+  const overlapsY = (a, b) => a.bounds.y < b.bounds.y + b.bounds.height && b.bounds.y < a.bounds.y + a.bounds.height;
+  const screens = ds.map((d) => {
+    const x1 = d.bounds.x;
+    const x2 = d.bounds.x + d.bounds.width;
+    // Uma lateral só é parede se não tiver outro monitor encostado nela.
+    const free = (x, left) =>
+      Boolean(locked) ||
+      !displays.some((o) => o !== d && overlapsY(o, d) && Math.abs((left ? o.bounds.x + o.bounds.width : o.bounds.x) - x) <= 2);
+    return {
+      id: d.id,
+      x1,
+      x2,
+      top: d.workArea.y,
+      bottom: d.workArea.y + d.workArea.height,
+      edgeL: free(x1, true),
+      edgeR: free(x2, false),
+    };
+  });
+  let home = null;
+  if (!locked && cursor && displays.length > 1) {
+    const d = displays.find(
+      (o) => cursor.x >= o.bounds.x && cursor.x < o.bounds.x + o.bounds.width && cursor.y >= o.bounds.y && cursor.y < o.bounds.y + o.bounds.height,
+    );
+    if (d) {
+      const wa = d.workArea;
+      home = { key: `ground:${d.id}`, x1: wa.x, x2: wa.x + wa.width, y: wa.y + wa.height };
+    }
+  }
+  return { surfaces, bounds, screens, home, cursor };
+}
