@@ -48,14 +48,24 @@ relógio). É por lá que você controla ele.
 | Arraste e solte | Cai de pé (ou sai voando, se você arremessar) |
 | Arrasta uma janela com ele em cima | Ele vai junto |
 | Fecha ou minimiza essa janela | Ele cai e pousa no que tiver embaixo |
+| Clique com o botão direito nele | Abre o menu dele, ali do lado |
 
 Sozinho ele alterna entre passear, correr, pular de janela em janela,
 escalar, brincar (corre, rebola o bumbum e dá o bote), sentar, deitar e
 dormir. Com mais de um monitor, ele passa de um para o outro.
 
+### Menu do gato (botão direito)
+
+- **Brincar com a bolinha**: aparece uma bolinha. Arraste e jogue ela para
+  onde quiser: em cima de uma janela, no chão, no outro monitor. Ele vai atrás
+  pulando e escalando, e quando chega dá um tapa nela. **Guardar a bolinha**
+  tira ela da tela.
+- **Cor** e **Dormir**.
+
 ### Menu da bandeja
 
-- **Brincar** e **Dormir**: pede para ele fazer isso agora.
+- **Brincar com a bolinha**, **Brincar sozinho** e **Dormir**: pede para ele
+  fazer isso agora.
 - **Chamar o gato até o mouse**: ele cai do alto, bem onde está o ponteiro.
   Útil se ele sumir atrás de alguma coisa.
 - **Cor**: laranja, preto, cinza, branco ou creme.
@@ -106,10 +116,12 @@ src/
   cat/brain.js       o cérebro: estados, física, pulos, escalada e decisões
                      (Node puro, sem Electron)
   cat/layout.js      como um quadro vira pixels dentro da janelinha do gato
+  cat/ball.js        a bolinha: cai, quica, rola e é arremessada
   world/surfaces.js  transforma monitores e janelas em lugares para pisar
   world/win32.js     lê as janelas abertas no Windows (via koffi)
   world/x11.js       lê as janelas abertas no Linux (X11)
   renderer.js        desenha o quadro atual e percebe o mouse sobre o gato
+  ball.html          janelinha da bolinha (ballRenderer.js desenha)
   preload.cjs        ponte segura entre o processo principal e o renderer
   icons/             ícone da bandeja (gerado)
 build/               logo do app: icon.png e icon.ico (gerados)
