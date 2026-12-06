@@ -485,21 +485,31 @@ pub struct Input {
 }
 
 /// Velocidades (pixels do mapa por segundo) e quanto acelera e freia.
-const WALK_SPEED: f64 = 34.0;
-const PLAYER_WALK: f64 = 44.0;
-const PLAYER_RUN: f64 = 92.0;
-const ACCEL: f64 = 260.0;
-const BRAKE: f64 = 420.0;
+/// Rápido e responsivo (estilo roguelike): chega na velocidade máxima em
+/// menos de um décimo de segundo e para quase na hora.
+const WALK_SPEED: f64 = 40.0;
+const PLAYER_WALK: f64 = 72.0;
+const PLAYER_RUN: f64 = 124.0;
+const ACCEL: f64 = 1400.0;
+const BRAKE: f64 = 2200.0;
 /// Quanto ele anda em um ciclo inteiro da animação.
-const WALK_CYCLE: f64 = 26.0;
-const RUN_CYCLE: f64 = 44.0;
+const WALK_CYCLE: f64 = 42.0;
+const RUN_CYCLE: f64 = 54.0;
 /// Abaixo disso, conta como parado.
 const STOPPED: f64 = 4.0;
 
-const WALK: [&str; 8] = [
-    "c_walk1", "c_walk2", "c_walk3", "c_walk4", "c_walk5", "c_walk6", "c_walk7", "c_walk8",
+/// Ciclos da folha de referência: o pulinho (s_cat 2 a 8) e a corrida.
+const WALK: [&str; 7] = [
+    "r_walk2", "r_walk3", "r_walk4", "r_walk5", "r_walk6", "r_walk7", "r_walk8",
 ];
-const RUN: [&str; 4] = ["run1", "run2", "run3", "run4"];
+const RUN: [&str; 6] = ["r_run1", "r_run2", "r_run3", "r_run4", "r_run5", "r_run6"];
+/// Deitando para dormir (s_cat_sleep 1 a 8) e respirando dormindo.
+const SLEEP_IN: [&str; 7] = [
+    "r_sleep2", "r_sleep3", "r_sleep4", "r_sleep5", "r_sleep6", "r_sleep7", "r_sleep8",
+];
+const SLEEP_LOOP: [&str; 4] = ["r_sleep9", "r_sleep10", "r_sleep11", "r_sleep10"];
+/// Sentado parado (primeiro quadro da folha).
+const SIT: &str = "r_walk1";
 
 impl Cat {
     pub fn new(room: &Room) -> Cat {
@@ -544,17 +554,20 @@ impl Cat {
             return;
         }
         let t: &[(&'static str, f64)] = match (self.act, a) {
-            (Act::Idle, Act::Sit | Act::Groom) => &[("rise", 0.09)],
-            (Act::Idle, Act::Loaf | Act::Lie) => &[("rise", 0.09), ("crouch1", 0.16)],
-            (Act::Idle, Act::Sleep) => &[("rise", 0.09), ("crouch1", 0.16), ("loaf", 0.35)],
-            (Act::Sit | Act::Groom, Act::Loaf | Act::Lie) => &[("crouch1", 0.18)],
-            (Act::Sit | Act::Groom, Act::Sleep) => &[("crouch1", 0.18), ("loaf", 0.4)],
-            (Act::Loaf | Act::Lie, Act::Sleep) => &[("loaf2", 0.3)],
-            (Act::Sleep, Act::Sit | Act::Groom) => &[("loaf", 0.3), ("crouch1", 0.15)],
-            (Act::Loaf | Act::Lie, Act::Sit | Act::Groom) => &[("crouch1", 0.15)],
+            (Act::Idle | Act::Sit | Act::Groom, Act::Loaf | Act::Lie) => &[("crouch1", 0.12)],
+            (Act::Loaf | Act::Lie, Act::Sit | Act::Groom) => &[("crouch1", 0.1)],
+            (Act::Loaf | Act::Lie, Act::Sleep) => &[("crouch1", 0.1)],
             _ => &[],
         };
         self.trans.extend_from_slice(t);
+        // Dormir: a sequência inteira da folha, do sentado ao enroladinho.
+        if a == Act::Sleep {
+            self.trans.extend(SLEEP_IN.iter().map(|f| (*f, 0.11)));
+        }
+        if self.act == Act::Sleep {
+            self.trans
+                .extend(SLEEP_IN.iter().rev().skip(1).map(|f| (*f, 0.05)));
+        }
         self.act = a;
     }
 
@@ -565,13 +578,19 @@ impl Cat {
         }
         // Interrompe o que estava no meio (deitando, por exemplo).
         self.trans.clear();
-        let t: &[(&'static str, f64)] = match self.act {
-            // Acordando no modo livre: espreguiça antes.
-            Act::Sleep if !player => &[("loaf", 0.25), ("stretch", 0.55), ("rise", 0.08)],
-            Act::Sleep | Act::Loaf | Act::Lie => &[("crouch1", 0.1), ("rise", 0.07)],
-            _ => &[("rise", 0.07)],
-        };
-        self.trans.extend_from_slice(t);
+        match self.act {
+            // Acordando no modo livre: levanta devagar e espreguiça.
+            Act::Sleep if !player => {
+                self.trans.extend(SLEEP_IN.iter().rev().map(|f| (*f, 0.08)));
+                self.trans.push(("stretch", 0.45));
+            }
+            // No controle: levanta num piscar (a sequência ao contrário, rápida).
+            Act::Sleep => self
+                .trans
+                .extend(SLEEP_IN.iter().rev().step_by(2).map(|f| (*f, 0.035))),
+            Act::Loaf | Act::Lie => self.trans.push(("crouch1", 0.05)),
+            _ => {}
+        }
         self.act = Act::Idle;
     }
 
@@ -603,12 +622,8 @@ impl Cat {
         let k = (rate * dt / d.max(1e-9)).min(1.0);
         self.vx += dx * k;
         self.vy += dy * k;
-        // Virando para o outro lado: um quadro de frente no meio.
+        // Vira na hora, sem perder o embalo.
         if ux.abs() > 0.3 && ux.signum() as i32 != self.face {
-            if self.speed() > 18.0 && self.trans.is_empty() {
-                self.trans.push(("c_turn", 0.08));
-                self.vx *= 0.4;
-            }
             self.face = ux.signum() as i32;
         }
         let (nx, ny) = (self.x + self.vx * dt, self.y + self.vy * dt);
@@ -624,9 +639,13 @@ impl Cat {
             self.vy = 0.0;
         }
         let moved = (self.x - x0).hypot(self.y - y0);
+        // Saindo do parado: o ciclo começa do primeiro quadro (o impulso).
+        if !self.moving {
+            self.stride = 0.0;
+        }
         self.stride += moved;
         self.moving = self.speed() > STOPPED;
-        self.running = self.speed() > (PLAYER_WALK + PLAYER_RUN) / 2.0 * 0.8;
+        self.running = self.speed() > (PLAYER_WALK + PLAYER_RUN) / 2.0;
     }
 
     /// Mostra os quadros de transição. Devolve true enquanto tem algum.
@@ -875,22 +894,15 @@ impl Cat {
         }
         if self.moving {
             if self.running {
-                let i = (self.stride / RUN_CYCLE * 4.0) as usize % 4;
+                let i = (self.stride / RUN_CYCLE * 6.0) as usize % 6;
                 return RUN[i];
             }
-            let i = (self.stride / WALK_CYCLE * 8.0) as usize % 8;
+            let i = (self.stride / WALK_CYCLE * 7.0) as usize % 7;
             return WALK[i];
         }
         let t = self.clock;
         match self.act {
-            Act::Idle => "c_walk2",
-            Act::Sit => {
-                if (t % 5.0) < 0.4 {
-                    "sit_b"
-                } else {
-                    "sit_a"
-                }
-            }
+            Act::Idle | Act::Sit => SIT,
             Act::Groom => ["groom1", "groom2", "groom3", "groom2"][((t * 5.0) as usize) % 4],
             Act::Loaf => {
                 if (t % 4.0) < 0.5 {
@@ -906,13 +918,7 @@ impl Cat {
                     "lie3"
                 }
             }
-            Act::Sleep => {
-                if (t % 2.4) < 1.2 {
-                    "sleep1"
-                } else {
-                    "sleep2"
-                }
-            }
+            Act::Sleep => SLEEP_LOOP[((t / 0.7) as usize) % 4],
         }
     }
 }

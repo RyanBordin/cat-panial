@@ -223,7 +223,8 @@ casa ele não sai sozinho.
   gatinho da tela de sempre, e aí dá para minimizar ou fechar a casinha.
 - **Guardar em casa:** arraste o gato do PC e solte em cima da casinha.
 - **Abrir o exe de novo** reabre a casinha (não abre um segundo gato).
-- **Só o gato simples dentro de casa** (na pelagem escolhida), com andar em 8 quadros, aceleração e freada, virada de frente e transições (levantar, deitar, espreguiçar).
+- **Só o gato simples dentro de casa** (na pelagem escolhida), com movimento rápido de roguelike: acelera e para quase na hora e vira sem atraso. As animações de andar (pulinho), correr e deitar para dormir são os quadros `r_*` de `native/src/frames.rs`.
+- **Origem dos quadros da casinha:** os `r_*` foram tirados da folha de sprites de um jogo gratuito do itch.io (s_cat, s_cat_run e s_cat_sleep) que o Ryan indicou como livre. **Antes da Steam:** guardar aqui o link da página e o texto da licença; se a licença não permitir uso comercial, trocar por quadros próprios.
 - **Controlar o gato:** botão "Controlar o gato" no alto da casinha (ou Tab;
   Esc para soltar). Anda com WASD ou setas (Shift corre), clicando no chão ele
   vai até lá, e Espaço/E/Enter deita, levanta ou dorme na caminha (perto
