@@ -27,13 +27,17 @@ vazio em volta dele. Só o próprio gatinho é clicável.
 
 ## Baixar e usar
 
-Vá em [Releases](../../releases) e baixe o arquivo do seu sistema:
+Vá em [Releases](../../releases) e baixe o `Cat-Panial-x.x.x.exe` (Windows
+10 e 11). É um arquivo só, de menos de 1 MB, que roda sem instalar: é só
+abrir. Para ele abrir junto com o computador, marque **Abrir com o Windows**
+no menu.
 
-- **Windows**: `Cat.Panial.Setup.x.x.x.exe` (instalador) ou a versão
-  `portable`, que roda sem instalar.
-- **Linux**: `Cat.Panial-x.x.x.AppImage`. Dê permissão de execução com
-  `chmod +x Cat*.AppImage` e abra.
-- **macOS**: `Cat.Panial-x.x.x.dmg` (no Mac ele ainda fica só no chão).
+Na primeira vez, o Windows pode mostrar "O Windows protegeu o computador",
+porque o exe não tem assinatura digital paga. Clique em **Mais informações**
+e depois em **Executar assim mesmo**.
+
+No Linux e no macOS, por enquanto, só dá para rodar a versão antiga em
+Electron a partir do código (veja *Rodando a partir do código-fonte* abaixo).
 
 Depois de aberto, o gatinho sentado aparece na bandeja do sistema (ao lado do
 relógio). É por lá que você controla ele.
@@ -53,6 +57,16 @@ relógio). É por lá que você controla ele.
 Sozinho ele alterna entre passear, correr, pular de janela em janela,
 escalar, brincar (corre, rebola o bumbum e dá o bote), sentar, deitar e
 dormir. Com mais de um monitor, ele passa de um para o outro.
+
+Tudo o que ele faz tem um motivo: ele tem vontade de brincar, curiosidade,
+carência e vontade de se limpar, que crescem com o tempo e passam quando ele
+faz o que resolve. No modo **Automático** (o padrão) ele é companheiro: vem
+para a janela em que você está trabalhando e brinca em cima dela, leva a
+bolinha para lá, vai ver quando você abre uma janela nova, senta do lado do
+mouse quando você fica um tempo parado e, com sono, sobe para o lugar mais
+alto para dormir. Ele sai de cima de janela tocando vídeo, evita onde você
+está clicando e, enquanto você assiste alguma coisa, fica quietinho. Do
+teclado ele só sabe *quando* você usou, nunca quais teclas.
 
 ### Menu do gato (botão direito)
 
@@ -166,7 +180,7 @@ npm run dist:mac     # macOS (.dmg), precisa rodar num Mac
 
 Os arquivos saem em `release/`.
 
-## Versão nativa (Windows, em teste)
+## Versão nativa (Windows)
 
 Na pasta `native/` está o mesmo gato reescrito em Rust, sem Electron: um
 `.exe` de uns 400 KB que desenha direto numa janela transparente do Windows.
