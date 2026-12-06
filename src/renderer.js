@@ -73,6 +73,11 @@ function up() {
   window.catAPI.release();
 }
 document.addEventListener('pointerup', up);
+// Botão direito em cima do gato: menu dele.
+document.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  if (hit(e)) window.catAPI.menu();
+});
 document.addEventListener('pointercancel', up);
 window.addEventListener('blur', up);
 

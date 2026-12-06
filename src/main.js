@@ -3,6 +3,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createCat, step, pose, grab, release, poke, command, TUNING } from './cat/brain.js';
+import { BALL, createBall, stepBall, grabBall, releaseBall } from './cat/ball.js';
 import { CW, CH, anchor, pixels } from './cat/layout.js';
 import { buildSurfaces } from './world/surfaces.js';
 import { createWin32Lister } from './world/win32.js';
@@ -42,6 +43,11 @@ let pressed = null; // clique em andamento, antes de virar arraste
 let lastPose = '';
 let lastPos = '';
 let mouseIgnored = null;
+let ball = null; // a bolinha, quando ele está brincando
+let ballWin = null;
+let ballIgnored = null;
+let ballPressed = false;
+let menuOpen = false;
 
 const canIgnoreMouse = process.platform !== 'linux'; // Linux não repassa o mouse
 
@@ -151,33 +157,37 @@ function sendLook() {
   if (win && !win.isDestroyed()) win.webContents.send('look', { color: colorOf() });
 }
 
+const windowOptions = (w, h) => ({
+  width: w,
+  height: h,
+  frame: false,
+  transparent: true,
+  hasShadow: false,
+  resizable: false,
+  movable: false,
+  minimizable: false,
+  maximizable: false,
+  fullscreenable: false,
+  focusable: false,
+  skipTaskbar: true,
+  alwaysOnTop: true,
+  show: false,
+  webPreferences: {
+    preload: path.join(__dirname, 'preload.cjs'),
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    backgroundThrottling: false,
+  },
+});
+
 function createWindow() {
   const S = config.scale;
   const d = screen.getPrimaryDisplay();
   win = new BrowserWindow({
-    width: CW * S,
-    height: CH * S,
+    ...windowOptions(CW * S, CH * S),
     x: d.workArea.x + Math.round(d.workArea.width / 2),
     y: d.workArea.y,
-    frame: false,
-    transparent: true,
-    hasShadow: false,
-    resizable: false,
-    movable: false,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    focusable: false,
-    skipTaskbar: true,
-    alwaysOnTop: true,
-    show: false,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      backgroundThrottling: false,
-    },
   });
   win.setAlwaysOnTop(true, 'screen-saver');
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -211,9 +221,110 @@ function cursorOverCat(cursor) {
 // Iniciar, alguns apps) passar na frente. De tempos em tempos o gato volta
 // para cima de tudo, sem roubar o foco.
 function keepOnTop() {
-  if (!win || win.isDestroyed() || !win.isVisible()) return;
-  win.setAlwaysOnTop(true, 'screen-saver');
-  win.moveTop();
+  if (menuOpen) return;
+  for (const w of [ballWin, win]) {
+    if (!w || w.isDestroyed() || !w.isVisible()) continue;
+    w.setAlwaysOnTop(true, 'screen-saver');
+    w.moveTop();
+  }
+}
+
+// --- Bolinha -------------------------------------------------------------------
+
+const BW = BALL + 2; // janela da bolinha, com 1 pixel de folga em volta
+
+function startBall() {
+  if (ball) return;
+  const S = config.scale;
+  // Cai do alto, um pouco à frente do gato.
+  ball = createBall({ x: cat.x + cat.face * 40 * S, y: cat.y - 60 * S, scale: S });
+  ball.vx = cat.face * 60;
+  ballWin = new BrowserWindow({ ...windowOptions(BW * S, BW * S), x: Math.round(ball.x), y: Math.round(ball.y) });
+  ballWin.setAlwaysOnTop(true, 'screen-saver');
+  ballWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  ballIgnored = null;
+  setBallIgnore(true);
+  ballWin.loadFile(path.join(__dirname, 'ball.html'));
+  ballWin.once('ready-to-show', () => ballWin && ballWin.showInactive());
+  ballWin.on('closed', () => {
+    ballWin = null;
+  });
+  command(cat, 'ball');
+  refreshTray();
+}
+
+function stopBall() {
+  if (ballWin && !ballWin.isDestroyed()) ballWin.close();
+  ballWin = null;
+  ball = null;
+  ballPressed = false;
+  refreshTray();
+}
+
+function setBallIgnore(ignore) {
+  if (!canIgnoreMouse || !ballWin || ballWin.isDestroyed()) return;
+  if (ballIgnored === ignore) return;
+  ballIgnored = ignore;
+  ballWin.setIgnoreMouseEvents(ignore, { forward: true });
+}
+
+function placeBall(cursor) {
+  if (!ball || !ballWin || ballWin.isDestroyed()) return;
+  const S = config.scale;
+  const x = Math.round(ball.x - (BW / 2) * S);
+  const y = Math.round(ball.y - (BW - 1) * S);
+  const b = ballWin.getBounds();
+  if (b.x !== x || b.y !== y || b.width !== BW * S) ballWin.setBounds({ x, y, width: BW * S, height: BW * S });
+  if (!ballPressed) {
+    const cx = ball.x;
+    const cy = ball.y - (BALL / 2) * S;
+    setBallIgnore(Math.hypot(cursor.x - cx, cursor.y - cy) > (BALL / 2 + 1) * S);
+  }
+}
+
+// --- Menu do botão direito ----------------------------------------------------
+
+function colorMenu() {
+  return COLORS.map((c) => ({
+    label: c.label,
+    type: 'radio',
+    checked: config.color === c.id,
+    click: () => {
+      config.color = c.id;
+      saveConfig();
+      sendLook();
+      refreshTray();
+    },
+  }));
+}
+
+function ballMenuItem() {
+  return ball
+    ? { label: 'Guardar a bolinha', click: stopBall }
+    : { label: 'Brincar com a bolinha', click: startBall };
+}
+
+function popupMenu(owner) {
+  const menu = Menu.buildFromTemplate([
+    ballMenuItem(),
+    { label: 'Cor', submenu: colorMenu() },
+    { label: 'Dormir', click: () => command(cat, 'sleep') },
+  ]);
+  // No Windows o menu só fecha direito (clicando fora) se a janela dona dele
+  // puder receber foco. Libera o foco só enquanto o menu está aberto.
+  menuOpen = true;
+  owner.setFocusable(true);
+  owner.focus();
+  menu.popup({
+    window: owner,
+    callback: () => {
+      menuOpen = false;
+      if (!owner.isDestroyed()) {
+        owner.setFocusable(false);
+        owner.blur();
+      }
+    },
+  });
 }
 
 function placeWindow() {
@@ -259,18 +370,42 @@ function tick() {
     cat.hold.y = cursor.y;
   }
   const world = worldFor(cat);
-  step(cat, dt, world);
+  if (ball) {
+    if (ball.hold) {
+      ball.hold.x = cursor.x;
+      ball.hold.y = cursor.y + (BALL / 2) * config.scale;
+    }
+    stepBall(ball, dt, worldFor(ball));
+    world.ball = ball;
+  }
+  // Com o menu aberto o gato espera, para o menu ficar do lado dele.
+  if (!menuOpen) step(cat, dt, world);
   placeWindow();
-  if (!pressed && !cat.hold) setIgnoreMouse(!cursorOverCat(cursor));
+  placeBall(cursor);
+  if (!pressed && !cat.hold && !menuOpen) setIgnoreMouse(!cursorOverCat(cursor));
   if (process.env.CAT_PANIAL_DEBUG && now - (tick.lastLog || 0) > 1000) {
     tick.lastLog = now;
-    console.log('DEBUG', cat.st, cat.surfKey, Math.round(cat.x), Math.round(cat.y), world.surfaces.length);
+    console.log('DEBUG', cat.st, cat.surfKey, Math.round(cat.x), Math.round(cat.y), world.surfaces.length, ball ? `ball ${ball.key} ${Math.round(ball.x)},${Math.round(ball.y)}` : '');
   }
 }
 
 // --- IPC ---------------------------------------------------------------------
 
-ipcMain.on('grab', (_e, { lx }) => {
+const fromBall = (e) => ballWin && !ballWin.isDestroyed() && e.sender === ballWin.webContents;
+
+ipcMain.on('menu', (e) => {
+  if (process.env.CAT_PANIAL_DEBUG) console.log('MENU', fromBall(e) ? 'ball' : 'cat');
+  if (fromBall(e)) popupMenu(ballWin);
+  else if (win) popupMenu(win);
+});
+
+ipcMain.on('grab', (e, { lx }) => {
+  if (fromBall(e)) {
+    if (ball) grabBall(ball);
+    ballPressed = true;
+    setBallIgnore(false);
+    return;
+  }
   const cursor = screen.getCursorScreenPoint();
   // Pegou na frente do corpo: pendura pelo cangote. Atrás: pelo rabo.
   const a = anchor(pose(cat));
@@ -279,7 +414,12 @@ ipcMain.on('grab', (_e, { lx }) => {
   setIgnoreMouse(false);
 });
 
-ipcMain.on('release', () => {
+ipcMain.on('release', (e) => {
+  if (fromBall(e)) {
+    if (ball) releaseBall(ball);
+    ballPressed = false;
+    return;
+  }
   if (cat.hold) release(cat);
   else if (pressed) poke(cat);
   pressed = null;
@@ -299,22 +439,14 @@ function buildTrayMenu() {
   return Menu.buildFromTemplate([
     { label: 'Cat Panial', enabled: false },
     { type: 'separator' },
-    { label: 'Brincar', click: () => command(cat, 'play') },
+    ballMenuItem(),
+    { label: 'Brincar sozinho', click: () => command(cat, 'play') },
     { label: 'Dormir', click: () => command(cat, 'sleep') },
     { label: 'Chamar o gato até o mouse', click: callCat },
     { type: 'separator' },
     {
       label: 'Cor',
-      submenu: COLORS.map((c) => ({
-        label: c.label,
-        type: 'radio',
-        checked: config.color === c.id,
-        click: () => {
-          config.color = c.id;
-          saveConfig();
-          sendLook();
-        },
-      })),
+      submenu: colorMenu(),
     },
     {
       label: 'Tamanho',
@@ -325,6 +457,7 @@ function buildTrayMenu() {
         click: () => {
           config.scale = s.scale;
           cat.scale = s.scale;
+          if (ball) ball.scale = s.scale;
           saveConfig();
           sizeWindow();
           lastPos = '';
@@ -363,6 +496,10 @@ function buildTrayMenu() {
     { type: 'separator' },
     { label: 'Sair', click: () => app.quit() },
   ]);
+}
+
+function refreshTray() {
+  if (tray) tray.setContextMenu(buildTrayMenu());
 }
 
 function createTray() {
@@ -406,10 +543,11 @@ if (!app.requestSingleInstanceLock()) {
     setInterval(tick, TICK_MS);
     setInterval(keepOnTop, 1000);
 
+    if (process.env.CAT_PANIAL_BALL) setTimeout(startBall, 1500);
     if (process.env.CAT_PANIAL_SMOKE) {
       // Usado em teste automatizado: roda alguns segundos e sai.
       setTimeout(() => {
-        console.log('SMOKE', JSON.stringify({ st: cat.st, x: Math.round(cat.x), y: Math.round(cat.y), lister: Boolean(lister) }));
+        console.log('SMOKE', JSON.stringify({ st: cat.st, x: Math.round(cat.x), y: Math.round(cat.y), lister: Boolean(lister), ball: ball && { key: ball.key, x: Math.round(ball.x), y: Math.round(ball.y) } }));
         app.quit();
       }, Number(process.env.CAT_PANIAL_SMOKE));
     }

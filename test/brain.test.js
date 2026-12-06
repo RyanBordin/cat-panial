@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCat, step, grab, release, poke, command, pickJump, ballistic, TUNING } from '../src/cat/brain.js';
 import { buildSurfaces, subtract } from '../src/world/surfaces.js';
+import { createBall, stepBall, grabBall, releaseBall } from '../src/cat/ball.js';
 
 const S = 4;
 const display = { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
@@ -68,7 +69,7 @@ test('ele acha um pulo para uma janela ao alcance e não para uma longe demais',
   const cur = near.surfaces.find((s) => s.kind === 'ground');
   cat.surfKey = cur.key;
   const j = pickJump(cat, cur, near.surfaces, bounds);
-  assert.ok(j && j.jump.key === 'win:n');
+  assert.ok(j && j.land.key === 'win:n');
   const far = world([{ key: 'f', x: 450, y: 200, width: 400, height: 140 }]);
   const cur2 = far.surfaces.find((s) => s.kind === 'ground');
   assert.equal(pickJump(cat, cur2, far.surfaces, bounds), null);
@@ -248,4 +249,63 @@ test('com várias janelas, ele pula bastante entre elas', () => {
     }
   }
   assert.ok(hops >= 15, `só pulou ${hops} vezes em 5 minutos`);
+});
+
+test('a bolinha cai, quica e para em cima de uma janela', () => {
+  const w = world([{ key: 'w', x: 300, y: 600, width: 500, height: 300 }]);
+  const b = createBall({ x: 500, y: 100, scale: S });
+  for (let i = 0; i < 60 * 5; i += 1) stepBall(b, 1 / 60, w);
+  assert.equal(b.key, 'win:w');
+  assert.equal(b.y, 600);
+  assert.equal(b.vx, 0);
+});
+
+function chaseTest(ballAt, windows) {
+  const w = world(windows);
+  const cat = createCat({ x: 100, y: 1040, scale: S });
+  run(cat, w, 1);
+  const b = createBall({ ...ballAt, scale: S });
+  command(cat, 'ball');
+  let near = 0;
+  for (let i = 0; i < 60 * 90; i += 1) {
+    stepBall(b, 1 / 60, w);
+    step(cat, 1 / 60, { ...w, ball: b });
+    if (cat.surfKey && cat.surfKey === b.key && Math.abs(cat.x - b.x) < 20 * S) near += 1;
+  }
+  return near;
+}
+
+test('ele vai atrás da bolinha no chão', () => {
+  assert.ok(chaseTest({ x: 1500, y: 900 }, []) > 60);
+});
+
+test('ele vai atrás da bolinha em cima de uma janela alta', () => {
+  assert.ok(chaseTest({ x: 1000, y: 100 }, [{ key: 'a', x: 800, y: 300, width: 500, height: 740 }]) > 60);
+});
+
+test('jogada pelo mouse, a bolinha sai com a velocidade da mão', () => {
+  const w = world();
+  const b = createBall({ x: 500, y: 1040, scale: S });
+  grabBall(b);
+  for (let i = 0; i < 10; i += 1) {
+    b.hold.x = 500 + i * 15;
+    b.hold.y = 600;
+    stepBall(b, 1 / 60, w);
+  }
+  releaseBall(b);
+  assert.ok(b.vx > 300);
+  for (let i = 0; i < 60 * 10; i += 1) stepBall(b, 1 / 60, w);
+  assert.equal(b.y, 1040);
+});
+
+test('dormindo, ele acorda quando a bolinha é jogada', () => {
+  const w = world();
+  const cat = createCat({ x: 500, y: 1040, scale: S });
+  run(cat, w, 1);
+  command(cat, 'sleep');
+  run(cat, w, 1);
+  assert.equal(cat.st, 'sleep');
+  const b = createBall({ x: 900, y: 500, scale: S });
+  step(cat, 1 / 60, { ...w, ball: b });
+  assert.equal(cat.st, 'wake');
 });
