@@ -3,6 +3,7 @@
 //! o gato faz e o desenho em pixels); a janela do Windows fica em
 //! `win/casa.rs`.
 
+use crate::layout::{Mode, Pose, Table};
 use crate::rng::{chance, rnd, rnd_range};
 use std::collections::VecDeque;
 
@@ -36,7 +37,7 @@ include!(concat!(env!("OUT_DIR"), "/casa.rs"));
 
 /// O exe tem pelo menos um cômodo.
 pub fn available() -> bool {
-    !ROOMS.is_empty() && crate::pack::available()
+    !ROOMS.is_empty()
 }
 
 /// Pixel opaco: 0xFF_RRGGBB. Transparente: 0.
@@ -518,23 +519,47 @@ impl Cat {
 
 // --- Desenho -------------------------------------------------------------
 
-/// Os pixels de um quadro da pelagem: largura, altura e (x, y, cor).
-pub fn cat_frame(coat: &crate::pack::PackCoat, name: &str) -> (i32, i32, Vec<(i32, i32, u32)>) {
-    let f = coat
-        .frames
-        .iter()
-        .find(|f| f.0 == name)
-        .or_else(|| coat.frames.iter().find(|f| f.0 == "sit_a"))
-        .expect("pelagem sem quadros");
-    let px =
-        f.4.iter()
-            .map(|&(x, y, v)| (x as i32, y as i32, coat.pal[v as usize % coat.pal.len()]))
-            .collect();
-    (f.1, f.2, px)
+/// Como o gato é desenhado na casinha: os quadros de uma skin, as cores e
+/// quantos pixels do mapa vale cada pixel do quadro.
+pub struct Look<'a> {
+    pub table: &'a Table,
+    pub pal: &'a [u32],
+    pub scale: i32,
+}
+
+impl Look<'_> {
+    /// Pixels do quadro em volta dos pés: (dx, dy, cor), com dy <= 0 na
+    /// linha dos pés. O quadro vem dos mesmos desenhos do gato da tela.
+    pub fn pixels(&self, frame: &'static str, face: i32) -> Vec<(i32, i32, u32)> {
+        let pose = Pose {
+            frame,
+            face,
+            mode: Mode::Stand,
+            shear: 0.0,
+            zzz: -1,
+        };
+        let t = self.table;
+        let px = t.pixels(&pose);
+        let Some(bottom) = px.iter().map(|p| p.1).max() else {
+            return Vec::new();
+        };
+        let cx = (t.anchor(&pose).0 * t.k as f64).round() as i32;
+        let s = self.scale.max(1);
+        let mut out = Vec::with_capacity(px.len() * (s * s) as usize);
+        for (x, y, v) in px {
+            let c = self.pal[v as usize % self.pal.len().max(1)];
+            for yy in 0..s {
+                for xx in 0..s {
+                    out.push(((x - cx) * s + xx, (y - bottom) * s + yy - (s - 1), c));
+                }
+            }
+        }
+        out
+    }
 }
 
 /// Desenha o cômodo com o gato em `out` (0xRRGGBB, w x h do mapa).
-pub fn render(room: &Room, cat: &Cat, coat: &crate::pack::PackCoat, out: &mut Vec<u32>) {
+pub fn render(room: &Room, cat: Option<&Cat>, look: &Look, out: &mut Vec<u32>) {
     let (w, h) = (room.data.w, room.data.h);
     out.clear();
     out.extend(room.bg.iter().map(|&p| p & 0xff_ffff));
@@ -543,15 +568,14 @@ pub fn render(room: &Room, cat: &Cat, coat: &crate::pack::PackCoat, out: &mut Ve
             out[(y * w + x) as usize] = c;
         }
     };
-    let feet = cat.y.round() as i32;
-    let mut cat_drawn = false;
+    let feet = cat.map_or(i32::MAX, |c| c.y.round() as i32);
+    let mut cat_drawn = cat.is_none();
     let draw_cat = |out: &mut Vec<u32>| {
-        let (fw, fh, px) = cat_frame(coat, cat.frame());
-        let x0 = cat.x.round() as i32 - fw / 2;
-        let y0 = feet - fh + 1;
-        for (x, y, c) in px {
-            let xx = if cat.face < 0 { fw - 1 - x } else { x };
-            put(out, x0 + xx, y0 + y, c);
+        if let Some(cat) = cat {
+            let (x0, y0) = (cat.x.round() as i32, feet);
+            for (dx, dy, c) in look.pixels(cat.frame(), cat.face) {
+                put(out, x0 + dx, y0 + dy, c);
+            }
         }
     };
     let mut order: Vec<&Obj> = room.objs.iter().collect();
@@ -600,11 +624,19 @@ impl House {
 }
 
 /// Retângulo do gato no mapa (x0, y0, x1, y1), para pegar com o mouse.
-pub fn cat_box(cat: &Cat, coat: &crate::pack::PackCoat) -> (i32, i32, i32, i32) {
-    let (fw, fh, _) = cat_frame(coat, cat.frame());
-    let x0 = cat.x.round() as i32 - fw / 2;
-    let y1 = cat.y.round() as i32;
-    (x0, y1 - fh + 1, x0 + fw - 1, y1)
+pub fn cat_box(cat: &Cat, look: &Look) -> (i32, i32, i32, i32) {
+    let px = look.pixels(cat.frame(), cat.face);
+    let (x, y) = (cat.x.round() as i32, cat.y.round() as i32);
+    let f = |g: fn(&(i32, i32, u32)) -> i32, min: bool| {
+        let it = px.iter().map(g);
+        if min { it.min() } else { it.max() }.unwrap_or(0)
+    };
+    (
+        x + f(|p| p.0, true),
+        y + f(|p| p.1, true),
+        x + f(|p| p.0, false),
+        y + f(|p| p.1, false),
+    )
 }
 
 impl House {

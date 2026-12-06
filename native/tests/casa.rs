@@ -9,7 +9,26 @@ fn gato_vive_na_casinha() {
     }
     cat_panial::rng::seed(7);
     let mut h = House::new().unwrap();
-    let coat = cat_panial::pack::coat("laranja").unwrap();
+    let simple = std::env::var("CASA_SIMPLES").is_ok();
+    let table = if simple {
+        cat_panial::layout::Table::simple()
+    } else {
+        cat_panial::layout::Table::detailed("laranja").unwrap()
+    };
+    let pal: Vec<u32> = if simple {
+        vec![0xf08a2c; 3]
+    } else {
+        cat_panial::pack::coat("laranja").unwrap().pal.to_vec()
+    };
+    let scale: i32 = std::env::var("CASA_ESCALA")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
+    let look = casa::Look {
+        table,
+        pal: &pal,
+        scale,
+    };
     let mut buf = Vec::new();
     let mut slept = false;
     let mut walked = 0.0;
@@ -34,7 +53,7 @@ fn gato_vive_na_casinha() {
         }
         if let Some(d) = &dump {
             if i % 2 == 0 && i < 1600 {
-                casa::render(&h.room, &h.cat, coat, &mut buf);
+                casa::render(&h.room, Some(&h.cat), &look, &mut buf);
                 let (w, hh) = (h.room.data.w, h.room.data.h);
                 let mut s = format!("P6 {w} {hh} 255\n").into_bytes();
                 for p in &buf {

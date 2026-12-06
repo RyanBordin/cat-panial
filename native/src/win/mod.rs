@@ -66,6 +66,8 @@ const ID_SLEEP: u32 = 3;
 const ID_CALL: u32 = 4;
 const ID_CASA: u32 = 5;
 const ID_HOME: u32 = 6;
+/// Pixels do mapa por pixel da skin simples na casinha.
+const HOUSE_SIMPLE_SCALE: i32 = 2;
 const ID_ENERGY: u32 = 10; // + 0 (Automático) ou 1..5
 const ID_LOCK: u32 = 20;
 const ID_COLOR: u32 = 30; // + índice
@@ -1411,7 +1413,7 @@ impl App {
         }
         let Some(h) = self.house.as_ref() else { return };
         let key = (
-            h.cat.x.round() as i32,
+            h.cat.x.round() as i32 * 8 + self.table().k,
             h.cat.y.round() as i32,
             h.cat.frame(),
             h.cat.face,
@@ -1424,22 +1426,34 @@ impl App {
         self.draw_house_now();
     }
 
+    /// Como o gato aparece na casinha: a mesma skin e pelagem do PC. Na
+    /// detalhada cada pixel do pacote é um pixel do mapa (o mesmo traço dos
+    /// móveis); na simples, cada pixel dela vale 2, e o gato fica do tamanho
+    /// do detalhado.
+    fn house_scale(&self) -> i32 {
+        if self.table().k == 2 {
+            1
+        } else {
+            HOUSE_SIMPLE_SCALE
+        }
+    }
+
     fn draw_house_now(&mut self) {
         let Some(h) = self.house.as_ref() else { return };
-        let Some(coat) = crate::pack::coat(&self.config.color).or(crate::pack::COATS.first())
-        else {
-            return;
+        let pal = self.palette();
+        let look = crate::casa::Look {
+            table: self.table(),
+            pal: &pal,
+            scale: self.house_scale(),
         };
         let (w_, h_) = (h.room.data.w, h.room.data.h);
         if self.home {
-            crate::casa::render(&h.room, &h.cat, coat, &mut self.casa_fb);
-            let b = crate::casa::cat_box(&h.cat, coat);
+            crate::casa::render(&h.room, Some(&h.cat), &look, &mut self.casa_fb);
+            let b = crate::casa::cat_box(&h.cat, &look);
             casinha::show(self.casa_hwnd, &self.casa_fb, w_, h_, Some(b));
         } else {
             // Casinha vazia: o fundo e os móveis, sem o gato.
-            let mut empty = h.cat.clone();
-            empty.x = -1000.0;
-            crate::casa::render(&h.room, &empty, coat, &mut self.casa_fb);
+            crate::casa::render(&h.room, None, &look, &mut self.casa_fb);
             casinha::show(self.casa_hwnd, &self.casa_fb, w_, h_, None);
         }
     }
@@ -1480,7 +1494,7 @@ impl App {
         let c = cursor_pos();
         if let Some((mx, my)) = casinha::screen_point_inside(self.casa_hwnd, c.0, c.1) {
             // Os pés ficam um pouco abaixo da mão (pego pelo cangote).
-            let k = casinha::zoom(self.casa_hwnd).max(1) as f64;
+            let k = casinha::zoom(self.casa_hwnd).max(0.1);
             let feet = my + (10.0 * self.scale() as f64 / 2.0) / k;
             self.go_home(mx, feet);
         } else {
@@ -1798,6 +1812,7 @@ impl App {
             }
             _ if (ID_SKIN..ID_SKIN + SKINS.len() as u32).contains(&id) => {
                 self.config.skin = SKINS[(id - ID_SKIN) as usize].0.to_string();
+                self.casa_last = None;
                 self.save();
                 self.last_pose = None;
                 self.apply_scale();

@@ -27,13 +27,27 @@ thread_local! {
     };
 }
 
-/// Ampliação e deslocamento do mapa dentro da área da janela.
-fn fit(cw: i32, ch: i32, w: i32, h: i32) -> (i32, i32, i32) {
-    if w <= 0 || h <= 0 {
-        return (1, 0, 0);
+/// Ampliação e deslocamento do mapa dentro da área da janela: o desenho
+/// ocupa a janela toda (a janela mantém a proporção do mapa ao redimensionar).
+fn fit(cw: i32, ch: i32, w: i32, h: i32) -> (f64, i32, i32, i32, i32) {
+    if w <= 0 || h <= 0 || cw <= 0 || ch <= 0 {
+        return (1.0, 0, 0, w.max(1), h.max(1));
     }
-    let s = (cw / w).min(ch / h).max(1);
-    (s, (cw - w * s) / 2, (ch - h * s) / 2)
+    let s = (cw as f64 / w as f64).min(ch as f64 / h as f64);
+    let (dw, dh) = ((w as f64 * s).round() as i32, (h as f64 * s).round() as i32);
+    (s, (cw - dw) / 2, (ch - dh) / 2, dw, dh)
+}
+
+/// Tamanho das bordas da janela (o que não é área de desenho).
+fn frame_extra() -> (i32, i32) {
+    let mut r = RECT {
+        left: 0,
+        top: 0,
+        right: 100,
+        bottom: 100,
+    };
+    unsafe { AdjustWindowRectEx(&mut r, WS_OVERLAPPEDWINDOW, 0, 0) };
+    (r.right - r.left - 100, r.bottom - r.top - 100)
 }
 
 fn client(hwnd: HWND) -> (i32, i32) {
@@ -48,13 +62,13 @@ pub fn to_map(hwnd: HWND, x: i32, y: i32) -> (f64, f64) {
     let (cw, ch) = client(hwnd);
     SCREEN.with(|s| {
         let s = s.borrow();
-        let (k, ox, oy) = fit(cw, ch, s.w, s.h);
-        ((x - ox) as f64 / k as f64, (y - oy) as f64 / k as f64)
+        let (k, ox, oy, _, _) = fit(cw, ch, s.w, s.h);
+        ((x - ox) as f64 / k, (y - oy) as f64 / k)
     })
 }
 
 /// Tamanho de um pixel do mapa na tela agora.
-pub fn zoom(hwnd: HWND) -> i32 {
+pub fn zoom(hwnd: HWND) -> f64 {
     let (cw, ch) = client(hwnd);
     SCREEN.with(|s| {
         let s = s.borrow();
@@ -170,10 +184,9 @@ unsafe fn paint(hwnd: HWND) {
     let (cw, ch) = client(hwnd);
     SCREEN.with(|s| {
         let s = s.borrow();
-        let (k, ox, oy) = fit(cw, ch, s.w, s.h);
-        // Faixas em volta do desenho.
-        let brush = CreateSolidBrush(0x0014_1a24); // BGR: azul bem escuro
-        let (dw, dh) = (s.w * k, s.h * k);
+        let (_, ox, oy, dw, dh) = fit(cw, ch, s.w, s.h);
+        // Sobra de 1 ou 2 pixels em volta do desenho (arredondamento): preto.
+        let brush = CreateSolidBrush(0);
         for r in [
             RECT {
                 left: 0,
@@ -267,6 +280,33 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 IDC_ARROW
             };
             SetCursor(LoadCursorW(null_mut(), c));
+            return 1;
+        }
+        WM_SIZING => {
+            // Mantém a proporção do mapa: sem faixas em volta do desenho.
+            let r = &mut *(lp as *mut RECT);
+            let (mw, mh) = SCREEN.with(|s| {
+                let s = s.borrow();
+                (s.w, s.h)
+            });
+            if mw > 0 && mh > 0 {
+                let (ex, ey) = frame_extra();
+                let cw = (r.right - r.left - ex).max(1);
+                let ch = (r.bottom - r.top - ey).max(1);
+                let edge = wp as u32;
+                if edge == WMSZ_TOP || edge == WMSZ_BOTTOM {
+                    // Puxando em cima ou embaixo: a largura acompanha.
+                    let nw = (ch as f64 * mw as f64 / mh as f64).round() as i32;
+                    r.right = r.left + nw + ex;
+                } else {
+                    let nh = (cw as f64 * mh as f64 / mw as f64).round() as i32;
+                    if edge == WMSZ_TOPLEFT || edge == WMSZ_TOPRIGHT {
+                        r.top = r.bottom - nh - ey;
+                    } else {
+                        r.bottom = r.top + nh + ey;
+                    }
+                }
+            }
             return 1;
         }
         WM_GETMINMAXINFO => {
