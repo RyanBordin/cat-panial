@@ -1,9 +1,9 @@
 // Gato esperto: necessidades e percepção do dono (vídeo tocando, teclado,
 // cliques, janela nova, carência) e dormir no alto em todos os níveis.
 
-use cat_panial::brain::*;
-use cat_panial::rng::seed;
-use cat_panial::world::*;
+use prismo::brain::*;
+use prismo::rng::seed;
+use prismo::world::*;
 
 const S: f64 = 4.0;
 const DT: f64 = 1.0 / 60.0;
@@ -137,7 +137,7 @@ fn sem_o_automatico_nao_persegue_a_janela_do_dono() {
 
 #[test]
 fn leva_a_bolinha_pra_janela_onde_o_dono_trabalha() {
-    use cat_panial::ball::Ball;
+    use prismo::ball::Ball;
     let mut brought = 0;
     for sd in 0..10 {
         seed(180 + sd);

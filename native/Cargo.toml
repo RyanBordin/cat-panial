@@ -1,5 +1,5 @@
 [package]
-name = "cat-panial"
+name = "prismo"
 version = "3.0.1"
 edition = "2021"
 description = "Um gatinho pixel art que vive na sua tela."
@@ -15,7 +15,7 @@ png = { version = "0.17", optional = true }
 roxmltree = { version = "0.20", optional = true }
 
 [[bin]]
-name = "cat-panial"
+name = "prismo"
 path = "src/main.rs"
 
 [target.'cfg(windows)'.dependencies]

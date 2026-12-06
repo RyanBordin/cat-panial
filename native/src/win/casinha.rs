@@ -10,7 +10,7 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-pub const CLASS: &str = "CatPanialCasa";
+pub const CLASS: &str = "PrismoCasa";
 /// Botão da barra de cima: ligar e desligar o controle do gato.
 const ID_CONTROL: u32 = 100;
 
@@ -123,7 +123,7 @@ pub fn screen_point_inside(hwnd: HWND, sx: i32, sy: i32) -> Option<(f64, f64)> {
                 String::from_utf16_lossy(&buf[..n.max(0) as usize])
             };
             // O próprio gato (ou a bolinha) por cima não atrapalha.
-            if cls != "CatPanialSprite" {
+            if cls != "PrismoSprite" {
                 return None;
             }
         }

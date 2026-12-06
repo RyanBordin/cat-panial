@@ -15,16 +15,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a"
 
 [[package]]
-name = "cat-panial"
-version = "3.0.1"
-dependencies = [
- "embed-resource",
- "png",
- "roxmltree",
- "windows-sys 0.59.0",
-]
-
-[[package]]
 name = "cc"
 version = "1.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -154,6 +144,16 @@ dependencies = [
  "fdeflate",
  "flate2",
  "miniz_oxide 0.8.9",
+]
+
+[[package]]
+name = "prismo"
+version = "3.0.1"
+dependencies = [
+ "embed-resource",
+ "png",
+ "roxmltree",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

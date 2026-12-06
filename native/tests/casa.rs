@@ -1,5 +1,5 @@
 // A casinha: o gato anda só pelo chão livre e às vezes dorme na caminha.
-use cat_panial::casa::{self, House, CELL};
+use prismo::casa::{self, House, CELL};
 
 #[test]
 fn gato_vive_na_casinha() {
@@ -7,18 +7,18 @@ fn gato_vive_na_casinha() {
         eprintln!("sem mapas ou sem o pacote de gatos neste build: pulando");
         return;
     }
-    cat_panial::rng::seed(7);
+    prismo::rng::seed(7);
     let mut h = House::new().unwrap();
     let simple = std::env::var("CASA_SIMPLES").is_ok();
     let table = if simple {
-        cat_panial::layout::Table::simple()
+        prismo::layout::Table::simple()
     } else {
-        cat_panial::layout::Table::detailed("laranja").unwrap()
+        prismo::layout::Table::detailed("laranja").unwrap()
     };
     let pal: Vec<u32> = if simple {
         vec![0xf08a2c; 3]
     } else {
-        cat_panial::pack::coat("laranja").unwrap().pal.to_vec()
+        prismo::pack::coat("laranja").unwrap().pal.to_vec()
     };
     let scale: i32 = std::env::var("CASA_ESCALA")
         .ok()
@@ -142,7 +142,7 @@ fn filme() {
     h.set_manual(true);
     let pal = [0xf08a2cu32; 3];
     let look = casa::Look {
-        table: cat_panial::layout::Table::simple(),
+        table: prismo::layout::Table::simple(),
         pal: &pal,
         scale: 2,
     };
@@ -226,7 +226,7 @@ fn mapa_ao_vivo() {
         )
         .unwrap();
     }
-    std::env::set_var("CAT_PANIAL_MAPAS", &tmp);
+    std::env::set_var("PRISMO_MAPAS", &tmp);
     let (live, watch) = casa::ao_vivo::load("sala").unwrap();
     let baked = casa::ROOMS.iter().find(|r| r.name == "sala").unwrap();
     assert_eq!(

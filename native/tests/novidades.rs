@@ -1,10 +1,10 @@
 // Comportamentos novos: provocar com a bolinha, dormir no alto, levar a
 // bolinha na boca e cuidado para ela não cair da janela.
 
-use cat_panial::ball::{Ball, BallSt};
-use cat_panial::brain::*;
-use cat_panial::rng::seed;
-use cat_panial::world::*;
+use prismo::ball::{Ball, BallSt};
+use prismo::brain::*;
+use prismo::rng::seed;
+use prismo::world::*;
 
 const S: f64 = 4.0;
 const DT: f64 = 1.0 / 60.0;
