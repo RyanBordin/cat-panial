@@ -346,7 +346,7 @@ fn rolada_e_rapida_e_invencivel_no_comeco() {
 fn armas_ficam_no_lugar_do_gato_dos_dois_lados() {
     let pal = [0xf08a2cu32; 3];
     let look = casa::Look {
-        table: cat_panial::layout::Table::simple(),
+        table: prismo::layout::Table::simple(),
         pal: &pal,
         scale: 2,
     };
@@ -552,7 +552,7 @@ fn golpes() {
     let Some(h0) = House::new() else { return };
     let pal = [0xf08a2cu32; 3];
     let look = casa::Look {
-        table: cat_panial::layout::Table::simple(),
+        table: prismo::layout::Table::simple(),
         pal: &pal,
         scale: 2,
     };
@@ -658,7 +658,7 @@ fn oito() {
     h.set_manual(true);
     let pal = [0xf08a2cu32; 3];
     let look = casa::Look {
-        table: cat_panial::layout::Table::simple(),
+        table: prismo::layout::Table::simple(),
         pal: &pal,
         scale: 2,
     };
@@ -754,7 +754,7 @@ fn bolinha() {
     h.drop_ball(w as f64 * 0.5, hh as f64 * 0.7);
     let pal = [0xf08a2cu32; 3];
     let look = casa::Look {
-        table: cat_panial::layout::Table::simple(),
+        table: prismo::layout::Table::simple(),
         pal: &pal,
         scale: 2,
     };
