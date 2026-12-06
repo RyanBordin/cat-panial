@@ -216,3 +216,36 @@ test('sem mexer em nada, em alguns minutos ele chega no topo de janelas altas', 
   }
   assert.ok(visited.has('win:a') || visited.has('win:b'), [...visited].join());
 });
+
+test('ele passa de um monitor para o outro', () => {
+  const left = { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
+  const right = { id: 2, bounds: { x: 1920, y: 0, width: 2560, height: 1440 }, workArea: { x: 1920, y: 0, width: 2560, height: 1400 } };
+  const w = { surfaces: buildSurfaces([left, right], []), bounds: { x1: 0, x2: 4480, top: 0, bottom: 1400 }, cursor: null };
+  const cat = createCat({ x: 1700, y: 900, scale: S });
+  const visited = new Set();
+  for (let i = 0; i < 60 * 600; i += 1) {
+    step(cat, 1 / 60, w);
+    if (cat.surfKey) visited.add(cat.surfKey);
+    assert.ok(cat.y <= 1400 + 1e-6);
+  }
+  assert.ok(visited.has('ground:1') && visited.has('ground:2'), [...visited].join());
+});
+
+test('com várias janelas, ele pula bastante entre elas', () => {
+  const cat = createCat({ x: 100, y: 1040, scale: S });
+  const w = world([
+    { key: 'a', x: 200, y: 700, width: 400, height: 340 },
+    { key: 'b', x: 700, y: 600, width: 400, height: 300 },
+    { key: 'c', x: 1200, y: 750, width: 400, height: 290 },
+  ]);
+  let hops = 0;
+  let last = cat.surfKey;
+  for (let i = 0; i < 60 * 300; i += 1) {
+    step(cat, 1 / 60, w);
+    if (cat.surfKey && cat.surfKey !== last) {
+      if (cat.surfKey.startsWith('win:')) hops += 1;
+      last = cat.surfKey;
+    }
+  }
+  assert.ok(hops >= 15, `só pulou ${hops} vezes em 5 minutos`);
+});
