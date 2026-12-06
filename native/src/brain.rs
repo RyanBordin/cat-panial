@@ -1682,11 +1682,13 @@ fn carry(cat: &mut Cat, world: &World, ball: Option<&mut Ball>) {
         return;
     }
     let dropping = cat.drop_ball || cat.st == St::Held || !cat.trip.is_some_and(|t| t.carrying);
-    // Na boca: na frente da cabeça (ou acima dela, escalando).
+    // Na boca: a bolinha fica por cima do focinho, meio dentro da cabeça
+    // (ou acima dela, escalando). `b.y` é a base da bolinha.
+    let r = 2.5 * b.scale;
     let (mx, my) = match cat.st {
-        St::Climb => (cat.x - cat.face * 3.0 * s, cat.y - 15.0 * s),
-        St::Ceiling => (cat.x + cat.face * 8.0 * s, cat.y + 8.0 * s),
-        _ => (cat.x + cat.face * 8.0 * s, cat.y - 3.0 * s),
+        St::Climb => (cat.x - cat.face * 2.5 * s, cat.y - 12.5 * s + r),
+        St::Ceiling => (cat.x + cat.face * 5.0 * s, cat.y + 5.5 * s + r),
+        _ => (cat.x + cat.face * 5.0 * s, cat.y - 5.5 * s + r),
     };
     b.x = mx;
     b.y = my;

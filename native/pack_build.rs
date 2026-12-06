@@ -320,6 +320,59 @@ fn groom(sit: &Grid, pink: u8, step: i32) -> Grid {
     g
 }
 
+/// Contorno em volta do que for cor (sem mexer no que já tem).
+fn outline(g: &mut Grid) {
+    let snap = g.clone();
+    for y in 0..g.h {
+        for x in 0..g.w {
+            if snap.get(x, y).is_some() {
+                continue;
+            }
+            let touch = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .iter()
+                .any(|(dx, dy)| snap.get(x + dx, y + dy).is_some_and(|v| v != 0));
+            if touch {
+                g.set(x, y, Some(0));
+            }
+        }
+    }
+}
+
+/// Pendurado pelo cangote: o sentado de frente, com as patinhas de trás
+/// esticadas para baixo em vez de dobradas.
+fn hang_from(sit: &Grid) -> Grid {
+    let extra = 4;
+    let mut g = sit.pad(0, 0, 0, extra);
+    let h = sit.h;
+    // As coxas ficam nas laterais: a primeira e a última coluna com cor
+    // na linha das patas de trás (3 linhas acima do fim).
+    let row = h - 4;
+    let cols: Vec<i32> = (0..sit.w)
+        .filter(|&x| sit.get(x, row).is_some_and(|v| v != 0))
+        .collect();
+    let (Some(&l), Some(&r)) = (cols.first(), cols.last()) else {
+        return sit.clone();
+    };
+    let col_l = sit.get(l, row).unwrap();
+    let col_r = sit.get(r, row).unwrap();
+    // Apaga o pé dobrado das laterais (as linhas de baixo das coxas)...
+    for y in row + 1..g.h {
+        for x in [l - 1, l, r, r + 1] {
+            g.set(x, y, None);
+        }
+    }
+    // ...e desce cada perna, um pouco para dentro, até abaixo das da frente.
+    let bottom = h - 1 + extra - 1;
+    for y in row..bottom {
+        let t = y - row;
+        let (xl, xr) = if t < 2 { (l, r) } else { (l + 1, r - 1) };
+        g.set(xl, y, Some(col_l));
+        g.set(xr, y, Some(col_r));
+    }
+    outline(&mut g);
+    g.trim()
+}
+
 pub struct Coat {
     pub id: &'static str,
     pub pal: Vec<u32>,
@@ -361,7 +414,7 @@ fn derive(id: &'static str, mut pal: Vec<u32>, poses: &HashMap<&str, Grid>) -> C
     add("sit_b", sit.clone());
     add("beg1", front.clone());
     add("beg2", tail_flick(front, 3));
-    add("hang", sit.clone());
+    add("hang", hang_from(sit));
     add("loaf", lie.clone());
     add("loaf2", tail_flick(lie, 4));
     add("sleep1", ball.clone());
