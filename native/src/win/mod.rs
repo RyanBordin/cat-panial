@@ -1636,16 +1636,20 @@ impl App {
         inp.guard = down(0x02) || p.guard;
         inp.aim = down(0x46) || p.aim;
         inp.aim_dir = p.aim_dir;
-        if down(0x46) {
-            if let Some(h) = self.house.as_ref() {
-                let c = cursor_pos();
-                let mut pt = POINT { x: c.0, y: c.1 };
-                unsafe {
-                    windows_sys::Win32::Graphics::Gdi::ScreenToClient(self.casa_hwnd, &mut pt)
-                };
+        inp.look = p.aim_dir;
+        // Mouse dentro da casinha: o gato olha, bate e mira para ele.
+        if let Some(h) = self.house.as_ref() {
+            let c = cursor_pos();
+            let mut pt = POINT { x: c.0, y: c.1 };
+            unsafe { windows_sys::Win32::Graphics::Gdi::ScreenToClient(self.casa_hwnd, &mut pt) };
+            let (cw, ch) = casinha::client(self.casa_hwnd);
+            if pt.x >= 0 && pt.y >= 0 && pt.x < cw && pt.y < ch && p.aim_dir.is_none() {
                 let (mx, my) = casinha::to_map(self.casa_hwnd, pt.x, pt.y);
                 let (ox, oz) = h.cat.mouth();
-                inp.aim_dir = Some((mx - (h.cat.x + ox), my - (h.cat.y - oz)));
+                inp.look = Some((mx - h.cat.x, my - h.cat.y));
+                if down(0x46) {
+                    inp.aim_dir = Some((mx - (h.cat.x + ox), my - (h.cat.y - oz)));
+                }
             }
         }
         inp

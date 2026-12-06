@@ -499,6 +499,8 @@ pub struct Cat {
     pub shot_cool: f64,
     /// Flechas que acabaram de sair (a casinha pega e faz voar).
     pub shots: Vec<Arrow>,
+    /// Olhando para o mouse: andar não vira o gato.
+    pub looking: bool,
 }
 
 /// Uma flecha voando (ou cravada na parede, com `stuck` > 0).
@@ -533,6 +535,9 @@ pub struct Input {
     /// a frente ou para onde anda).
     pub aim: bool,
     pub aim_dir: Option<(f64, f64)>,
+    /// Para onde o mouse (ou o analógico direito) aponta, relativo ao gato:
+    /// o gato olha para lá e bate para lá.
+    pub look: Option<(f64, f64)>,
 }
 
 /// Velocidades (pixels do mapa por segundo) e quanto acelera e freia.
@@ -616,6 +621,7 @@ impl Cat {
             shot: 0.0,
             shot_cool: 0.0,
             shots: Vec::new(),
+            looking: false,
         }
     }
 
@@ -701,8 +707,8 @@ impl Cat {
         let k = (rate * dt / d.max(1e-9)).min(1.0);
         self.vx += dx * k;
         self.vy += dy * k;
-        // Vira na hora, sem perder o embalo.
-        if ux.abs() > 0.3 && ux.signum() as i32 != self.face {
+        // Vira na hora, sem perder o embalo (a não ser que olhe para o mouse).
+        if !self.looking && ux.abs() > 0.3 && ux.signum() as i32 != self.face {
             self.face = ux.signum() as i32;
         }
         self.slide(room, dt);
@@ -825,6 +831,14 @@ impl Cat {
         self.shot_cool = (self.shot_cool - dt).max(0.0);
         self.shot = (self.shot - dt).max(0.0);
         self.guarding = false;
+        // Olha para o mouse (fora da rolada e do golpe, que já têm lado).
+        let look = inp.look.filter(|l| l.0.abs() > 1.5);
+        self.looking = look.is_some();
+        if let Some(l) = look {
+            if self.roll <= 0.0 && self.atk <= 0.0 {
+                self.face = l.0.signum() as i32;
+            }
+        }
         if self.roll > 0.0 {
             self.aiming = None;
             self.step_roll(room, dt);
@@ -889,7 +903,7 @@ impl Cat {
         self.aiming = None;
         if inp.attack && self.atk_cool <= 0.0 {
             self.ready(room);
-            if mag > 0.2 && inp.dx.abs() > 0.2 {
+            if look.is_none() && mag > 0.2 && inp.dx.abs() > 0.2 {
                 self.face = inp.dx.signum() as i32;
             }
             self.atk = ATK_TIME;

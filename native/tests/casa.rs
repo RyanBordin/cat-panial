@@ -432,3 +432,52 @@ fn espada_escudo_e_flecha() {
     }
     assert!(h.arrows.is_empty());
 }
+
+/// O gato olha para o mouse: anda de costas para ele e bate para o lado dele.
+#[test]
+fn olha_e_bate_para_o_lado_do_mouse() {
+    let Some(mut h) = House::new() else { return };
+    h.set_manual(true);
+    let mouse_left = Some((-40.0, 0.0));
+    for _ in 0..10 {
+        h.step(
+            0.02,
+            &casa::Input {
+                dx: 1.0,
+                look: mouse_left,
+                ..Default::default()
+            },
+        );
+    }
+    assert_eq!(h.cat.face, -1);
+    h.step(
+        0.02,
+        &casa::Input {
+            dx: 1.0,
+            attack: true,
+            look: mouse_left,
+            ..Default::default()
+        },
+    );
+    for _ in 0..6 {
+        h.step(
+            0.02,
+            &casa::Input {
+                look: Some((40.0, 0.0)),
+                ..Default::default()
+            },
+        );
+    }
+    let b = h.cat.sword_box().expect("sem golpe");
+    assert!(b.2 <= h.cat.x, "golpe não foi para a esquerda");
+    for _ in 0..20 {
+        h.step(
+            0.02,
+            &casa::Input {
+                look: Some((40.0, 0.0)),
+                ..Default::default()
+            },
+        );
+    }
+    assert_eq!(h.cat.face, 1);
+}

@@ -76,7 +76,7 @@ pub fn set_control(hwnd: HWND, on: bool) {
     }
 }
 
-fn client(hwnd: HWND) -> (i32, i32) {
+pub fn client(hwnd: HWND) -> (i32, i32) {
     let mut r: RECT = unsafe { zeroed() };
     unsafe { GetClientRect(hwnd, &mut r) };
     (r.right - r.left, r.bottom - r.top)
