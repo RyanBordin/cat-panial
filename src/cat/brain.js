@@ -1,0 +1,395 @@
+// O "cérebro" do gato: estados, física e decisões. Não depende do Electron,
+// então roda (e é testado) em Node puro.
+//
+// Unidades: pixels de tela (DIP). `scale` é o tamanho em DIP de um pixel do
+// desenho do gato; quase todas as constantes abaixo estão em "pixels do gato"
+// e são multiplicadas por `scale`.
+//
+// O mundo é visto de lado, com gravidade. Superfícies são segmentos
+// horizontais { key, x1, x2, y }: o chão (topo da barra de tarefas) e o topo
+// das janelas abertas. `key` identifica a dona da superfície (uma janela ou
+// um monitor) entre um quadro e outro, para o gato acompanhar uma janela que
+// se move.
+
+export const TUNING = {
+  walkSpeed: 13, // pixels do gato por segundo
+  runSpeed: 42,
+  gravity: 420,
+  jumpArc: 10, // altura extra do arco do pulo, acima do ponto mais alto
+  hopArc: 6, // bote em cima da mesma superfície
+  maxJumpUp: 70, // o quanto ele consegue pular para cima
+  maxJumpSide: 90, // distância horizontal máxima de um pulo
+  edgeMargin: 6, // distância mínima da beirada ao parar ou pousar
+  headroom: 12, // espaço livre exigido acima de uma superfície
+  maxThrow: 900, // velocidade máxima (DIP/s) ao ser arremessado
+};
+
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const chance = (p) => Math.random() < p;
+
+export function createCat({ x, y, scale = 4 }) {
+  return {
+    scale,
+    x,
+    y,
+    vx: 0,
+    vy: 0,
+    face: 1,
+    st: 'air', // começa caindo até achar onde pousar
+    t: 0,
+    dur: 0,
+    frame: 'fall',
+    dist: 0,
+    surfKey: null,
+    surfX1: 0,
+    run: false,
+    target: null, // { x, jump?: {x, y, key, arc} }
+    play: 0, // botes restantes na brincadeira
+    hold: null, // { by: 'scruff'|'tail', x, y, vx, vy, shear }
+    climb: true,
+  };
+}
+
+function go(cat, st, dur = 1) {
+  cat.st = st;
+  cat.t = 0;
+  cat.dur = dur;
+}
+
+/** Superfície (da lista atual) onde o gato está apoiado, se ainda existir. */
+function currentSurface(cat, surfaces) {
+  if (!cat.surfKey) return null;
+  const tol = 2 * cat.scale;
+  let best = null;
+  for (const s of surfaces) {
+    if (s.key !== cat.surfKey) continue;
+    // Se a dona da superfície andou, testa a posição já deslocada junto.
+    const shift = (s.ox ?? s.x1) - cat.surfX1;
+    const x = cat.x + (Math.abs(shift) < 400 ? shift : 0);
+    if (x < s.x1 - tol || x > s.x2 + tol) continue;
+    if (!best || Math.abs(s.y - cat.y) < Math.abs(best.y - cat.y)) best = s;
+  }
+  return best;
+}
+
+/** Velocidade inicial para ir de (x0,y0) até (x1,y1) num arco. */
+export function ballistic(x0, y0, x1, y1, arc, g) {
+  const apex = Math.min(y0, y1) - arc;
+  const vy = -Math.sqrt(2 * g * (y0 - apex));
+  const t = -vy / g + Math.sqrt((2 * (y1 - apex)) / g);
+  return { vx: (x1 - x0) / t, vy, t };
+}
+
+function launch(cat, x1, y1, arcPx) {
+  const g = TUNING.gravity * cat.scale;
+  const b = ballistic(cat.x, cat.y, x1, y1, arcPx, g);
+  cat.vx = b.vx;
+  cat.vy = b.vy;
+  if (Math.abs(b.vx) > 1) cat.face = b.vx > 0 ? 1 : -1;
+  cat.surfKey = null;
+  go(cat, 'air');
+}
+
+/** Escolhe um pulo possível a partir da superfície atual, ou null. */
+export function pickJump(cat, cur, surfaces, bounds) {
+  const S = cat.scale;
+  const m = TUNING.edgeMargin * S;
+  const opts = [];
+  for (const s of surfaces) {
+    if (s === cur || s.x2 - s.x1 < 2 * m) continue;
+    if (s.key === cur.key && Math.abs(s.y - cur.y) < 2) continue;
+    if (s.y - TUNING.headroom * S < bounds.top) continue;
+    const up = cur.y - s.y;
+    if (up > TUNING.maxJumpUp * S) continue;
+    if (up < 0 && s.kind !== 'ground' && -up < 8 * S) continue;
+    let lx;
+    if (up >= 0) {
+      // Subindo: pousa no ponto da superfície mais perto do gato.
+      lx = clamp(cat.x, s.x1 + m, s.x2 - m);
+    } else {
+      // Descendo: pula para fora da beirada da superfície atual.
+      const sides = [cur.x1 - 10 * S, cur.x2 + 10 * S].filter((x) => x >= s.x1 + m && x <= s.x2 - m);
+      if (!sides.length) continue;
+      lx = sides.reduce((a, b) => (Math.abs(b - cat.x) < Math.abs(a - cat.x) ? b : a));
+    }
+    // Ponto de impulso na superfície atual, a uma "corridinha" do pouso.
+    const dir = lx >= cat.x ? 1 : -1;
+    const tx = clamp(lx - dir * 16 * S, cur.x1 + m, cur.x2 - m);
+    const dx = Math.abs(lx - tx);
+    if (dx > TUNING.maxJumpSide * S) continue;
+    if (dx < 4 * S && up > 0) {
+      // Pulo quase vertical: só se houver espaço para o arco.
+      if (cur.y - up - TUNING.jumpArc * S < bounds.top) continue;
+    }
+    opts.push({ x: tx, jump: { x: lx, y: s.y, key: s.key, arc: TUNING.jumpArc * S } });
+  }
+  if (!opts.length) return null;
+  return opts[Math.floor(Math.random() * opts.length)];
+}
+
+function randomSpot(cat, cur) {
+  const m = TUNING.edgeMargin * cat.scale;
+  if (cur.x2 - cur.x1 <= 2 * m) return cat.x;
+  return rnd(cur.x1 + m, cur.x2 - m);
+}
+
+function decide(cat, cur, world) {
+  const r = Math.random();
+  if (cat.play > 0) return startPlayMove(cat, cur, world);
+  if (r < 0.12) return go(cat, 'loaf', 0.45);
+  if (r < 0.22) {
+    cat.play = Math.floor(rnd(3, 7));
+    return startPlayMove(cat, cur, world);
+  }
+  if (r < 0.5 && cat.climb) {
+    const j = pickJump(cat, cur, world.surfaces, world.bounds);
+    if (j) {
+      cat.target = j;
+      cat.run = Math.abs(j.x - cat.x) > 40 * cat.scale;
+      return go(cat, 'rise', 0.16);
+    }
+  }
+  cat.target = { x: randomSpot(cat, cur) };
+  cat.run = chance(0.25);
+  go(cat, 'rise', 0.16);
+}
+
+function startPlayMove(cat, cur, world) {
+  const S = cat.scale;
+  const c = world.cursor;
+  // Às vezes ele "caça" o ponteiro do mouse, se estiver por perto.
+  if (c && chance(0.5) && Math.abs(c.y - (cur.y - 6 * S)) < 30 * S && c.x > cur.x1 && c.x < cur.x2) {
+    cat.target = { x: clamp(c.x, cur.x1 + 6 * S, cur.x2 - 6 * S), pounce: true };
+  } else {
+    cat.target = { x: randomSpot(cat, cur), pounce: true };
+  }
+  cat.run = true;
+  go(cat, 'rise', 0.12);
+}
+
+/** Bote: pulinho para frente na mesma superfície. */
+function pounce(cat, cur) {
+  const S = cat.scale;
+  const m = TUNING.edgeMargin * S;
+  const x1 = clamp(cat.x + cat.face * rnd(14, 24) * S, cur.x1 + m, cur.x2 - m);
+  cat.play = Math.max(0, cat.play - 1);
+  launch(cat, x1, cur.y, TUNING.hopArc * S);
+  cat.pouncing = true;
+}
+
+export function grab(cat, by) {
+  cat.hold = { by, x: cat.x, y: cat.y, vx: 0, vy: 0, shear: 0, px: null, py: null };
+  cat.surfKey = null;
+  cat.target = null;
+  cat.play = 0;
+  go(cat, 'held');
+}
+
+export function release(cat) {
+  if (!cat.hold) return;
+  const lim = TUNING.maxThrow;
+  cat.vx = clamp(cat.hold.vx, -lim, lim);
+  cat.vy = clamp(cat.hold.vy, -lim, lim * 0.5);
+  // Solto pelo cangote, os pés ficam uns pixels abaixo da mão.
+  cat.x = cat.hold.x;
+  cat.y = cat.hold.y + (cat.hold.by === 'scruff' ? 10 : 3) * cat.scale;
+  cat.hold = null;
+  go(cat, 'air');
+}
+
+/** Toque rápido no gato (sem arrastar). */
+export function poke(cat) {
+  if (cat.st === 'sleep' || cat.st === 'loaf') return go(cat, 'wake', 0.3);
+  if (cat.st === 'air' || cat.st === 'held') return;
+  // Susto: pulinho no lugar.
+  launch(cat, cat.x, cat.y, 5 * cat.scale);
+}
+
+export function command(cat, what) {
+  if (cat.st === 'held' || cat.st === 'air') return;
+  if (what === 'play') {
+    cat.play = Math.floor(rnd(4, 8));
+    go(cat, 'sit', 0);
+  } else if (what === 'sleep') {
+    cat.play = 0;
+    cat.target = null;
+    go(cat, 'loaf', 0.45);
+  }
+}
+
+/**
+ * Avança a simulação.
+ * world = { surfaces, bounds: {x1, x2, top, bottom}, cursor: {x,y}|null }
+ */
+export function step(cat, dt, world) {
+  const S = cat.scale;
+  const g = TUNING.gravity * S;
+  cat.t += dt;
+
+  if (cat.st === 'held') {
+    const h = cat.hold;
+    if (h.px !== null) {
+      const ivx = (h.x - h.px) / Math.max(dt, 1e-3);
+      const ivy = (h.y - h.py) / Math.max(dt, 1e-3);
+      h.vx = h.vx * 0.6 + ivx * 0.4;
+      h.vy = h.vy * 0.6 + ivy * 0.4;
+    }
+    h.px = h.x;
+    h.py = h.y;
+    // As pernas e o rabo ficam para trás quando o mouse mexe, e balançam.
+    const want = clamp(-h.vx / (60 * S), -3, 3) + Math.sin(cat.t * 3) * 0.4;
+    h.shear += (want - h.shear) * Math.min(1, dt * 10);
+    cat.x = h.x;
+    cat.y = h.y;
+    cat.frame = 'hang';
+    return;
+  }
+
+  if (cat.st === 'air') {
+    const py = cat.y;
+    cat.vy += g * dt;
+    cat.x += cat.vx * dt;
+    cat.y += cat.vy * dt;
+    if (cat.x < world.bounds.x1 + 4 * S || cat.x > world.bounds.x2 - 4 * S) {
+      cat.x = clamp(cat.x, world.bounds.x1 + 4 * S, world.bounds.x2 - 4 * S);
+      cat.vx = -cat.vx * 0.3;
+    }
+    if (Math.abs(cat.vx) > 5) cat.face = cat.vx > 0 ? 1 : -1;
+    cat.frame = cat.vy < 0 ? 'leap' : 'fall';
+    if (cat.vy > 0) {
+      // Pousa na primeira superfície que cruzou de cima para baixo.
+      let land = null;
+      for (const s of world.surfaces) {
+        if (cat.x < s.x1 || cat.x > s.x2) continue;
+        if (s.y < py - 0.5 || s.y > cat.y) continue;
+        if (!land || s.y < land.y) land = s;
+      }
+      if (!land && cat.y >= world.bounds.bottom) {
+        land = { key: 'floor', x1: world.bounds.x1, x2: world.bounds.x2, y: world.bounds.bottom };
+      }
+      if (land) {
+        cat.y = land.y;
+        cat.surfKey = land.key;
+        cat.surfX1 = land.ox ?? land.x1;
+        cat.vx = 0;
+        cat.vy = 0;
+        if (cat.pouncing) {
+          cat.pouncing = false;
+          go(cat, 'land', 0.18);
+        } else {
+          go(cat, 'land', 0.3);
+        }
+      }
+    }
+    return;
+  }
+
+  // Daqui para baixo o gato está apoiado em alguma superfície.
+  const cur = currentSurface(cat, world.surfaces);
+  if (!cur) {
+    // A janela sumiu, minimizou ou saiu de baixo dele: cai.
+    cat.surfKey = null;
+    cat.vx = 0;
+    cat.vy = 0;
+    go(cat, 'air');
+    return;
+  }
+  // Anda junto com a janela.
+  const ox = cur.ox ?? cur.x1;
+  if (ox !== cat.surfX1) {
+    const d = ox - cat.surfX1;
+    if (Math.abs(d) < 400) cat.x += d;
+    cat.surfX1 = ox;
+  }
+  cat.y = cur.y;
+  cat.x = clamp(cat.x, cur.x1, cur.x2);
+
+  switch (cat.st) {
+    case 'sit':
+      cat.frame = Math.floor(cat.t * 1.3) % 5 === 4 ? 'sit_b' : 'sit_a';
+      if (cat.t > cat.dur) decide(cat, cur, world);
+      break;
+    case 'rise':
+      cat.frame = 'rise';
+      if (cat.t > cat.dur) go(cat, 'move');
+      break;
+    case 'move': {
+      const tgt = cat.target;
+      if (!tgt) {
+        go(cat, 'sit', rnd(2, 5));
+        break;
+      }
+      const m = TUNING.edgeMargin * S;
+      const tx = clamp(tgt.x, cur.x1 + m, cur.x2 - m);
+      const dx = tx - cat.x;
+      if (Math.abs(dx) > 0.5) cat.face = dx > 0 ? 1 : -1;
+      const sp = (cat.run ? TUNING.runSpeed : TUNING.walkSpeed) * S;
+      const mv = Math.min(Math.abs(dx), sp * dt);
+      cat.x += Math.sign(dx) * mv;
+      cat.dist += mv / S;
+      cat.frame = cat.run
+        ? ['run1', 'run2', 'run3', 'run4'][Math.floor(cat.dist / 3.4) % 4]
+        : ['walk1', 'walk2', 'walk3', 'walk4'][Math.floor(cat.dist / 2.2) % 4];
+      if (Math.abs(tx - cat.x) < 0.5) {
+        if (tgt.jump) {
+          cat.face = tgt.jump.x >= cat.x ? 1 : -1;
+          go(cat, 'crouch', rnd(0.35, 0.6));
+        } else if (tgt.pounce) {
+          go(cat, 'crouch', rnd(0.3, 0.55));
+        } else {
+          cat.target = null;
+          go(cat, cat.run ? 'stop' : 'sit', cat.run ? 0.22 : rnd(2.5, 6));
+        }
+      }
+      break;
+    }
+    case 'stop':
+      cat.frame = cat.t < 0.1 ? 'run4' : 'rise';
+      if (cat.t > cat.dur) go(cat, 'sit', rnd(2.5, 6));
+      break;
+    case 'crouch':
+      // Rebola o bumbum antes de pular.
+      cat.frame = Math.floor(cat.t * 9) % 2 ? 'crouch1' : 'crouch2';
+      if (cat.t > cat.dur) {
+        const tgt = cat.target;
+        cat.target = null;
+        if (tgt && tgt.jump) launch(cat, tgt.jump.x, tgt.jump.y, tgt.jump.arc);
+        else pounce(cat, cur);
+      }
+      break;
+    case 'land':
+      cat.frame = cat.t < cat.dur * 0.4 ? 'fall' : 'run4';
+      if (cat.t > cat.dur) {
+        if (cat.play > 0) startPlayMove(cat, cur, world);
+        else go(cat, 'sit', rnd(1.5, 4));
+      }
+      break;
+    case 'loaf':
+      cat.frame = 'loaf';
+      if (cat.t > cat.dur) go(cat, 'sleep', rnd(12, 30));
+      break;
+    case 'sleep':
+      cat.frame = Math.floor(cat.t * 0.9) % 2 ? 'sleep2' : 'sleep1';
+      if (cat.t > cat.dur) go(cat, 'wake', 0.4);
+      break;
+    case 'wake':
+      cat.frame = 'loaf';
+      if (cat.t > cat.dur) go(cat, 'stretch', 1);
+      break;
+    case 'stretch':
+      cat.frame = 'stretch';
+      if (cat.t > cat.dur) go(cat, 'sit', rnd(2, 4));
+      break;
+    default:
+      go(cat, 'sit', 2);
+  }
+}
+
+/** O que o renderer precisa para desenhar o quadro atual. */
+export function pose(cat) {
+  if (cat.st === 'held') {
+    return { frame: 'hang', face: cat.face, mode: cat.hold.by, shear: Math.round(cat.hold.shear * 10) / 10 };
+  }
+  return { frame: cat.frame, face: cat.face, mode: 'stand', shear: 0 };
+}

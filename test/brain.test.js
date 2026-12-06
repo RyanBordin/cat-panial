@@ -1,0 +1,158 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createCat, step, grab, release, poke, command, pickJump, ballistic, TUNING } from '../src/cat/brain.js';
+import { buildSurfaces, subtract } from '../src/world/surfaces.js';
+
+const S = 4;
+const display = { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
+const bounds = { x1: 0, x2: 1920, top: 0, bottom: 1040 };
+
+function world(windows = [], cursor = null) {
+  return { surfaces: buildSurfaces([display], windows), bounds, cursor };
+}
+
+function run(cat, w, seconds, dt = 1 / 60) {
+  for (let t = 0; t < seconds; t += dt) step(cat, dt, typeof w === 'function' ? w(t) : w);
+}
+
+test('subtract corta os trechos cobertos', () => {
+  assert.deepEqual(subtract(0, 100, [[20, 30], [80, 200]]), [[0, 20], [30, 80]]);
+  assert.deepEqual(subtract(0, 100, [[-10, 200]]), []);
+});
+
+test('topo de janela vira plataforma, menos onde outra janela está na frente', () => {
+  const s = buildSurfaces([display], [
+    { key: 'a', x: 300, y: 200, width: 400, height: 300 }, // na frente
+    { key: 'b', x: 100, y: 400, width: 800, height: 300 }, // atrás, topo em y=400
+  ]);
+  const b = s.filter((x) => x.key === 'win:b');
+  assert.deepEqual(b.map((x) => [x.x1, x.x2]), [[100, 300], [700, 900]]);
+  assert.ok(s.some((x) => x.key === 'win:a' && x.y === 200));
+  assert.ok(s.some((x) => x.kind === 'ground' && x.y === 1040));
+});
+
+test('janela maximizada não vira plataforma', () => {
+  const s = buildSurfaces([display], [{ key: 'm', x: 0, y: 0, width: 1920, height: 1040 }]);
+  assert.equal(s.filter((x) => x.kind === 'window').length, 0);
+});
+
+test('o gato cai e pousa no chão', () => {
+  const cat = createCat({ x: 500, y: 100, scale: S });
+  run(cat, world(), 3);
+  assert.equal(cat.y, 1040);
+  assert.notEqual(cat.st, 'air');
+  assert.equal(cat.surfKey, 'ground:1');
+});
+
+test('caindo, ele pousa em cima de uma janela que está no caminho', () => {
+  const cat = createCat({ x: 500, y: 100, scale: S });
+  const w = world([{ key: 'w', x: 300, y: 600, width: 500, height: 300 }]);
+  run(cat, w, 0.2);
+  for (let i = 0; i < 200 && cat.st === 'air'; i += 1) step(cat, 1 / 60, w);
+  assert.equal(cat.y, 600);
+  assert.equal(cat.surfKey, 'win:w');
+});
+
+test('o arco balístico chega no ponto pedido', () => {
+  const g = TUNING.gravity * S;
+  const b = ballistic(0, 1000, 200, 700, 40, g);
+  const x = b.vx * b.t;
+  const y = 1000 + b.vy * b.t + (g * b.t * b.t) / 2;
+  assert.ok(Math.abs(x - 200) < 1e-6);
+  assert.ok(Math.abs(y - 700) < 1e-6);
+});
+
+test('ele acha um pulo para uma janela ao alcance e não para uma longe demais', () => {
+  const cat = createCat({ x: 500, y: 1040, scale: S });
+  const near = world([{ key: 'n', x: 450, y: 900, width: 400, height: 140 }]);
+  const cur = near.surfaces.find((s) => s.kind === 'ground');
+  cat.surfKey = cur.key;
+  const j = pickJump(cat, cur, near.surfaces, bounds);
+  assert.ok(j && j.jump.key === 'win:n');
+  const far = world([{ key: 'f', x: 450, y: 200, width: 400, height: 140 }]);
+  const cur2 = far.surfaces.find((s) => s.kind === 'ground');
+  assert.equal(pickJump(cat, cur2, far.surfaces, bounds), null);
+});
+
+test('pulando, ele sobe numa janela e fica lá', () => {
+  const w = world([{ key: 'n', x: 450, y: 900, width: 400, height: 140 }]);
+  let ok = false;
+  for (let tries = 0; tries < 40 && !ok; tries += 1) {
+    const cat = createCat({ x: 380, y: 1040, scale: S });
+    run(cat, w, 0.5);
+    const cur = w.surfaces.find((s) => s.kind === 'ground');
+    cat.target = pickJump(cat, cur, w.surfaces, bounds);
+    cat.st = 'move';
+    cat.t = 0;
+    run(cat, w, 4);
+    ok = cat.surfKey === 'win:n' && cat.y === 900;
+  }
+  assert.ok(ok);
+});
+
+test('ele anda junto quando a janela é arrastada', () => {
+  const cat = createCat({ x: 500, y: 100, scale: S });
+  const at = (dx) => world([{ key: 'w', x: 300 + dx, y: 600, width: 500, height: 300 }]);
+  run(cat, at(0), 2);
+  command(cat, 'sleep');
+  run(cat, at(0), 0.5);
+  const x0 = cat.x;
+  run(cat, (t) => at(Math.min(150, t * 300)), 1);
+  assert.equal(cat.surfKey, 'win:w');
+  assert.ok(Math.abs(cat.x - (x0 + 150)) < 1e-6);
+});
+
+test('se a janela some, ele cai até o chão', () => {
+  const cat = createCat({ x: 500, y: 100, scale: S });
+  run(cat, world([{ key: 'w', x: 300, y: 600, width: 500, height: 300 }]), 2);
+  assert.equal(cat.surfKey, 'win:w');
+  run(cat, world(), 2);
+  assert.equal(cat.surfKey, 'ground:1');
+});
+
+test('pendurado segue a mão e, solto, cai de pé', () => {
+  const cat = createCat({ x: 500, y: 1040, scale: S });
+  const w = world();
+  run(cat, w, 1);
+  grab(cat, 'scruff');
+  for (let i = 0; i < 30; i += 1) {
+    cat.hold.x = 500 + i * 10;
+    cat.hold.y = 400;
+    step(cat, 1 / 60, w);
+  }
+  assert.equal(cat.x, 790);
+  assert.ok(cat.hold.shear < 0); // pernas ficam para trás do movimento
+  release(cat);
+  assert.equal(cat.st, 'air');
+  assert.ok(cat.vx > 0); // foi arremessado para a direita
+  run(cat, w, 3);
+  assert.equal(cat.y, 1040);
+});
+
+test('cutucar acorda o gato dormindo', () => {
+  const cat = createCat({ x: 500, y: 1040, scale: S });
+  const w = world();
+  run(cat, w, 1);
+  command(cat, 'sleep');
+  run(cat, w, 1);
+  assert.equal(cat.st, 'sleep');
+  poke(cat);
+  assert.equal(cat.st, 'wake');
+});
+
+test('vive dez minutos sem sair da tela nem travar', () => {
+  const cat = createCat({ x: 900, y: 50, scale: S });
+  const w = world([
+    { key: 'a', x: 200, y: 700, width: 600, height: 340 },
+    { key: 'b', x: 700, y: 820, width: 700, height: 220 },
+  ], { x: 600, y: 680 });
+  const seen = new Set();
+  for (let i = 0; i < 60 * 600; i += 1) {
+    step(cat, 1 / 60, w);
+    seen.add(cat.st);
+    assert.ok(cat.x >= 0 && cat.x <= 1920, `x fora da tela: ${cat.x}`);
+    assert.ok(cat.y <= 1040 + 1e-6, `y abaixo do chão: ${cat.y}`);
+    assert.ok(Number.isFinite(cat.x) && Number.isFinite(cat.y));
+  }
+  for (const st of ['sit', 'move', 'air', 'land']) assert.ok(seen.has(st), `nunca entrou em ${st}`);
+});

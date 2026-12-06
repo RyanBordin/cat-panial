@@ -10,19 +10,18 @@ body {
   -webkit-user-select: none;
 }
 
-#stage {
+#cat {
+  display: block;
   width: 100%;
   height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  -webkit-app-region: drag;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+body.over {
   cursor: grab;
 }
 
-#cat {
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
-  -webkit-app-region: drag;
-  pointer-events: none;
+body.holding {
+  cursor: grabbing;
 }

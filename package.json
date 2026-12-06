@@ -2,7 +2,7 @@
   "name": "cat-panial",
   "productName": "Cat Panial",
   "version": "1.0.0",
-  "description": "Um gatinho pixel art que vive na sua tela: anda livremente em 8 direções, dorme, acorda e pode ser arrastado pelo mouse.",
+  "description": "Um gatinho pixel art que vive na sua tela: anda, corre, pula em cima das janelas, brinca, dorme e pode ser carregado pelo cangote com o mouse.",
   "main": "src/main.js",
   "type": "module",
   "author": "cat-panial contributors",
@@ -10,10 +10,11 @@
   "private": true,
   "repository": {
     "type": "git",
-    "url": "https://github.com/SEU-USUARIO/cat-panial.git"
+    "url": "https://github.com/RyanBordin/cat-panial.git"
   },
   "scripts": {
     "start": "electron .",
+    "test": "node --test test/*.test.js",
     "dist": "electron-builder",
     "dist:win": "electron-builder --win",
     "dist:mac": "electron-builder --mac",
@@ -28,9 +29,7 @@
     "appId": "com.catpanial.app",
     "productName": "Cat Panial",
     "files": [
-      "src/**/*",
-      "assets/**/*",
-      "!assets/sprites/**/source/**"
+      "src/**/*"
     ],
     "directories": {
       "output": "release"
@@ -56,6 +55,12 @@
         "AppImage"
       ],
       "category": "Utility"
-    }
+    },
+    "asarUnpack": [
+      "**/node_modules/koffi/**"
+    ]
+  },
+  "dependencies": {
+    "koffi": "^2.16.4"
   }
 }

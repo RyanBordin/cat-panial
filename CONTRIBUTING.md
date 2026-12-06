@@ -1,53 +1,59 @@
 # Contribuindo com o Cat Panial
 
-Contribuições são bem-vindas — desde um sprite pack novo até melhorias no
-comportamento do gato ou correções de bugs.
+Contribuições são bem-vindas, desde quadros novos de animação até melhorias
+no comportamento do gato ou correções de bugs.
 
 ## Rodando localmente
 
 ```bash
 npm install
 npm start
+npm test
 ```
 
-Não existe suíte de testes automatizados no momento (o projeto é
-essencialmente uma interface interativa). Teste manualmente rodando `npm
-start` e observando o gato andar, dormir, acordar, ser arrastado e o clique
-fechando o programa.
+`npm test` roda os testes do cérebro do gato e das superfícies em Node puro,
+sem abrir janela nenhuma. Para o resto (desenho, mouse, bandeja), teste
+rodando `npm start`.
 
-## Enviando um sprite pack novo
+Variáveis de ambiente úteis:
 
-A forma mais fácil de contribuir: veja
-[`assets/sprites/README.md`](assets/sprites/README.md) para o formato de
-`manifest.json` + `spritesheet.png`, crie sua pasta em `assets/sprites/`, e
-abra um Pull Request. Não precisa tocar em nenhum arquivo `.js`.
+- `CAT_PANIAL_DEBUG=1`: imprime no terminal, uma vez por segundo, o estado do
+  gato e onde ele está pisando.
+- `CAT_PANIAL_SMOKE=5000`: abre, roda 5 segundos e fecha (para testes
+  automáticos).
+
+## Desenhando quadros
+
+Os quadros ficam em `src/cat/frames.js`. Cada quadro é uma lista de linhas
+de texto, com `#` para pixel preenchido e `.` para vazio. Todos olham para a
+direita e a última linha é o chão (o renderer espelha quando o gato vira).
+A janela do gato tem 24×20 pixels de desenho; mantenha os quadros dentro
+disso.
 
 ## Mexendo no comportamento do gato
 
-A máquina de estados (idle → andar → dormir → acordar, temporizadores,
-arraste, clique) mora inteira em `src/main.js` — é o "cérebro" do gato, e
-roda no processo principal do Electron porque precisa mover a própria
-janela (`BrowserWindow.setPosition`) e ler os limites do monitor atual.
+Tudo o que o gato decide e como ele se move mora em `src/cat/brain.js`, que
+não depende do Electron. As constantes de ajuste (velocidade, gravidade,
+altura do pulo, alcance) estão no objeto `TUNING` no topo do arquivo, em
+"pixels do desenho" (multiplicados pelo tamanho escolhido na bandeja).
 
-O `src/renderer.js` só sabe desenhar a animação correspondente ao estado
-atual que o `main.js` manda por IPC — ele não decide nada sozinho, exceto
-diferenciar um clique de um arraste (olhando a distância percorrida entre
-`mousedown` e `mouseup`).
+`src/main.js` só junta as peças: lê as janelas abertas, monta as superfícies
+(`src/world/surfaces.js`), avança o cérebro 60 vezes por segundo, move a
+janelinha do gato e manda o quadro atual para o `renderer.js` desenhar.
 
-Constantes que provavelmente você vai querer ajustar estão todas no topo de
-`src/main.js`: velocidade de andar (`WALK_SPEED`), duração de cada estado,
-chance de dormir (`SLEEP_CHANCE`), etc.
+## Dependências
+
+Além do Electron, o projeto usa o [koffi](https://koffi.dev/) para chamar a
+API do Windows e descobrir onde estão as janelas abertas. Se ele não
+carregar, o gato continua funcionando, só que sem subir nas janelas.
 
 ## Estilo de código
 
-- JavaScript puro, sem framework de UI (o "renderer" é só canvas + DOM).
-- ES modules (`import`/`export`) em todo lugar, exceto `preload.cjs`, que
-  precisa ser CommonJS porque scripts de preload em sandbox do Electron não
-  suportam ESM.
-- Sem dependências de runtime além do próprio Electron — o objetivo é manter
-  o projeto simples de auditar e fácil de builder para qualquer pessoa.
+- JavaScript puro, sem framework de UI.
+- ES modules em todo lugar, exceto `preload.cjs`, que precisa ser CommonJS
+  porque scripts de preload em sandbox do Electron não suportam ESM.
 
 ## Reportando problemas
 
-Abra uma issue descrevendo o sistema operacional, versão do Cat Panial e o
+Abra uma issue descrevendo o sistema operacional, a versão do Cat Panial e o
 que aconteceu. Prints ou um GIF ajudam bastante para bugs visuais.
