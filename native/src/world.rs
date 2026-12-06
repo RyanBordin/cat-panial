@@ -118,6 +118,44 @@ pub struct World {
     pub screens: Vec<Screen>,
     pub home: Option<Home>,
     pub cursor: Option<(f64, f64)>,
+    /// O que o gato sabe do dono agora (mouse, teclado, vídeo tocando).
+    pub aware: Aware,
+}
+
+/// O que o gato percebe do dono. Só horários e posições: nunca as teclas.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Aware {
+    /// Onde o dono andou clicando nos últimos segundos (fora do gato).
+    pub clicks: Vec<(f64, f64)>,
+    /// Janela em que o dono está digitando agora.
+    pub typing_in: Option<Key>,
+    /// Janela em que o dono está trabalhando (a da frente).
+    pub work: Option<Key>,
+    /// Modo companheiro (Automático): o gato vem ficar onde o dono trabalha.
+    pub follow: bool,
+    /// Janelas de programas tocando som ou vídeo: o gato sai de cima delas.
+    pub noisy: Vec<Key>,
+    /// O dono está assistindo (tela cheia, ou a janela da frente toca som):
+    /// o gato fica quietinho.
+    pub quiet: bool,
+    /// Segundos desde o último uso do mouse ou do teclado.
+    pub idle: f64,
+}
+
+impl Aware {
+    /// Lugar bom para o gato ficar: não em cima de janela tocando vídeo.
+    pub fn ok(&self, key: Key) -> bool {
+        !self.noisy.contains(&key)
+    }
+
+    /// Distância (na horizontal, com a altura pesando) até o clique mais
+    /// perto, ou infinito se ninguém clicou.
+    pub fn click_dist(&self, x: f64, y: f64) -> f64 {
+        self.clicks
+            .iter()
+            .map(|&(cx, cy)| (cx - x).abs().max((cy - y).abs() * 1.5))
+            .fold(f64::INFINITY, f64::min)
+    }
 }
 
 /// Remove de [a,b] os trechos cobertos por `cuts`.
@@ -307,5 +345,6 @@ pub fn build_world(
         screens,
         home,
         cursor,
+        aware: Aware::default(),
     }
 }
