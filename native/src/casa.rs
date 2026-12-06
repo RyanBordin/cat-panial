@@ -310,6 +310,10 @@ impl Room {
 }
 
 // --- O gato na casinha ---------------------------------------------------
+//
+// Movimento com peso: velocidade que acelera e freia, animação que anda no
+// ritmo dos passos (a pata não escorrega), virada com um quadro de frente, e
+// transições entre as poses (levantar, abaixar, deitar, espreguiçar).
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act {
@@ -321,24 +325,36 @@ pub enum Act {
     Sleep,
 }
 
+fn resting(a: Act) -> bool {
+    matches!(a, Act::Loaf | Act::Lie | Act::Sleep)
+}
+
 #[derive(Clone, Debug)]
 pub struct Cat {
     pub x: f64,
     pub y: f64,
+    pub vx: f64,
+    pub vy: f64,
     pub face: i32,
     pub path: Vec<(f64, f64)>,
-    /// O que fazer quando chegar (ou agora, se não está andando).
+    /// O que está fazendo parado (ou vai fazer quando chegar).
     pub act: Act,
     pub then: Act,
     pub left: f64,
     pub clock: f64,
     /// Indo para a caminha (para deitar em cima dela no fim).
     pub to_bed: bool,
-    /// Andando pelo controle do jogador neste quadro (e correndo).
+    /// Andando neste quadro, e correndo.
     pub moving: bool,
     pub running: bool,
     /// Parado sem comando há quanto tempo (no modo controle).
     pub still: f64,
+    /// Distância andada (em pixels do mapa): escolhe o quadro dos passos.
+    pub stride: f64,
+    /// Quadros de transição ainda por mostrar (nome, segundos).
+    pub trans: Vec<(&'static str, f64)>,
+    /// Corre neste trajeto (no modo livre).
+    pub hurry: bool,
 }
 
 /// Comandos do jogador num quadro: direção (-1 a 1 em cada eixo), correr, e
@@ -351,10 +367,22 @@ pub struct Input {
     pub action: bool,
 }
 
-const WALK_SPEED: f64 = 30.0;
-/// Controlado pelo jogador: andando e correndo (pixels do mapa por segundo).
-const PLAYER_WALK: f64 = 42.0;
-const PLAYER_RUN: f64 = 80.0;
+/// Velocidades (pixels do mapa por segundo) e quanto acelera e freia.
+const WALK_SPEED: f64 = 34.0;
+const PLAYER_WALK: f64 = 44.0;
+const PLAYER_RUN: f64 = 92.0;
+const ACCEL: f64 = 260.0;
+const BRAKE: f64 = 420.0;
+/// Quanto ele anda em um ciclo inteiro da animação.
+const WALK_CYCLE: f64 = 26.0;
+const RUN_CYCLE: f64 = 44.0;
+/// Abaixo disso, conta como parado.
+const STOPPED: f64 = 4.0;
+
+const WALK: [&str; 8] = [
+    "c_walk1", "c_walk2", "c_walk3", "c_walk4", "c_walk5", "c_walk6", "c_walk7", "c_walk8",
+];
+const RUN: [&str; 4] = ["run1", "run2", "run3", "run4"];
 
 impl Cat {
     pub fn new(room: &Room) -> Cat {
@@ -367,6 +395,8 @@ impl Cat {
         Cat {
             x,
             y,
+            vx: 0.0,
+            vy: 0.0,
             face: 1,
             path: Vec::new(),
             act: Act::Sit,
@@ -377,6 +407,9 @@ impl Cat {
             moving: false,
             running: false,
             still: 0.0,
+            stride: 0.0,
+            trans: Vec::new(),
+            hurry: false,
         }
     }
 
@@ -384,70 +417,45 @@ impl Cat {
         !self.path.is_empty()
     }
 
-    fn go(&mut self, room: &Room, goal: (i32, i32), then: Act) -> bool {
-        match room.path(self.x, self.y, goal) {
-            Some(p) if !p.is_empty() => {
-                self.path = p;
-                self.then = then;
-                true
-            }
-            _ => false,
-        }
+    pub fn speed(&self) -> f64 {
+        self.vx.hypot(self.vy)
     }
 
-    fn rest(&mut self, act: Act, secs: f64) {
-        self.path.clear();
-        self.act = act;
-        self.left = secs;
+    /// Muda o que ele faz parado, com os quadros do meio do caminho.
+    fn set_act(&mut self, a: Act) {
+        if a == self.act {
+            return;
+        }
+        let t: &[(&'static str, f64)] = match (self.act, a) {
+            (Act::Idle, Act::Sit | Act::Groom) => &[("rise", 0.09)],
+            (Act::Idle, Act::Loaf | Act::Lie) => &[("rise", 0.09), ("crouch1", 0.16)],
+            (Act::Idle, Act::Sleep) => &[("rise", 0.09), ("crouch1", 0.16), ("loaf", 0.35)],
+            (Act::Sit | Act::Groom, Act::Loaf | Act::Lie) => &[("crouch1", 0.18)],
+            (Act::Sit | Act::Groom, Act::Sleep) => &[("crouch1", 0.18), ("loaf", 0.4)],
+            (Act::Loaf | Act::Lie, Act::Sleep) => &[("loaf2", 0.3)],
+            (Act::Sleep, Act::Sit | Act::Groom) => &[("loaf", 0.3), ("crouch1", 0.15)],
+            (Act::Loaf | Act::Lie, Act::Sit | Act::Groom) => &[("crouch1", 0.15)],
+            _ => &[],
+        };
+        self.trans.extend_from_slice(t);
+        self.act = a;
     }
 
-    /// Escolhe a próxima coisa a fazer.
-    fn decide(&mut self, room: &Room) {
-        self.to_bed = false;
-        let r = rnd();
-        if r < 0.18 {
-            if let Some((bx, by)) = room.bed_spot() {
-                // Vai até a beira da caminha e entra nela.
-                if let Some(c) = room.nearest_free(bx, by) {
-                    if self.go(room, c, Act::Sleep) {
-                        self.to_bed = true;
-                        return;
-                    }
-                }
-            }
+    /// Quadros antes de sair andando, conforme a pose em que estava.
+    fn start_moving(&mut self, player: bool) {
+        if self.act == Act::Idle {
+            return;
         }
-        if r < 0.40 {
-            let spots = room.spots_near_furniture();
-            if !spots.is_empty() {
-                let c = spots[(rnd() * spots.len() as f64) as usize % spots.len()];
-                let then = if chance(0.5) {
-                    Act::Sit
-                } else if chance(0.5) {
-                    Act::Loaf
-                } else {
-                    Act::Groom
-                };
-                if self.go(room, c, then) {
-                    return;
-                }
-            }
-        }
-        if r < 0.75 {
-            if let Some(c) = room.random_free() {
-                let then = if chance(0.4) {
-                    Act::Idle
-                } else if chance(0.5) {
-                    Act::Sit
-                } else {
-                    Act::Lie
-                };
-                if self.go(room, c, then) {
-                    return;
-                }
-            }
-        }
-        let a = [Act::Sit, Act::Groom, Act::Loaf, Act::Lie][(rnd() * 4.0) as usize % 4];
-        self.rest(a, rnd_range(3.0, 7.0));
+        // Interrompe o que estava no meio (deitando, por exemplo).
+        self.trans.clear();
+        let t: &[(&'static str, f64)] = match self.act {
+            // Acordando no modo livre: espreguiça antes.
+            Act::Sleep if !player => &[("loaf", 0.25), ("stretch", 0.55), ("rise", 0.08)],
+            Act::Sleep | Act::Loaf | Act::Lie => &[("crouch1", 0.1), ("rise", 0.07)],
+            _ => &[("rise", 0.07)],
+        };
+        self.trans.extend_from_slice(t);
+        self.act = Act::Idle;
     }
 
     /// Sai da caminha pela beira (antes de andar para outro lugar).
@@ -462,148 +470,304 @@ impl Cat {
         self.to_bed = false;
     }
 
+    /// Acelera na direção (ux, uy) (tamanho até 1) até `top`, freia quando
+    /// ela é zero, e anda sem atravessar nada.
+    fn drive(&mut self, room: &Room, ux: f64, uy: f64, top: f64, dt: f64) {
+        let (tx, ty) = (ux * top, uy * top);
+        let (dx, dy) = (tx - self.vx, ty - self.vy);
+        let d = dx.hypot(dy);
+        // Freia mais forte do que acelera (gato para rápido).
+        let along = self.vx * tx + self.vy * ty;
+        let rate = if tx.hypot(ty) < 1.0 || along < 0.0 {
+            BRAKE
+        } else {
+            ACCEL
+        };
+        let k = (rate * dt / d.max(1e-9)).min(1.0);
+        self.vx += dx * k;
+        self.vy += dy * k;
+        // Virando para o outro lado: um quadro de frente no meio.
+        if ux.abs() > 0.3 && ux.signum() as i32 != self.face {
+            if self.speed() > 18.0 && self.trans.is_empty() {
+                self.trans.push(("c_turn", 0.08));
+                self.vx *= 0.4;
+            }
+            self.face = ux.signum() as i32;
+        }
+        let (nx, ny) = (self.x + self.vx * dt, self.y + self.vy * dt);
+        let (x0, y0) = (self.x, self.y);
+        if room.open_at(nx.round() as i32, self.y.round() as i32) {
+            self.x = nx;
+        } else {
+            self.vx = 0.0;
+        }
+        if room.open_at(self.x.round() as i32, ny.round() as i32) {
+            self.y = ny;
+        } else {
+            self.vy = 0.0;
+        }
+        let moved = (self.x - x0).hypot(self.y - y0);
+        self.stride += moved;
+        self.moving = self.speed() > STOPPED;
+        self.running = self.speed() > (PLAYER_WALK + PLAYER_RUN) / 2.0 * 0.8;
+    }
+
+    /// Mostra os quadros de transição. Devolve true enquanto tem algum.
+    fn play_trans(&mut self, dt: f64) -> bool {
+        let Some(t) = self.trans.first_mut() else {
+            return false;
+        };
+        t.1 -= dt;
+        if t.1 <= 0.0 {
+            self.trans.remove(0);
+        }
+        true
+    }
+
+    /// Segue o caminho; devolve true quando chegou.
+    fn follow(&mut self, room: &Room, top: f64, dt: f64) -> bool {
+        while let Some(&(px, py)) = self.path.first() {
+            if (px - self.x).hypot(py - self.y) < 2.0 && self.path.len() > 1 {
+                self.path.remove(0);
+            } else {
+                break;
+            }
+        }
+        let Some(&(px, py)) = self.path.first() else {
+            return true;
+        };
+        let (dx, dy) = (px - self.x, py - self.y);
+        let d = dx.hypot(dy);
+        if self.path.len() == 1 && d < 1.0 {
+            self.path.clear();
+            self.vx = 0.0;
+            self.vy = 0.0;
+            self.moving = false;
+            return true;
+        }
+        // Chegando no fim, vai freando (sem parar de supetão).
+        let rest: f64 = d + self
+            .path
+            .windows(2)
+            .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+            .sum::<f64>();
+        let cap = (2.0 * BRAKE * 0.5 * rest).sqrt().max(10.0);
+        let speed = top.min(cap);
+        self.drive(room, dx / d, dy / d, speed, dt);
+        false
+    }
+
+    fn go(&mut self, room: &Room, goal: (i32, i32), then: Act) -> bool {
+        match room.path(self.x, self.y, goal) {
+            Some(p) if !p.is_empty() => {
+                self.path = p;
+                self.then = then;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Manda o gato andar até (x, y) do mapa e sentar lá.
     pub fn walk_to(&mut self, room: &Room, x: f64, y: f64) {
         self.leave_bed(room);
         if let Some(c) = room.nearest_free(x, y) {
             if self.go(room, c, Act::Sit) {
                 self.still = 0.0;
+                self.start_moving(true);
             }
         }
+    }
+
+    /// Chegou onde ia: faz o que tinha planejado.
+    fn arrive(&mut self, room: &Room) {
+        if self.to_bed {
+            if let Some((bx, by)) = room.bed_spot() {
+                self.x = bx;
+                self.y = by;
+            }
+        }
+        self.set_act(self.then);
+        self.left = match self.then {
+            Act::Sleep => rnd_range(20.0, 45.0),
+            Act::Idle => rnd_range(0.6, 2.0),
+            _ => rnd_range(3.0, 8.0),
+        };
     }
 
     /// Um passo no modo controle: o jogador manda, o gato não decide nada
     /// sozinho (só descansa se ficar muito tempo parado).
     pub fn step_player(&mut self, room: &Room, inp: &Input, dt: f64) {
         self.clock += dt;
-        self.moving = false;
         let mag = inp.dx.hypot(inp.dy);
         if inp.action {
             self.still = 0.0;
-            if matches!(self.act, Act::Sleep | Act::Loaf | Act::Lie) && !self.walking() {
-                // Levanta.
+            if resting(self.act) && !self.walking() {
                 self.leave_bed(room);
-                self.act = Act::Sit;
+                self.set_act(Act::Sit);
             } else if let Some((bx, by)) = room
                 .bed_spot()
                 .filter(|b| (b.0 - self.x).hypot(b.1 - self.y) < 22.0)
             {
                 // Perto da caminha: deita nela e dorme.
                 self.path.clear();
+                self.vx = 0.0;
+                self.vy = 0.0;
                 self.x = bx;
                 self.y = by;
                 self.to_bed = true;
-                self.act = Act::Sleep;
+                self.set_act(Act::Sleep);
             } else {
                 self.path.clear();
-                self.act = Act::Loaf;
+                self.set_act(Act::Loaf);
             }
             return;
         }
-        if mag > 0.2 {
-            self.leave_bed(room);
+        if mag > 0.2 && self.act != Act::Idle {
+            // Mandou andar parado ou deitado: levanta (interrompe o que for).
             self.path.clear();
             self.still = 0.0;
-            self.act = Act::Idle;
-            let speed = if inp.run { PLAYER_RUN } else { PLAYER_WALK } * mag.min(1.0);
-            let (ux, uy) = (inp.dx / mag, inp.dy / mag);
-            if ux.abs() > 0.15 {
-                self.face = if ux > 0.0 { 1 } else { -1 };
-            }
-            // Anda em x e em y separados: encostando num móvel, escorrega
-            // pelo lado em vez de travar.
-            let (nx, ny) = (self.x + ux * speed * dt, self.y + uy * speed * dt);
-            let mut moved = false;
-            if room.open_at(nx.round() as i32, self.y.round() as i32) {
-                self.x = nx;
-                moved = true;
-            }
-            if room.open_at(self.x.round() as i32, ny.round() as i32) {
-                self.y = ny;
-                moved = true;
-            }
-            self.moving = moved;
-            self.running = inp.run && moved;
+            self.leave_bed(room);
+            self.start_moving(true);
+            return;
+        }
+        if self.play_trans(dt) {
+            self.moving = false;
+            return;
+        }
+        if mag > 0.2 {
+            self.path.clear();
+            self.still = 0.0;
+            let top = if inp.run { PLAYER_RUN } else { PLAYER_WALK } * mag.min(1.0);
+            self.drive(room, inp.dx / mag, inp.dy / mag, top, dt);
             return;
         }
         if self.walking() {
             // Indo até onde o jogador clicou.
-            let to_bed = self.to_bed;
-            self.step(room, dt);
-            self.clock -= dt;
-            self.to_bed = to_bed && self.to_bed;
-            self.left = f64::INFINITY;
+            if self.follow(room, PLAYER_WALK, dt) {
+                self.path.clear();
+                self.arrive(room);
+                self.left = f64::INFINITY;
+            }
             return;
         }
+        // Sem comando: freia e, parado, senta; muito tempo parado, deita.
+        if self.speed() > 0.0 {
+            self.drive(room, 0.0, 0.0, 0.0, dt);
+            if self.moving {
+                return;
+            }
+            self.vx = 0.0;
+            self.vy = 0.0;
+        }
+        self.moving = false;
         self.still += dt;
         match self.act {
-            Act::Idle if self.still > 0.4 => self.act = Act::Sit,
-            Act::Sit if self.still > 30.0 => self.act = Act::Loaf,
-            Act::Loaf if self.still > 70.0 => self.act = Act::Sleep,
+            Act::Idle if self.still > 0.35 => self.set_act(Act::Sit),
+            Act::Sit if self.still > 30.0 => self.set_act(Act::Loaf),
+            Act::Loaf if self.still > 70.0 => self.set_act(Act::Sleep),
             _ => {}
+        }
+    }
+
+    /// Escolhe a próxima coisa a fazer (modo livre).
+    fn decide(&mut self, room: &Room) {
+        self.to_bed = false;
+        self.hurry = false;
+        let r = rnd();
+        let mut planned = false;
+        if r < 0.18 {
+            if let Some((bx, by)) = room.bed_spot() {
+                if let Some(c) = room.nearest_free(bx, by) {
+                    if self.go(room, c, Act::Sleep) {
+                        self.to_bed = true;
+                        planned = true;
+                    }
+                }
+            }
+        }
+        if !planned && r < 0.40 {
+            let spots = room.spots_near_furniture();
+            if !spots.is_empty() {
+                let c = spots[(rnd() * spots.len() as f64) as usize % spots.len()];
+                let then = if chance(0.5) {
+                    Act::Sit
+                } else if chance(0.5) {
+                    Act::Loaf
+                } else {
+                    Act::Groom
+                };
+                planned = self.go(room, c, then);
+            }
+        }
+        if !planned && r < 0.80 {
+            if let Some(c) = room.random_free() {
+                let then = if chance(0.4) {
+                    Act::Idle
+                } else if chance(0.5) {
+                    Act::Sit
+                } else {
+                    Act::Lie
+                };
+                planned = self.go(room, c, then);
+                // Às vezes sai correndo (gato tem dessas).
+                self.hurry = planned && chance(0.18);
+            }
+        }
+        if planned {
+            self.start_moving(false);
+        } else {
+            let a = [Act::Sit, Act::Groom, Act::Loaf, Act::Lie][(rnd() * 4.0) as usize % 4];
+            self.set_act(a);
+            self.left = rnd_range(3.0, 7.0);
         }
     }
 
     pub fn step(&mut self, room: &Room, dt: f64) {
         self.clock += dt;
-        self.moving = false;
-        if let Some(&(tx, ty)) = self.path.first() {
-            let (dx, dy) = (tx - self.x, ty - self.y);
-            let d = (dx * dx + dy * dy).sqrt();
-            let mv = WALK_SPEED * dt;
-            if dx.abs() > 0.5 {
-                self.face = if dx > 0.0 { 1 } else { -1 };
-            }
-            if d <= mv {
-                self.x = tx;
-                self.y = ty;
-                self.path.remove(0);
-                if self.path.is_empty() {
-                    if self.to_bed {
-                        if let Some((bx, by)) = room.bed_spot() {
-                            self.x = bx;
-                            self.y = by;
-                        }
-                    }
-                    let secs = match self.then {
-                        Act::Sleep => rnd_range(20.0, 45.0),
-                        Act::Idle => rnd_range(0.6, 2.0),
-                        _ => rnd_range(3.0, 8.0),
-                    };
-                    self.act = self.then;
-                    self.left = secs;
-                }
+        if self.play_trans(dt) {
+            self.moving = false;
+            return;
+        }
+        if self.walking() {
+            let top = if self.hurry {
+                PLAYER_RUN * 0.9
             } else {
-                self.x += dx / d * mv;
-                self.y += dy / d * mv;
+                WALK_SPEED
+            };
+            if self.follow(room, top, dt) {
+                self.path.clear();
+                self.arrive(room);
             }
             return;
         }
+        self.moving = false;
         self.left -= dt;
         if self.left <= 0.0 {
             if self.to_bed {
-                // Sai da caminha pela beira antes de ir para outro lugar.
-                if let Some(c) = room.nearest_free(self.x, self.y) {
-                    let (x, y) = Room::center(c);
-                    self.x = x;
-                    self.y = y;
-                }
+                self.leave_bed(room);
             }
             self.decide(room);
         }
     }
 
-    /// Nome do quadro da skin detalhada para agora.
+    /// Nome do quadro para agora.
     pub fn frame(&self) -> &'static str {
-        if self.moving && self.running {
-            return ["run1", "run2", "run3", "run4"][((self.clock * 12.0) as usize) % 4];
+        if let Some(t) = self.trans.first() {
+            return t.0;
         }
-        if self.walking() || self.moving {
-            return ["walk1", "walk2", "walk3", "walk4"][((self.clock * 8.0) as usize) % 4];
+        if self.moving {
+            if self.running {
+                let i = (self.stride / RUN_CYCLE * 4.0) as usize % 4;
+                return RUN[i];
+            }
+            let i = (self.stride / WALK_CYCLE * 8.0) as usize % 8;
+            return WALK[i];
         }
         let t = self.clock;
         match self.act {
-            Act::Idle | Act::Sit => {
+            Act::Idle => "c_walk2",
+            Act::Sit => {
                 if (t % 5.0) < 0.4 {
                     "sit_b"
                 } else {
@@ -760,8 +924,9 @@ impl House {
         self.cat.moving = false;
         if on {
             self.cat.path.clear();
-            if !matches!(self.cat.act, Act::Sleep | Act::Loaf | Act::Lie) {
-                self.cat.act = Act::Sit;
+            self.cat.hurry = false;
+            if !resting(self.cat.act) {
+                self.cat.set_act(Act::Sit);
             }
             self.cat.left = f64::INFINITY;
         } else {

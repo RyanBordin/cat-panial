@@ -1425,7 +1425,7 @@ impl App {
         }
         let Some(h) = self.house.as_ref() else { return };
         let key = (
-            h.cat.x.round() as i32 * 8 + self.table().k,
+            h.cat.x.round() as i32,
             h.cat.y.round() as i32,
             h.cat.frame(),
             h.cat.face,
@@ -1438,25 +1438,16 @@ impl App {
         self.draw_house_now();
     }
 
-    /// Como o gato aparece na casinha: a mesma skin e pelagem do PC. Na
-    /// detalhada cada pixel do pacote é um pixel do mapa (o mesmo traço dos
-    /// móveis); na simples, cada pixel dela vale 2, e o gato fica do tamanho
-    /// do detalhado.
-    fn house_scale(&self) -> i32 {
-        if self.table().k == 2 {
-            1
-        } else {
-            HOUSE_SIMPLE_SCALE
-        }
-    }
-
     fn draw_house_now(&mut self) {
         let Some(h) = self.house.as_ref() else { return };
-        let pal = self.palette();
+        // Dentro de casa é sempre o gato simples (os desenhos são nossos, e
+        // dá para criar qualquer pose), na pelagem escolhida, com cada pixel
+        // dele valendo 2 pixels do mapa.
+        let pal = self.config.simple_pal();
         let look = crate::casa::Look {
-            table: self.table(),
+            table: Table::simple(),
             pal: &pal,
-            scale: self.house_scale(),
+            scale: HOUSE_SIMPLE_SCALE,
         };
         let (w_, h_) = (h.room.data.w, h.room.data.h);
         if self.home {

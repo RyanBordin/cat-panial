@@ -118,11 +118,67 @@ fn jogador_controla_o_gato() {
     assert_eq!((h.cat.x, h.cat.y), (bx, by));
     // Andar de novo tira ele da caminha.
     h.step(
-        0.3,
+        0.5,
         &casa::Input {
             dx: -1.0,
             ..Default::default()
         },
     );
     assert!(h.cat.moving);
+}
+
+/// Gera os quadros de uma cena controlada (para a prévia):
+/// `CASA_FILME=pasta cargo test --test casa filme -- --ignored`.
+#[test]
+#[ignore]
+fn filme() {
+    let Ok(dir) = std::env::var("CASA_FILME") else {
+        return;
+    };
+    let mut h = House::new().unwrap();
+    h.cat.x = 60.0;
+    h.cat.y = 150.0;
+    h.set_manual(true);
+    let pal = [0xf08a2cu32; 3];
+    let look = casa::Look {
+        table: cat_panial::layout::Table::simple(),
+        pal: &pal,
+        scale: 2,
+    };
+    let mut buf = Vec::new();
+    let mut n = 0;
+    let i = |dx: f64, dy: f64, run: bool, action: bool| casa::Input {
+        dx,
+        dy,
+        run,
+        action,
+    };
+    // (segundos, comando)
+    let script: Vec<(f64, casa::Input)> = vec![
+        (0.8, i(0.0, 0.0, false, false)),
+        (1.6, i(1.0, 0.0, false, false)),
+        (0.9, i(0.0, 0.0, false, false)),
+        (1.2, i(-1.0, 0.0, false, false)),
+        (0.2, i(0.0, 0.0, false, false)),
+        (1.0, i(1.0, -0.6, true, false)),
+        (0.6, i(1.0, 0.0, true, false)),
+        (1.0, i(0.0, 0.0, false, false)),
+        (0.8, i(0.0, 1.0, false, false)),
+        (1.0, i(0.0, 0.0, false, false)),
+    ];
+    for (secs, inp) in script {
+        let mut t = 0.0;
+        while t < secs {
+            h.step(1.0 / 30.0, &inp);
+            t += 1.0 / 30.0;
+            casa::render(&h.room, Some(&h.cat), &look, &mut buf);
+            let (w, hh) = (h.room.data.w, h.room.data.h);
+            let mut s = format!("P6 {w} {hh} 255\n").into_bytes();
+            for p in &buf {
+                s.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
+            }
+            std::fs::write(format!("{dir}/f{n:04}.ppm"), s).unwrap();
+            n += 1;
+        }
+    }
 }
