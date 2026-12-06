@@ -174,10 +174,22 @@ impl Sprite {
 }
 
 /// Ícone (bandeja) a partir de uma grade de pixels, centralizada em `size`.
+/// Se a grade não cabe (skin detalhada num ícone pequeno), é reduzida.
 pub fn make_icon(size: i32, gw: i32, gh: i32, grid: &[Option<Px>]) -> HICON {
-    let scale = ((size - 2) / gw.max(gh)).max(1);
-    let ox = (size - gw * scale) / 2;
-    let oy = (size - gh * scale) / 2;
+    let inner = (size - 2).max(1);
+    let big = gw.max(gh);
+    // Tamanho de cada pixel do desenho no ícone (pode ser menor que 1).
+    let f = if big <= inner {
+        (inner / big) as f64
+    } else {
+        inner as f64 / big as f64
+    };
+    let (dw, dh) = (
+        ((gw as f64 * f).round() as i32).clamp(1, size),
+        ((gh as f64 * f).round() as i32).clamp(1, size),
+    );
+    let ox = (size - dw) / 2;
+    let oy = (size - dh) / 2;
     unsafe {
         let mut bi: BITMAPINFO = zeroed();
         bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
@@ -190,15 +202,12 @@ pub fn make_icon(size: i32, gw: i32, gh: i32, grid: &[Option<Px>]) -> HICON {
         let color = CreateDIBSection(null_mut(), &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
         let buf = std::slice::from_raw_parts_mut(bits as *mut u32, (size * size) as usize);
         buf.fill(0);
-        for gy in 0..gh {
-            for gx in 0..gw {
+        for y in 0..dh {
+            for x in 0..dw {
+                let gx = ((x as f64 / f) as i32).min(gw - 1);
+                let gy = ((y as f64 / f) as i32).min(gh - 1);
                 if let Some(Px::Color(rgb)) = grid[(gy * gw + gx) as usize] {
-                    for yy in 0..scale {
-                        for xx in 0..scale {
-                            buf[((oy + gy * scale + yy) * size + ox + gx * scale + xx) as usize] =
-                                0xff00_0000 | rgb;
-                        }
-                    }
+                    buf[((oy + y) * size + ox + x) as usize] = 0xff00_0000 | rgb;
                 }
             }
         }
