@@ -720,6 +720,7 @@ impl App {
         );
         if self.world_key != Some(key) {
             // As prateleiras ficam na frente de todas as janelas.
+            let bs = self.base_scale();
             let mut wins: Vec<Win> = self
                 .shelves
                 .iter()
@@ -728,8 +729,11 @@ impl App {
                     rect: crate::world::Rect {
                         x: sh.x as f64,
                         y: sh.y as f64,
-                        width: (SHELF_W * s) as f64,
-                        height: (SHELF_H * s) as f64,
+                        // A prateleira é desenhada no tamanho da bolinha (sem o
+                        // ajuste da skin detalhada): a plataforma tem que ter
+                        // o mesmo tamanho do desenho.
+                        width: (SHELF_W * bs) as f64,
+                        height: (SHELF_H * bs) as f64,
                     },
                 })
                 .collect();

@@ -1,6 +1,6 @@
 [package]
 name = "cat-panial"
-version = "3.0.0"
+version = "3.0.1"
 edition = "2021"
 description = "Um gatinho pixel art que vive na sua tela."
 license = "MIT"
