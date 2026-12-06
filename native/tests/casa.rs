@@ -350,7 +350,7 @@ fn armas_ficam_no_lugar_do_gato_dos_dois_lados() {
         pal: &pal,
         scale: 2,
     };
-    for frame in ["r_atk1", "r_atk2", "r_atk3", "r_guard", "r_aim", "r_shoot"] {
+    for frame in ["r_guard", "r_aim", "r_shoot"] {
         for face in [1, -1] {
             let cat: std::collections::HashSet<(i32, i32)> = look
                 .pixels(frame, face)
@@ -480,4 +480,125 @@ fn olha_e_bate_para_o_lado_do_mouse() {
         );
     }
     assert_eq!(h.cat.face, 1);
+}
+
+/// O golpe funciona em qualquer ângulo: a espada, no meio do golpe, aponta
+/// para onde o mouse está, e a pose muda para cima e para baixo.
+#[test]
+fn espada_bate_em_todas_as_direcoes() {
+    let Some(h0) = House::new() else { return };
+    for k in 0..16 {
+        let a = k as f64 * std::f64::consts::TAU / 16.0;
+        let (dx, dy) = (a.cos(), -a.sin());
+        let mut h = House::new().unwrap();
+        h.cat.x = h0.cat.x;
+        h.cat.y = h0.cat.y;
+        h.set_manual(true);
+        let look = Some((dx * 50.0, dy * 50.0 - 12.0));
+        h.step(
+            0.01,
+            &casa::Input {
+                attack: true,
+                look,
+                ..Default::default()
+            },
+        );
+        assert!(
+            (h.cat.atk_dir.0 - dx).abs() < 0.05 && (h.cat.atk_dir.1 - dy).abs() < 0.05,
+            "dir {k}"
+        );
+        // Fim da varrida: a ponta da espada passou da direção do golpe.
+        while h.cat.attack_phase().map_or(false, |p| p < 0.5) {
+            h.step(
+                0.01,
+                &casa::Input {
+                    look,
+                    ..Default::default()
+                },
+            );
+        }
+        let frame = h.cat.frame();
+        if dy < -0.6 {
+            assert!(frame.starts_with("r_atkU"), "{k}: {frame}");
+        } else if dy > 0.6 {
+            assert!(frame.starts_with("r_atkD"), "{k}: {frame}");
+        } else {
+            assert_eq!(frame, "r_atk2", "{k}");
+        }
+        let px = casa::sword_pixels(&h.cat, frame, 2);
+        assert!(!px.is_empty(), "{k}: sem espada");
+        let (m, _) = casa::mouth_of(frame, h.cat.face, 2).unwrap_or((0, 0));
+        let _ = m;
+        let b = h.cat.sword_box().expect("sem área");
+        let (bx, by) = (
+            (b.0 + b.2) / 2.0 - h.cat.x,
+            (b.1 + b.3) / 2.0 - (h.cat.y - 10.0),
+        );
+        assert!(bx * dx + by * dy > 10.0, "{k}: área para o lado errado");
+    }
+}
+
+/// Prévia: os golpes nas 8 direções, quadro a quadro (CASA_GOLPES=arquivo.ppm).
+#[test]
+#[ignore]
+fn golpes() {
+    let Ok(path) = std::env::var("CASA_GOLPES") else {
+        return;
+    };
+    let Some(h0) = House::new() else { return };
+    let pal = [0xf08a2cu32; 3];
+    let look = casa::Look {
+        table: cat_panial::layout::Table::simple(),
+        pal: &pal,
+        scale: 2,
+    };
+    let (cw, ch) = (70, 60);
+    let phases: Vec<f64> = (0..20).map(|i| i as f64 / 20.0).collect();
+    let (w, hh) = (cw * phases.len() as i32, ch * 8);
+    let mut img = vec![0x9a6a3cu32; (w * hh) as usize];
+    for k in 0..8 {
+        let a = k as f64 * std::f64::consts::TAU / 8.0;
+        let mut h = House::new().unwrap();
+        h.cat.x = h0.cat.x;
+        h.cat.y = h0.cat.y;
+        h.set_manual(true);
+        let look_dir = Some((a.cos() * 50.0, -a.sin() * 50.0 - 12.0));
+        h.step(
+            0.001,
+            &casa::Input {
+                attack: true,
+                look: look_dir,
+                ..Default::default()
+            },
+        );
+        for (j, &p) in phases.iter().enumerate() {
+            h.cat.atk = 0.30 * (1.0 - p);
+            let frame = h.cat.frame();
+            let (fx, fy) = (j as i32 * cw + cw / 2, k * ch + ch * 2 / 3);
+            let mut put = |x: i32, y: i32, c: u32, al: f64| {
+                let (x, y) = (fx + x, fy + y);
+                if x >= j as i32 * cw && x < (j as i32 + 1) * cw && y >= k * ch && y < (k + 1) * ch
+                {
+                    let i = (y * w + x) as usize;
+                    let d = img[i];
+                    let m = |s: u32| {
+                        let (a, b) = (((d >> s) & 255) as f64, ((c >> s) & 255) as f64);
+                        ((a + (b - a) * al) as u32) << s
+                    };
+                    img[i] = m(16) | m(8) | m(0);
+                }
+            };
+            for (x, y, c) in look.pixels(frame, h.cat.face) {
+                put(x, y, c, 1.0);
+            }
+            for (x, y, c, al) in casa::sword_pixels(&h.cat, frame, 2) {
+                put(x, y, c, al);
+            }
+        }
+    }
+    let mut s = format!("P6 {w} {hh} 255\n").into_bytes();
+    for p in &img {
+        s.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
+    }
+    std::fs::write(path, s).unwrap();
 }

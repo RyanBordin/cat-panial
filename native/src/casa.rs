@@ -490,6 +490,8 @@ pub struct Cat {
     /// Golpe de espada: tempo que falta, e a pausa antes do próximo.
     pub atk: f64,
     pub atk_cool: f64,
+    /// Direção do golpe (tamanho 1, y para baixo): qualquer ângulo.
+    pub atk_dir: (f64, f64),
     /// Escudo levantado neste quadro.
     pub guarding: bool,
     /// Mirando: direção da mira (tamanho 1).
@@ -577,6 +579,10 @@ const ROLL: [&str; 8] = [
 const ATK_TIME: f64 = 0.30;
 const ATK_COOL: f64 = 0.08;
 const ATK_LUNGE: f64 = 110.0;
+/// Partes do golpe (fração do tempo): prepara até SWING_FROM, a espada
+/// varre até SWING_TO, e depois volta.
+const SWING_FROM: f64 = 0.25;
+const SWING_TO: f64 = 0.6;
 /// Escudo: anda devagar com ele levantado.
 const GUARD_SPEED: f64 = 28.0;
 /// Arco: velocidade da flecha e pausa entre tiros.
@@ -616,6 +622,7 @@ impl Cat {
             roll_cool: 0.0,
             atk: 0.0,
             atk_cool: 0.0,
+            atk_dir: (1.0, 0.0),
             guarding: false,
             aiming: None,
             shot: 0.0,
@@ -903,8 +910,18 @@ impl Cat {
         self.aiming = None;
         if inp.attack && self.atk_cool <= 0.0 {
             self.ready(room);
-            if look.is_none() && mag > 0.2 && inp.dx.abs() > 0.2 {
-                self.face = inp.dx.signum() as i32;
+            // Bate para o mouse (medido da altura da boca), ou para onde anda,
+            // ou para a frente.
+            let d = look
+                .or(inp.look)
+                .map(|l| (l.0, l.1 + 12.0))
+                .filter(|l| l.0.hypot(l.1) > 2.0)
+                .or_else(|| (mag > 0.2).then(|| (inp.dx, inp.dy)))
+                .unwrap_or((self.face as f64, 0.0));
+            let n = d.0.hypot(d.1);
+            self.atk_dir = (d.0 / n, d.1 / n);
+            if self.atk_dir.0.abs() > 0.15 {
+                self.face = self.atk_dir.0.signum() as i32;
             }
             self.atk = ATK_TIME;
             self.step_attack(room, dt);
@@ -1040,8 +1057,8 @@ impl Cat {
         } else {
             0.0
         };
-        self.vx = self.face as f64 * v;
-        self.vy = 0.0;
+        self.vx = self.atk_dir.0 * v;
+        self.vy = self.atk_dir.1 * v * 0.6;
         self.slide(room, dt);
         self.moving = false;
         if self.atk <= 0.0 {
@@ -1059,12 +1076,15 @@ impl Cat {
     /// hora do golpe.
     pub fn sword_box(&self) -> Option<(f64, f64, f64, f64)> {
         let p = self.attack_phase()?;
-        if !(0.3..0.75).contains(&p) {
+        if !(SWING_FROM..0.75).contains(&p) {
             return None;
         }
-        let f = self.face as f64;
-        let (a, b) = (self.x + f * 6.0, self.x + f * 26.0);
-        Some((a.min(b), self.y - 14.0, a.max(b), self.y + 6.0))
+        // Um quadrado de 20 px na ponta da espada, para o lado do golpe.
+        let (cx, cy) = (
+            self.x + self.atk_dir.0 * 16.0,
+            self.y - 10.0 + self.atk_dir.1 * 16.0,
+        );
+        Some((cx - 10.0, cy - 10.0, cx + 10.0, cy + 10.0))
     }
 
     /// Boca do gato (de onde sai a flecha): deslocamento em x e altura.
@@ -1169,13 +1189,22 @@ impl Cat {
             return ROLL[((p * 8.0) as usize).min(7)];
         }
         if let Some(p) = self.attack_phase() {
-            return if p < 0.3 {
-                "r_atk1"
-            } else if p < 0.7 {
-                "r_atk2"
+            // Pose pelo ângulo do golpe: para cima, de lado ou para baixo.
+            let up = -self.atk_dir.1;
+            let set = if up > 0.5 {
+                ["r_atkU1", "r_atkU2", "r_atk3"]
+            } else if up < -0.5 {
+                ["r_atkD1", "r_atkD2", "r_atk3"]
             } else {
-                "r_atk3"
+                ["r_atk1", "r_atk2", "r_atk3"]
             };
+            return set[if p < SWING_FROM {
+                0
+            } else if p < 0.7 {
+                1
+            } else {
+                2
+            }];
         }
         if self.aiming.is_some() {
             return if self.shot > 0.0 { "r_shoot" } else { "r_aim" };
@@ -1279,6 +1308,13 @@ pub fn render(room: &Room, cat: Option<&Cat>, look: &Look, out: &mut Vec<u32>) {
             }
             for (dx, dy, c) in weapon_pixels(frame, cat.face, look.scale) {
                 put(out, x0 + dx, y0 + dy, c);
+            }
+            for (dx, dy, c, a) in sword_pixels(cat, frame, look.scale) {
+                let (x, y) = (x0 + dx, y0 + dy);
+                if x >= 0 && y >= 0 && x < w && y < h {
+                    let i = (y * w + x) as usize;
+                    out[i] = blend(out[i], c, a);
+                }
             }
         }
     };
@@ -1761,5 +1797,133 @@ pub fn render_fx(house: &House, out: &mut [u32]) {
                 put(x.floor() as i32 + ox, y.floor() as i32 + oy, 0xffffff, a);
             }
         }
+    }
+}
+
+/// Boca do gato no quadro: logo na frente do focinho, duas linhas abaixo
+/// das orelhas (relativa aos pés, em pixels do mapa).
+pub fn mouth_of(frame: &str, face: i32, scale: i32) -> Option<(i32, i32)> {
+    let (_, rows) = crate::frames::FRAMES.iter().find(|f| f.0 == frame)?;
+    let bottom = rows.iter().rposition(|r| r.contains('#'))? as i32;
+    let cx = rows.iter().map(|r| r.len()).max()? as i32 / 2;
+    let b = |r: usize, c: usize| rows.get(r).and_then(|x| x.as_bytes().get(c)).copied();
+    for r in 0..rows.len().saturating_sub(1) {
+        for c in 0..rows[r].len() {
+            let ears = b(r, c) == Some(b'#')
+                && b(r, c + 1) == Some(b'.')
+                && b(r, c + 2) == Some(b'.')
+                && b(r, c + 3) == Some(b'#');
+            let head = (0..4).all(|k| b(r + 1, c + k) == Some(b'#'));
+            if ears && head {
+                let s = scale.max(1);
+                let dx = (c as i32 + 4 - cx) * face * s;
+                let dy = (r as i32 + 2 - bottom) * s;
+                return Some((dx, dy));
+            }
+        }
+    }
+    None
+}
+
+/// Ângulo da espada (radianos, y para cima) na parte `p` do golpe.
+fn sword_angle(theta: f64, face: f64, p: f64) -> f64 {
+    let start = theta + face * 1.9;
+    let end = theta - face * 1.25;
+    if p < SWING_FROM {
+        // Prepara: ergue um pouco mais para trás.
+        start + face * 0.3 * (p / SWING_FROM)
+    } else if p < SWING_TO {
+        let t = (p - SWING_FROM) / (SWING_TO - SWING_FROM);
+        let e = 1.0 - (1.0 - t).powi(3);
+        start + face * 0.3 + (end - start - face * 0.3) * e
+    } else {
+        // Volta devagar para a direção do golpe.
+        let t = (p - SWING_TO) / (1.0 - SWING_TO);
+        end + (theta - end) * 0.4 * t
+    }
+}
+
+/// A espada e o rastro do golpe, em qualquer ângulo: (dx, dy, cor, opacidade)
+/// relativos aos pés do gato.
+pub fn sword_pixels(cat: &Cat, frame: &str, scale: i32) -> Vec<(i32, i32, u32, f64)> {
+    let Some(p) = cat.attack_phase() else {
+        return Vec::new();
+    };
+    let Some((mx, my)) = mouth_of(frame, cat.face, scale) else {
+        return Vec::new();
+    };
+    let s = scale.max(1) as f64;
+    let face = cat.face as f64;
+    let theta = (-cat.atk_dir.1).atan2(cat.atk_dir.0);
+    let mut out = Vec::new();
+    let (ox, oy) = (mx as f64, my as f64);
+    let dot = |r: f64, a: f64, c: u32, al: f64, out: &mut Vec<(i32, i32, u32, f64)>| {
+        let (x, y) = (ox + r * a.cos(), oy - r * a.sin());
+        out.push((x.floor() as i32, y.floor() as i32, c, al));
+    };
+    let blade = 7.0 * s;
+    // Rastro: um crescente branco entre onde a espada estava e onde está.
+    if (SWING_FROM..0.78).contains(&p) {
+        let a1 = sword_angle(theta, face, p);
+        let a0 = sword_angle(theta, face, (p - 0.11).max(SWING_FROM));
+        let n = (((a1 - a0).abs() * blade * 1.5) as i32).max(1);
+        for i in 0..=n {
+            let k = i as f64 / n as f64;
+            let a = a0 + (a1 - a0) * k;
+            let fade = if p > SWING_TO {
+                1.0 - (p - SWING_TO) / (0.78 - SWING_TO)
+            } else {
+                1.0
+            };
+            let al = (0.1 + 0.65 * k * k) * fade;
+            let mut r = blade * 0.62;
+            while r <= blade + 1.5 {
+                dot(
+                    r,
+                    a,
+                    0xffffff,
+                    pixel_alpha(al * ((r / blade - 0.55) * 2.2).clamp(0.0, 1.0)),
+                    &mut out,
+                );
+                r += 0.7;
+            }
+        }
+    }
+    // A espada: cabo, guarda dourada atravessada e lâmina (2 px de grossura).
+    let a = sword_angle(theta, face, p);
+    // Perpendicular à lâmina (na tela, y para baixo).
+    let (nx, ny) = (a.sin(), a.cos());
+    let mut r = -1.5;
+    while r <= blade {
+        let c = if r < 0.8 {
+            0x7a4b25
+        } else if r > blade - 1.2 {
+            0xffffff
+        } else {
+            0xdfe6ee
+        };
+        for w in [0.0, 0.9] {
+            let (x, y) = (ox + r * a.cos() + nx * w, oy - r * a.sin() + ny * w);
+            out.push((x.floor() as i32, y.floor() as i32, c, 1.0));
+        }
+        r += 0.5;
+    }
+    let mut g = -s * 1.5;
+    while g <= s * 1.5 {
+        let (x, y) = (ox + 1.2 * a.cos() + nx * g, oy - 1.2 * a.sin() + ny * g);
+        out.push((x.floor() as i32, y.floor() as i32, 0xe0b040, 1.0));
+        g += 0.5;
+    }
+    out
+}
+
+/// Opacidade em poucos degraus, para o rastro ficar com cara de pixel art.
+fn pixel_alpha(a: f64) -> f64 {
+    if a > 0.45 {
+        0.9
+    } else if a > 0.18 {
+        0.5
+    } else {
+        0.0
     }
 }
