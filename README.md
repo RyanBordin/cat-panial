@@ -60,6 +60,14 @@ dormir. Com mais de um monitor, ele passa de um para o outro.
   onde quiser: em cima de uma janela, no chão, no outro monitor. Ele vai atrás
   pulando e escalando, e quando chega dá um tapa nela. **Guardar a bolinha**
   tira ela da tela.
+- **Energia**, de 1 a 5: o jeito do gato.
+  - **1 · Preguiçoso**: passeia devagar e dorme muito. Com a bolinha, vai
+    andando até ela e se deita junto.
+  - **2 · Calmo**: anda bastante e sobe numa janela de vez em quando.
+  - **3 · Normal**: metade do tempo passeando, metade explorando.
+  - **4 · Brincalhão**: pula bastante e emenda uns pulos.
+  - **5 · Elétrico**: pula de janela em janela sem parar e joga a bolinha
+    longe.
 - **Cor** e **Dormir**.
 
 ### Menu da bandeja

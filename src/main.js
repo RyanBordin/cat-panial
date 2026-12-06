@@ -2,7 +2,7 @@ import { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage } from 'el
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createCat, step, pose, grab, release, poke, command, TUNING } from './cat/brain.js';
+import { createCat, step, pose, grab, release, poke, command, TUNING, ENERGY } from './cat/brain.js';
 import { BALL, createBall, stepBall, grabBall, releaseBall } from './cat/ball.js';
 import { CW, CH, anchor, pixels } from './cat/layout.js';
 import { buildSurfaces } from './world/surfaces.js';
@@ -29,7 +29,7 @@ const SIZES = [
   { scale: 5, label: 'Grande' },
   { scale: 6, label: 'Enorme' },
 ];
-const DEFAULTS = { color: 'laranja', scale: 4, climb: true, hideFullscreen: true };
+const DEFAULTS = { color: 'laranja', scale: 4, climb: true, hideFullscreen: true, energy: 5 };
 
 let win = null;
 let tray = null;
@@ -298,6 +298,20 @@ function colorMenu() {
   }));
 }
 
+function energyMenu() {
+  return [1, 2, 3, 4, 5].map((n) => ({
+    label: `${n} · ${ENERGY[n].label}`,
+    type: 'radio',
+    checked: config.energy === n,
+    click: () => {
+      config.energy = n;
+      cat.energy = n;
+      saveConfig();
+      refreshTray();
+    },
+  }));
+}
+
 function ballMenuItem() {
   return ball
     ? { label: 'Guardar a bolinha', click: stopBall }
@@ -307,6 +321,7 @@ function ballMenuItem() {
 function popupMenu(owner) {
   const menu = Menu.buildFromTemplate([
     ballMenuItem(),
+    { label: 'Energia', submenu: energyMenu() },
     { label: 'Cor', submenu: colorMenu() },
     { label: 'Dormir', click: () => command(cat, 'sleep') },
   ]);
@@ -444,6 +459,7 @@ function buildTrayMenu() {
     { label: 'Dormir', click: () => command(cat, 'sleep') },
     { label: 'Chamar o gato até o mouse', click: callCat },
     { type: 'separator' },
+    { label: 'Energia', submenu: energyMenu() },
     {
       label: 'Cor',
       submenu: colorMenu(),
@@ -528,6 +544,7 @@ if (!app.requestSingleInstanceLock()) {
     const d = screen.getPrimaryDisplay();
     cat = createCat({ x: d.workArea.x + d.workArea.width / 2, y: d.workArea.y + 10, scale: config.scale });
     cat.climb = config.climb;
+    cat.energy = config.energy;
 
     createWindow();
     createTray();
