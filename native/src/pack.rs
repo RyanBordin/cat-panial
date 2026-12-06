@@ -3,7 +3,8 @@
 pub struct PackCoat {
     pub id: &'static str,
     pub pal: &'static [u32],
-    pub frames: &'static [(&'static str, i32, i32, &'static [(i8, i8, u8)])],
+    /// Nome, largura, altura, linhas abaixo do chão e os pixels.
+    pub frames: &'static [(&'static str, i32, i32, i32, &'static [(i8, i8, u8)])],
 }
 
 include!(concat!(env!("OUT_DIR"), "/pacote.rs"));

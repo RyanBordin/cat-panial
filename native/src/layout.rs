@@ -118,13 +118,13 @@ impl Table {
         let mut m = T.get_or_init(Default::default).lock().unwrap();
         Some(*m.entry(c.id).or_insert_with(|| {
             let mut t = HashMap::new();
-            for &(name, w, h, px) in c.frames {
+            for &(name, w, h, below, px) in c.frames {
                 t.insert(
                     name,
                     Frame {
                         w,
                         h,
-                        below: 0,
+                        below,
                         px: px
                             .iter()
                             .map(|&(x, y, v)| (x as i32, y as i32, v))
@@ -257,7 +257,7 @@ impl Table {
         let left = if p.face > 0 { x0 } else { self.cw() - x0 - w };
         // Sobe e desce devagarinho.
         let bob = if p.zzz % 2 == 0 { 0 } else { 1 };
-        let top = (GROUND * self.k - f.h - h + 4 + bob).max(0);
+        let top = (GROUND * self.k - (f.h - f.below) - h + 4 + bob).max(0);
         for &(x, y, v) in px {
             out.push((left + x as i32, top + y as i32, pal[v as usize]));
         }

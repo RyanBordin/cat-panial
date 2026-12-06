@@ -484,6 +484,18 @@ fn lighten(c: Coat, id: &'static str, t: f64) -> Coat {
     Coat { id, pal, ..c }
 }
 
+/// Quantas linhas do quadro ficam abaixo do chão. O pacote é desenhado
+/// para um mundo visto de cima; de lado, sentado ou deitado ele pareceria
+/// apoiado no rabo. Afundando um pouco na borda, fica sentado nela.
+fn below(name: &str) -> i32 {
+    match name {
+        "sit_a" | "sit_b" | "groom1" | "groom2" | "groom3" => 3,
+        "sleep1" | "sleep2" => 3,
+        "loaf" | "loaf2" | "lie3" | "lie4" => 2,
+        _ => 0,
+    }
+}
+
 /// Gera o código Rust da skin detalhada. Sem a pasta, gera uma skin vazia.
 pub fn generate(dir: &Path, out: &Path) {
     let mut coats: Vec<Coat> = Vec::new();
@@ -563,7 +575,7 @@ pub fn generate(dir: &Path, out: &Path) {
             c.id, c.pal
         );
         for (n, g) in &c.frames {
-            let _ = writeln!(s, "({:?}, {}, {}, {}),", n, g.w, g.h, grid(g));
+            let _ = writeln!(s, "({:?}, {}, {}, {}, {}),", n, g.w, g.h, below(n), grid(g));
         }
         s.push_str("]},\n");
     }
