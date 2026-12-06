@@ -349,12 +349,19 @@ impl App {
     /// Na skin detalhada (o dobro de resolução) fica sempre par, para cada
     /// pixel dela ter um tamanho inteiro na tela.
     fn scale(&self) -> i32 {
-        let s = ((self.config.scale as f64 * self.dpi).round() as i32).max(1);
+        let s = self.base_scale();
         if self.table().k == 2 {
-            (s + s % 2).max(2)
+            // Cada pixel do pacote com 3/4 do pixel da simples: o gato
+            // detalhado fica do tamanho do simples (ele tem mais pixels).
+            2 * ((s * 3 + 2) / 4).max(1)
         } else {
             s
         }
+    }
+
+    /// O tamanho escolhido vezes o zoom do Windows (bolinha e prateleiras).
+    fn base_scale(&self) -> i32 {
+        ((self.config.scale as f64 * self.dpi).round() as i32).max(1)
     }
 
     /// Os quadros da skin e pelagem escolhidas.
@@ -585,7 +592,7 @@ impl App {
     }
 
     fn place_ball(&mut self) {
-        let s = self.scale();
+        let s = self.base_scale();
         let (Some(b), Some(sp)) = (self.ball.as_ref(), self.ball_sprite.as_mut()) else {
             return;
         };
@@ -624,7 +631,7 @@ impl App {
     fn add_shelf_at(&mut self, x: i32, y: i32) {
         let id = self.next_shelf_id;
         self.next_shelf_id += 1;
-        let s = self.scale();
+        let s = self.base_scale();
         self.shelves.push(Shelf {
             id,
             x,
@@ -640,7 +647,7 @@ impl App {
     /// alcança do chão. Já tendo outras ali, a nova vira um degrau acima da
     /// mais alta, um pouco para o lado.
     fn add_shelf(&mut self) {
-        let s = self.scale();
+        let s = self.base_scale();
         let c = cursor_pos();
         let Some(d) = self.display_at(c.0 as f64, c.1 as f64).copied() else {
             return;
@@ -686,7 +693,7 @@ impl App {
     }
 
     fn place_shelves(&mut self) {
-        let s = self.scale();
+        let s = self.base_scale();
         let hide = self.config.hide_fullscreen && self.fg_fullscreen && self.cat.st != St::Held;
         for sh in self.shelves.iter_mut() {
             if sh.sprite.size() != (SHELF_W * s, SHELF_H * s) {
@@ -712,7 +719,7 @@ impl App {
         if self.ball.is_some() {
             return;
         }
-        let s = self.scale() as f64;
+        let s = self.base_scale() as f64;
         let mut b = Ball::new(
             self.cat.x + self.cat.face * 40.0 * s,
             self.cat.y - 60.0 * s,
@@ -790,7 +797,7 @@ impl App {
             }
         }
         self.update_world(cursor);
-        let s = self.scale() as f64;
+        let s = self.base_scale() as f64;
         if let Some(b) = self.ball.as_mut() {
             if let Some(h) = b.hold.as_mut() {
                 h.x = cursor.0 as f64;
@@ -1050,8 +1057,9 @@ impl App {
     fn apply_scale(&mut self) {
         let s = self.scale() as f64;
         self.cat.scale = s;
+        let bs = self.base_scale() as f64;
         if let Some(b) = self.ball.as_mut() {
-            b.scale = s;
+            b.scale = bs;
         }
         // O gato e a bolinha se redesenham no próximo quadro com o tamanho novo.
         self.last_pose = None;
