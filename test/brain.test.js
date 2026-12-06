@@ -309,3 +309,54 @@ test('dormindo, ele acorda quando a bolinha é jogada', () => {
   step(cat, 1 / 60, { ...w, ball: b });
   assert.equal(cat.st, 'wake');
 });
+
+function activity(energy) {
+  const w = world([
+    { key: 'a', x: 200, y: 700, width: 400, height: 340 },
+    { key: 'b', x: 700, y: 400, width: 400, height: 640 },
+    { key: 'c', x: 1200, y: 750, width: 400, height: 290 },
+  ]);
+  let jumps = 0;
+  let sleep = 0;
+  for (let k = 0; k < 3; k += 1) {
+    const cat = createCat({ x: 100, y: 1040, scale: S });
+    cat.energy = energy;
+    let last = null;
+    for (let i = 0; i < 60 * 300; i += 1) {
+      step(cat, 1 / 60, w);
+      if (cat.st === 'sleep' || cat.st === 'loaf') sleep += 1;
+      if (cat.surfKey && cat.surfKey !== last) {
+        jumps += 1;
+        last = cat.surfKey;
+      }
+    }
+  }
+  return { jumps, sleep };
+}
+
+test('nível 1 dorme mais e pula menos que o nível 5', () => {
+  const a = activity(1);
+  const z = activity(5);
+  assert.ok(a.jumps * 4 < z.jumps, `pulos ${a.jumps} x ${z.jumps}`);
+  assert.ok(a.sleep > z.sleep * 3, `sono ${a.sleep} x ${z.sleep}`);
+});
+
+test('no nível 1 ele chega na bolinha e se deita junto dela', () => {
+  const w = world();
+  let napped = false;
+  for (let k = 0; k < 5 && !napped; k += 1) {
+    const cat = createCat({ x: 300, y: 1040, scale: S });
+    cat.energy = 1;
+    run(cat, w, 1);
+    const b = createBall({ x: 900, y: 1040, scale: S });
+    b.st = 'roll';
+    b.key = 'ground:1';
+    command(cat, 'ball');
+    for (let i = 0; i < 60 * 60 && !napped; i += 1) {
+      stepBall(b, 1 / 60, w);
+      step(cat, 1 / 60, { ...w, ball: b });
+      napped = (cat.st === 'loaf' || cat.st === 'sleep') && Math.abs(cat.x - b.x) < 12 * S;
+    }
+  }
+  assert.ok(napped);
+});

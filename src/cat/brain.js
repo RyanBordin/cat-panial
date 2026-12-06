@@ -26,6 +26,30 @@ export const TUNING = {
   minClimb: 24, // só escala se o topo estiver mais alto que isso
 };
 
+// Níveis de energia, de 1 (preguiçoso) a 5 (elétrico). Cada um muda o
+// ritmo: velocidade, quanto pula e escala, quanto dorme e como brinca com a
+// bolinha.
+export const ENERGY = [
+  null,
+  // 1 Preguiçoso: passeia devagar de um lado para o outro e dorme muito. Com
+  // a bolinha, vai andando até ela e quase sempre se deita junto.
+  { label: 'Preguiçoso', speed: 0.7, run: 0, loaf: 0.4, play: 0.02, jump: 0.06, spree: 1, climb: 0,
+    sit: [5, 12], sleep: [45, 100], react: 2.5, chaseRun: false, bat: 0.2, batPower: 0.35, nap: 0.7 },
+  // 2 Calmo: anda bastante, sobe numa janela de vez em quando.
+  { label: 'Calmo', speed: 0.85, run: 0.08, loaf: 0.22, play: 0.05, jump: 0.22, spree: 1, climb: 0.3,
+    sit: [3, 8], sleep: [30, 60], react: 1.5, chaseRun: false, bat: 0.35, batPower: 0.55, nap: 0.4 },
+  // 3 Normal: um gato comum, metade do tempo passeando, metade explorando.
+  { label: 'Normal', speed: 1, run: 0.2, loaf: 0.12, play: 0.1, jump: 0.45, spree: 2, climb: 1,
+    sit: [1.5, 5], sleep: [15, 40], react: 0.8, chaseRun: true, bat: 0.5, batPower: 0.8, nap: 0.15 },
+  // 4 Brincalhão: pula bastante e emenda uns pulos.
+  { label: 'Brincalhão', speed: 1, run: 0.35, loaf: 0.08, play: 0.14, jump: 0.62, spree: 3, climb: 1.2,
+    sit: [1, 3.5], sleep: [12, 30], react: 0.5, chaseRun: true, bat: 0.6, batPower: 1, nap: 0.05 },
+  // 5 Elétrico: pula de janela em janela sem parar e joga a bolinha longe.
+  { label: 'Elétrico', speed: 1.15, run: 0.5, loaf: 0.04, play: 0.16, jump: 0.8, spree: 5, climb: 1.5,
+    sit: [0.6, 2.5], sleep: [10, 20], react: 0.35, chaseRun: true, bat: 0.8, batPower: 1.25, nap: 0 },
+];
+const E = (cat) => ENERGY[Math.round(clamp(cat.energy ?? 5, 1, 5))];
+
 const CLIMB_H = 14; // altura do gato escalando, em pixels do desenho
 
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -53,6 +77,7 @@ export function createCat({ x, y, scale = 4 }) {
     hold: null, // { by: 'scruff'|'tail', x, y, vx, vy, shear }
     climb: true,
     wall: null, // escalando: { key, side, clingAt? }
+    energy: 5, // 1 (preguiçoso) a 5 (elétrico)
   };
 }
 
@@ -129,7 +154,7 @@ function climbOptions(cat, cur, surfaces, bounds) {
       opts.push({
         x: foot,
         // Escalar é o jeito dele chegar em janela alta: quanto mais alta, mais ele quer.
-        w: up > TUNING.maxJumpUp * S ? 6 : 3,
+        w: (up > TUNING.maxJumpUp * S ? 6 : 3) * E(cat).climb,
         land: { x: e + side * 9 * S, y: s.y, key: s.key },
         climb: { key: s.key, side, gap },
       });
@@ -172,7 +197,7 @@ function climbStep(cat, dt, world) {
   cat.x = w.x;
   // Sobe em arrancadas, como gato de verdade escalando.
   const burst = 0.55 + 0.45 * Math.abs(Math.sin(cat.t * 5));
-  const mv = TUNING.climbSpeed * S * burst * dt;
+  const mv = TUNING.climbSpeed * S * burst * E(cat).speed * dt;
   cat.y -= mv;
   cat.dist += mv / S;
   cat.frame = ['climb1', 'climb2', 'climb3', 'climb4'][Math.floor(cat.dist / 2.4) % 4];
@@ -241,7 +266,7 @@ function jumpOptions(cat, cur, surfaces, bounds) {
 
 /** Escolhe um pulo ou escalada possível a partir da superfície atual, ou null. */
 export function pickJump(cat, cur, surfaces, bounds) {
-  const opts = jumpOptions(cat, cur, surfaces, bounds);
+  const opts = jumpOptions(cat, cur, surfaces, bounds).filter((o) => o.w > 0);
   if (!opts.length) return null;
   // Prefere janelas a voltar para o chão.
   let r = Math.random() * opts.reduce((a, o) => a + o.w, 0);
@@ -274,14 +299,16 @@ function chaseBall(cat, cur, world) {
     const dx = b.x - cat.x;
     if (Math.abs(dx) < 11 * S) {
       cat.face = dx >= 0 ? 1 : -1;
-      if (chance(0.65)) {
+      const e = E(cat);
+      if (chance(e.nap)) return go(cat, 'loaf', 0.45); // se aninha junto da bolinha
+      if (chance(e.bat)) {
         cat.target = { x: cat.x, pounce: true, bat: true };
         return go(cat, 'crouch', rnd(0.25, 0.6));
       }
-      return go(cat, 'sit', rnd(0.4, 1.2));
+      return go(cat, 'sit', rnd(0.4, 1.2) / e.speed + (1 - e.bat) * 2);
     }
     cat.target = { x: b.x - Math.sign(dx) * 8 * S, ball: true };
-    cat.run = true;
+    cat.run = E(cat).chaseRun;
     return go(cat, 'rise', 0.08);
   }
   const score = (y, x) => Math.abs(y - b.y) + 0.5 * Math.abs(x - b.x);
@@ -297,7 +324,7 @@ function chaseBall(cat, cur, world) {
   }
   if (best && (best.land.key === b.key || bestScore < here - 10 * S)) {
     cat.target = best;
-    cat.run = true;
+    cat.run = E(cat).chaseRun;
     return go(cat, 'rise', 0.08);
   }
   // Sem caminho melhor: chega o mais perto que dá e fica olhando.
@@ -305,7 +332,7 @@ function chaseBall(cat, cur, world) {
   const tx = clamp(b.x, cur.x1 + m, cur.x2 - m);
   if (Math.abs(tx - cat.x) > 4 * S) {
     cat.target = { x: tx };
-    cat.run = true;
+    cat.run = E(cat).chaseRun;
     return go(cat, 'rise', 0.08);
   }
   cat.face = b.x >= cat.x ? 1 : -1;
@@ -315,8 +342,9 @@ function chaseBall(cat, cur, world) {
 /** Tapa na bolinha: ela sai rolando/voando para o lado que ele olha. */
 function batBall(cat, b) {
   if (!b || b.hold || Math.abs(b.x - cat.x) > 16 * cat.scale) return;
-  b.vx = cat.face * rnd(160, 340);
-  b.vy = -rnd(120, 300);
+  const p = E(cat).batPower;
+  b.vx = cat.face * rnd(160, 340) * p;
+  b.vy = -rnd(120, 300) * p;
   b.key = null;
   b.st = 'air';
 }
@@ -331,15 +359,16 @@ function decide(cat, cur, world) {
   if (cat.play > 0) return startPlayMove(cat, cur, world);
   // Numa sequência de pulos ele emenda um no outro, de janela em janela.
   const spree = cat.spree > 0;
-  if (!spree && r < 0.06) return go(cat, 'loaf', 0.45);
-  if (!spree && r < 0.16) {
+  const e = E(cat);
+  if (!spree && r < e.loaf) return go(cat, 'loaf', 0.45);
+  if (!spree && r < e.loaf + e.play) {
     cat.play = Math.floor(rnd(3, 7));
     return startPlayMove(cat, cur, world);
   }
-  if ((spree || r < 0.78) && cat.climb) {
+  if ((spree || r < e.loaf + e.play + e.jump) && cat.climb) {
     const j = pickJump(cat, cur, world.surfaces, world.bounds);
     if (j) {
-      cat.spree = spree ? cat.spree - 1 : Math.floor(rnd(1, 5));
+      cat.spree = spree ? cat.spree - 1 : Math.floor(rnd(0, e.spree));
       cat.target = j;
       cat.run = spree || Math.abs(j.x - cat.x) > 40 * cat.scale;
       return go(cat, 'rise', spree ? 0.08 : 0.16);
@@ -347,7 +376,7 @@ function decide(cat, cur, world) {
   }
   cat.spree = 0;
   cat.target = { x: randomSpot(cat, cur) };
-  cat.run = chance(0.25);
+  cat.run = chance(e.run);
   go(cat, 'rise', 0.16);
 }
 
@@ -536,7 +565,7 @@ export function step(cat, dt, world) {
       if (b && !b.hold) {
         // Fica de olho na bolinha.
         if (Math.abs(b.x - cat.x) > 2 * S) cat.face = b.x > cat.x ? 1 : -1;
-        if (b.key && !ballOn(b, cur) && cat.t > 0.35) {
+        if (b.key && !ballOn(b, cur) && cat.t > E(cat).react) {
           decide(cat, cur, world);
           break;
         }
@@ -575,7 +604,7 @@ export function step(cat, dt, world) {
       const tx = clamp(tgt.x, cur.x1 + m, cur.x2 - m);
       const dx = tx - cat.x;
       if (Math.abs(dx) > 0.5) cat.face = dx > 0 ? 1 : -1;
-      const sp = (cat.run ? TUNING.runSpeed : TUNING.walkSpeed) * S;
+      const sp = (cat.run ? TUNING.runSpeed : TUNING.walkSpeed) * S * E(cat).speed;
       const mv = Math.min(Math.abs(dx), sp * dt);
       cat.x += Math.sign(dx) * mv;
       cat.dist += mv / S;
@@ -597,14 +626,14 @@ export function step(cat, dt, world) {
           go(cat, 'crouch', rnd(0.3, 0.55));
         } else {
           cat.target = null;
-          go(cat, cat.run ? 'stop' : 'sit', cat.run ? 0.22 : rnd(1, 3.5));
+          go(cat, cat.run ? 'stop' : 'sit', cat.run ? 0.22 : rnd(...E(cat).sit));
         }
       }
       break;
     }
     case 'stop':
       cat.frame = cat.t < 0.1 ? 'run4' : 'rise';
-      if (cat.t > cat.dur) go(cat, 'sit', rnd(1, 3.5));
+      if (cat.t > cat.dur) go(cat, 'sit', rnd(...E(cat).sit));
       break;
     case 'crouch':
       // Rebola o bumbum antes de pular.
@@ -625,7 +654,7 @@ export function step(cat, dt, world) {
       if (cat.t > cat.dur) {
         if (world.ball && world.ball.key && !world.ball.hold) go(cat, 'sit', 0.2);
         else if (cat.play > 0) startPlayMove(cat, cur, world);
-        else go(cat, 'sit', cat.spree > 0 ? rnd(0.25, 0.8) : rnd(1, 3));
+        else go(cat, 'sit', cat.spree > 0 ? rnd(0.25, 0.8) : rnd(...E(cat).sit));
       }
       break;
     case 'loaf':
@@ -641,7 +670,7 @@ export function step(cat, dt, world) {
         break;
       }
       cat.frame = 'loaf';
-      if (cat.t > cat.dur) go(cat, 'sleep', rnd(12, 30));
+      if (cat.t > cat.dur) go(cat, 'sleep', rnd(...E(cat).sleep));
       break;
     case 'wake':
       cat.frame = 'loaf';
