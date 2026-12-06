@@ -97,6 +97,15 @@ dormir. Com mais de um monitor, ele passa de um para o outro.
   em cima de uma janela (e às vezes deitado) o rabo pende e dá uma voltinha
   na frente da borda dela. Já tem desenhos dele comendo e bebendo na
   vasilha, ainda sem uso.
+- Versão nativa, jogar o gato: pegou e jogou longe, ele volta correndo para
+  onde estava (dá para ficar jogando e ele voltando, como gato na cama).
+  Colocado com calma em outro lugar, ele fica lá.
+- Versão nativa, **Adicionar prateleira** (menu da bandeja ou do gato): nasce
+  uma prateleira no meio do monitor do mouse, numa altura que ele alcança do
+  chão; as próximas viram degraus acima da mais alta. Arraste para onde
+  quiser: ela fica na frente de tudo, lembra a posição e vira lugar alto para
+  ele (pula de uma para outra, dorme e leva a bolinha lá). Botão direito na
+  prateleira tira ela.
 - **Travar neste monitor** (com mais de um monitor): ele fica só no monitor
   onde está. Se você arrastar ele para o outro, a trava vai junto. Solto, ele
   passeia pelos dois, mas prefere o monitor onde está o mouse.
