@@ -33,20 +33,27 @@ export const ENERGY = [
   null,
   // 1 Preguiçoso: passeia devagar de um lado para o outro e dorme muito. Com
   // a bolinha, vai andando até ela e quase sempre se deita junto.
-  { label: 'Preguiçoso', hunt: 0, wall: 0, speed: 0.7, run: 0, loaf: 0.4, play: 0.02, jump: 0.06, spree: 1, climb: 0,
-    sit: [5, 12], sleep: [45, 100], react: 2.5, chaseRun: false, bat: 0.2, batPower: 0.35, nap: 0.7 },
+  { label: 'Preguiçoso', speed: 0.7, run: 0, rest: 0.25, play: 0.02, jump: 0.06, spree: 1, climb: 0, wall: 0,
+    sit: [5, 12], awake: 120, sleepFull: 150, react: 2.5, chaseRun: false, hunt: false,
+    bat: 0.2, batPower: 0.35, nap: 0.7 },
   // 2 Calmo: anda bastante, sobe numa janela de vez em quando.
-  { label: 'Calmo', hunt: 0, wall: 0, speed: 0.85, run: 0.08, loaf: 0.22, play: 0.05, jump: 0.22, spree: 1, climb: 0.3,
-    sit: [3, 8], sleep: [30, 60], react: 1.5, chaseRun: false, bat: 0.35, batPower: 0.55, nap: 0.4 },
-  // 3 Normal: um gato comum, metade do tempo passeando, metade explorando.
-  { label: 'Normal', hunt: 0.9, wall: 0, speed: 1, run: 0.2, loaf: 0.12, play: 0.1, jump: 0.45, spree: 2, climb: 1,
-    sit: [1.5, 5], sleep: [15, 40], react: 0.8, chaseRun: true, bat: 0.5, batPower: 0.8, nap: 0.15 },
-  // 4 Brincalhão: pula bastante e emenda uns pulos.
-  { label: 'Brincalhão', hunt: 1.1, wall: 1.5, speed: 1, run: 0.35, loaf: 0.08, play: 0.14, jump: 0.62, spree: 3, climb: 1.2,
-    sit: [1, 3.5], sleep: [12, 30], react: 0.5, chaseRun: true, bat: 0.6, batPower: 1, nap: 0.05 },
-  // 5 Elétrico: pula de janela em janela sem parar e joga a bolinha longe.
-  { label: 'Elétrico', hunt: 1.3, wall: 3, speed: 1.15, run: 0.5, loaf: 0.04, play: 0.16, jump: 0.8, spree: 5, climb: 1.5,
-    sit: [0.6, 2.5], sleep: [10, 20], react: 0.35, chaseRun: true, bat: 0.8, batPower: 1.25, nap: 0 },
+  { label: 'Calmo', speed: 0.85, run: 0.08, rest: 0.15, play: 0.05, jump: 0.22, spree: 1, climb: 0.3, wall: 0,
+    sit: [3, 8], awake: 200, sleepFull: 100, react: 1.5, chaseRun: false, hunt: false,
+    bat: 0.35, batPower: 0.55, nap: 0.4 },
+  // 3 Normal: um gato comum, metade do tempo passeando, metade explorando. Caça
+  // a bolinha.
+  { label: 'Normal', speed: 1, run: 0.2, rest: 0.07, play: 0.1, jump: 0.45, spree: 2, climb: 1, wall: 0,
+    sit: [1.5, 5], awake: 360, sleepFull: 60, react: 0.8, chaseRun: true, hunt: true,
+    bat: 0.5, batPower: 0.8, nap: 0.1 },
+  // 4 Brincalhão: pula bastante, emenda uns pulos e sobe pelas paredes.
+  { label: 'Brincalhão', speed: 1, run: 0.35, rest: 0.04, play: 0.14, jump: 0.7, spree: 3, climb: 1.4, wall: 4,
+    sit: [1, 3.5], awake: 540, sleepFull: 40, react: 0.5, chaseRun: true, hunt: true,
+    bat: 0.6, batPower: 1, nap: 0.03 },
+  // 5 Elétrico: pula de janela em janela sem parar, vive subindo pelas paredes
+  // e joga a bolinha longe. Também dorme, mas pouco e raramente.
+  { label: 'Elétrico', speed: 1.15, run: 0.5, rest: 0.02, play: 0.14, jump: 0.85, spree: 5, climb: 1.8, wall: 8,
+    sit: [0.6, 2.5], awake: 900, sleepFull: 25, react: 0.35, chaseRun: true, hunt: true,
+    bat: 0.8, batPower: 1.25, nap: 0 },
 ];
 const E = (cat) => ENERGY[Math.round(clamp(cat.energy ?? 5, 1, 5))];
 
@@ -78,6 +85,9 @@ export function createCat({ x, y, scale = 4 }) {
     climb: true,
     wall: null, // escalando: { key, side, clingAt? }
     energy: 5, // 1 (preguiçoso) a 5 (elétrico)
+    tired: Math.random() * 0.5, // 0 descansado, 1 caindo de sono
+    toSleep: false,
+    sleepFrom: 0,
   };
 }
 
@@ -239,7 +249,8 @@ function climbStep(cat, dt, world) {
     cat.wall = null;
     if (w.screen) {
       // No alto do monitor: vira de ponta-cabeça e sai andando pelo teto.
-      cat.ceil = { screen: w.screen.id, x: rnd(w.screen.x1 + 20 * S, w.screen.x2 - 20 * S), laps: Math.floor(rnd(1, 4)) };
+      // Anda um trecho pelo teto (às vezes vai e volta) e se solta.
+      cat.ceil = { screen: w.screen.id, x: w.x - side * rnd(60, 160) * S, laps: Math.floor(rnd(1, 3)) };
       cat.y = w.screen.top;
       cat.x = w.x;
       cat.face = -side;
@@ -273,7 +284,7 @@ function ceilingStep(cat, dt, world) {
   if (Math.abs(tx - cat.x) < 0.5) {
     c.laps -= 1;
     if (c.laps > 0) {
-      c.x = rnd(sc.x1 + 20 * S, sc.x2 - 20 * S);
+      c.x = cat.x + (chance(0.5) ? 1 : -1) * rnd(40, 120) * S;
     } else {
       // Se solta e cai de pé no que tiver embaixo.
       cat.ceil = null;
@@ -376,35 +387,46 @@ function chaseBall(cat, cur, world) {
   cat.play = 0;
   if (ballOn(b, cur)) {
     const dx = b.x - cat.x;
-    const near = (e.hunt ? 16 : 11) * S;
-    if (Math.abs(dx) < near) {
-      cat.face = dx >= 0 ? 1 : -1;
-      if (chance(e.nap)) return go(cat, 'loaf', 0.45); // se aninha junto da bolinha
-      // Caçando (nível 3 pra cima): pula em cima dela, pula para o outro
-      // lado, dá tapa... e repete.
-      const r = Math.random() * (e.bat + 2 * e.hunt + 0.3);
-      if (r < e.bat) {
-        cat.target = { x: cat.x, pounce: true, bat: true };
-        return go(cat, 'crouch', rnd(0.25, 0.6));
-      }
-      const m = TUNING.edgeMargin * S;
-      if (r < e.bat + e.hunt) {
-        cat.target = { hopTo: clamp(b.x, cur.x1 + m, cur.x2 - m), arc: rnd(6, 11) * S };
-        return go(cat, 'crouch', rnd(0.3, 0.7));
-      }
-      if (r < e.bat + 2 * e.hunt) {
-        const side = dx >= 0 ? 1 : -1;
-        const over = clamp(b.x + side * rnd(10, 16) * S, cur.x1 + m, cur.x2 - m);
-        if (Math.abs(over - b.x) > 5 * S) {
-          cat.target = { hopTo: over, arc: rnd(8, 14) * S };
-          return go(cat, 'crouch', rnd(0.2, 0.45));
+    const dir = Math.sign(dx) || cat.face;
+    const dist = Math.abs(dx);
+    const m = TUNING.edgeMargin * S;
+    if (!e.hunt) {
+      // Níveis 1 e 2: vai até ela com calma, dá um tapinha ou se deita junto.
+      if (dist < 11 * S) {
+        cat.face = dir;
+        if (chance(e.nap)) return lieDown(cat, cat.tired > 0.3);
+        if (chance(e.bat)) {
+          cat.target = { x: cat.x, bat: true, soft: true };
+          return go(cat, 'crouch', rnd(0.3, 0.6));
         }
+        return go(cat, 'sit', rnd(1.5, 4));
       }
-      return go(cat, 'sit', e.hunt ? rnd(0.2, 0.6) : rnd(0.4, 1.2) / e.speed + (1 - e.bat) * 2);
+      cat.target = { x: b.x - dir * 8 * S, ball: true };
+      cat.run = false;
+      return go(cat, 'rise', 0.1);
     }
-    cat.target = { x: b.x - Math.sign(dx) * 8 * S, ball: true };
-    cat.run = e.chaseRun;
-    return go(cat, 'rise', 0.08);
+    // Nível 3 pra cima: caça de verdade. Chega a uma distância de bote,
+    // espreita rebolando, salta por cima da bolinha (ou em cima dela, para
+    // prender), vira e dá um tapa de volta. E repete, de um lado para o outro.
+    if (dist > 30 * S) {
+      cat.target = { x: b.x - dir * 22 * S, ball: true };
+      cat.run = true;
+      return go(cat, 'rise', 0.08);
+    }
+    cat.face = dir;
+    if (dist > 12 * S) {
+      const over = b.x + dir * rnd(10, 16) * S;
+      if (over > cur.x1 + m && over < cur.x2 - m && chance(0.7)) {
+        cat.target = { hopTo: over, arc: rnd(12, 18) * S };
+      } else {
+        cat.target = { hopTo: b.x, arc: rnd(7, 11) * S, trap: true };
+      }
+      return go(cat, 'crouch', rnd(0.6, 1.3) / e.speed);
+    }
+    // Pertinho: tapa. Nos níveis mais altos, às vezes um tapa forte com bote.
+    const strong = chance((e.batPower - 0.8) * 0.6);
+    cat.target = strong ? { x: cat.x, pounce: true, bat: true } : { x: cat.x, bat: true, soft: true };
+    return go(cat, 'crouch', rnd(0.15, 0.35));
   }
   if (routeTo(cat, cur, world, b)) return;
   cat.face = b.x >= cat.x ? 1 : -1;
@@ -447,14 +469,22 @@ function routeTo(cat, cur, world, goal) {
   return false;
 }
 
-/** Tapa na bolinha: ela sai rolando/voando para o lado que ele olha. */
-function batBall(cat, b) {
+/** Tapa na bolinha: ela sai rolando (ou voando, se for forte) para o lado que ele olha. */
+function batBall(cat, b, soft = false) {
   if (!b || b.hold || Math.abs(b.x - cat.x) > 16 * cat.scale) return;
   const p = E(cat).batPower;
-  b.vx = cat.face * rnd(160, 340) * p;
-  b.vy = -rnd(120, 300) * p;
+  b.vx = cat.face * (soft ? rnd(140, 260) : rnd(160, 340)) * p;
+  b.vy = -(soft ? rnd(20, 90) : rnd(120, 300)) * p;
   b.key = null;
   b.st = 'air';
+}
+
+/** Deita (enroladinho). Com sono, dorme em seguida; sem sono, só descansa. */
+function lieDown(cat, sleepy) {
+  cat.toSleep = sleepy;
+  cat.target = null;
+  cat.spree = 0;
+  go(cat, 'loaf', sleepy ? rnd(0.6, 2) : rnd(4, 15));
 }
 
 function decide(cat, cur, world) {
@@ -468,18 +498,24 @@ function decide(cat, cur, world) {
   // Numa sequência de pulos ele emenda um no outro, de janela em janela.
   const spree = cat.spree > 0;
   const e = E(cat);
-  if (!spree && r < e.loaf) return go(cat, 'loaf', 0.45);
-  if (!spree && r < e.loaf + e.play) {
+  // Sono: quanto mais cansado, maior a chance de deitar para dormir. Cansado
+  // demais, dorme de qualquer jeito.
+  if (!spree && (cat.tired >= 1 || (cat.tired > 0.55 && chance((cat.tired - 0.55) * 0.8)))) return lieDown(cat, true);
+  // Às vezes só deita um pouco para descansar, sem dormir.
+  if (!spree && chance(e.rest)) return lieDown(cat, false);
+  if (!spree && r < e.play) {
     cat.play = Math.floor(rnd(3, 7));
     return startPlayMove(cat, cur, world);
   }
   // Solto, ele prefere ficar no monitor onde está o mouse.
   const h = world.home;
-  if (!spree && h && (cat.x < h.x1 || cat.x > h.x2) && chance(0.6)) {
+  if (!spree && h && (cat.x < h.x1 || cat.x > h.x2) && chance(0.85)) {
     if (routeTo(cat, cur, world, { key: h.key, x: (h.x1 + h.x2) / 2, y: h.y })) return;
   }
-  if ((spree || r < e.loaf + e.play + e.jump) && cat.climb) {
-    const j = pickJump(cat, cur, world.surfaces, world.bounds, world.screens);
+  if ((spree || r < e.play + e.jump) && cat.climb) {
+    let j = pickJump(cat, cur, world.surfaces, world.bounds, world.screens);
+    // No monitor do mouse, não pula para fora dele.
+    if (j && h && cat.x >= h.x1 && cat.x <= h.x2 && (j.land.x < h.x1 || j.land.x > h.x2)) j = null;
     if (j) {
       cat.spree = spree ? cat.spree - 1 : Math.floor(rnd(0, e.spree));
       cat.target = j;
@@ -558,8 +594,8 @@ export function command(cat, what) {
     go(cat, 'sit', 0);
   } else if (what === 'sleep') {
     cat.play = 0;
-    cat.target = null;
-    go(cat, 'loaf', 0.45);
+    cat.tired = Math.max(cat.tired, 0.8);
+    lieDown(cat, true);
   }
 }
 
@@ -571,6 +607,11 @@ export function step(cat, dt, world) {
   const S = cat.scale;
   const g = TUNING.gravity * S;
   cat.t += dt;
+  if (cat.st !== 'sleep' && cat.st !== 'loaf') {
+    // Acordado, vai cansando; correndo, pulando e escalando cansa mais.
+    const busy = cat.run || ['air', 'climb', 'ceiling', 'crouch'].includes(cat.st) ? 1.6 : 1;
+    cat.tired = Math.min(1.2, cat.tired + (busy * dt) / E(cat).awake);
+  }
 
   if (cat.st === 'held') {
     const h = cat.hold;
@@ -631,13 +672,16 @@ export function step(cat, dt, world) {
       if (land) {
         cat.wall = null;
         const b = world.ball;
-        if (b && !b.hold && b.key === land.key && Math.abs(b.x - cat.x) < 5 * cat.scale) {
-          // Caiu em cima da bolinha: ela escapa rolando.
-          b.vx = (b.x >= cat.x ? 1 : -1) * rnd(40, 140) * E(cat).batPower;
-          b.vy = -rnd(60, 160) * E(cat).batPower;
-          b.key = null;
-          b.st = 'air';
+        if (b && !b.hold && b.key === land.key && Math.abs(b.x - cat.x) < 6 * cat.scale) {
+          if (cat.trap) {
+            // Bote certeiro: prende a bolinha com as patas.
+            b.vx = 0;
+          } else {
+            // Caiu de mau jeito em cima dela: ela escapa rolando.
+            b.vx = (b.x >= cat.x ? 1 : -1) * rnd(40, 120) * E(cat).batPower;
+          }
         }
+        cat.trap = false;
         cat.y = land.y;
         cat.surfKey = land.key;
         cat.surfX1 = land.ox ?? land.x1;
@@ -772,9 +816,13 @@ export function step(cat, dt, world) {
         if (tgt && tgt.hopTo !== undefined) {
           launch(cat, tgt.hopTo, cur.y, tgt.arc);
           cat.pouncing = true;
+          cat.trap = Boolean(tgt.trap);
         } else if (tgt && tgt.climb) startClimb(cat, tgt.climb, world);
         else if (tgt && tgt.jump) launch(cat, tgt.jump.x, tgt.jump.y, tgt.jump.arc);
-        else {
+        else if (tgt && tgt.soft) {
+          batBall(cat, world.ball, true);
+          go(cat, 'swat', 0.28);
+        } else {
           if (tgt && tgt.bat) batBall(cat, world.ball);
           pounce(cat, cur);
         }
@@ -797,11 +845,24 @@ export function step(cat, dt, world) {
       }
       if (cat.st === 'sleep') {
         cat.frame = Math.floor(cat.t * 0.9) % 2 ? 'sleep2' : 'sleep1';
+        // Dormindo, o cansaço vai embora até acordar descansado.
+        cat.tired = Math.max(0, cat.tired - (cat.sleepFrom / Math.max(cat.dur, 1)) * dt);
         if (cat.t > cat.dur) go(cat, 'wake', 0.4);
         break;
       }
       cat.frame = 'loaf';
-      if (cat.t > cat.dur) go(cat, 'sleep', rnd(...E(cat).sleep));
+      if (cat.t > cat.dur) {
+        if (cat.toSleep || cat.tired > 0.6) {
+          const e = E(cat);
+          cat.sleepFrom = Math.max(cat.tired, 0.3);
+          go(cat, 'sleep', e.sleepFull * cat.sleepFrom * rnd(0.7, 1.3));
+        } else go(cat, 'stretch', 1);
+      }
+      break;
+    case 'swat':
+      // Tapa rápido com a pata da frente.
+      cat.frame = 'stretch';
+      if (cat.t > cat.dur) go(cat, 'sit', 0.15);
       break;
     case 'wake':
       cat.frame = 'loaf';
