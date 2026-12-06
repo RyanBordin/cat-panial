@@ -224,6 +224,7 @@ casa ele não sai sozinho.
 - **Guardar em casa:** arraste o gato do PC e solte em cima da casinha.
 - **Abrir o exe de novo** reabre a casinha (não abre um segundo gato).
 - **Só o gato simples dentro de casa** (na pelagem escolhida), com movimento rápido de roguelike: acelera e para quase na hora e vira sem atraso. As animações de andar (pulinho), correr e deitar para dormir são os quadros `r_*` de `native/src/frames.rs`.
+- **Bolinha no quarto:** menu "Pôr a bolinha na casinha"; com ela lá, clicar no chão (sem estar controlando) larga a bolinha ali. Sozinho, o gato fica com vontade de brincar com o tempo (e quando ela passa rolando), corre atrás, dá tapas, e cansado às vezes leva a bolinha na boca até a caminha e dorme. Controlando, encostar empurra a bolinha e a espada e a flecha rebatem.
 - **Setas no canto (vida):** as 4 teclas das setas (só os quadrados, sem desenho de seta) ficam no canto de baixo à esquerda, transparentes. Cada uma acende quando o gato anda para aquele lado e é uma vida (4 no total): a que se perde no dano fica apagada. No exe de teste, H tira uma vida e J devolve.
 - **Origem dos quadros da casinha:** os `r_*` foram tirados da folha de sprites de um jogo gratuito do itch.io (s_cat, s_cat_run e s_cat_sleep) que o Ryan indicou como livre. **Antes da Steam:** guardar aqui o link da página e o texto da licença; se a licença não permitir uso comercial, trocar por quadros próprios.
 - **Controlar o gato:** botão "Controlar o gato" no alto da casinha (ou Tab;

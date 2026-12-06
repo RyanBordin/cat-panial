@@ -346,7 +346,7 @@ fn rolada_e_rapida_e_invencivel_no_comeco() {
 fn armas_ficam_no_lugar_do_gato_dos_dois_lados() {
     let pal = [0xf08a2cu32; 3];
     let look = casa::Look {
-        table: cat_panial::layout::Table::simple(),
+        table: prismo::layout::Table::simple(),
         pal: &pal,
         scale: 2,
     };
@@ -552,7 +552,7 @@ fn golpes() {
     let Some(h0) = House::new() else { return };
     let pal = [0xf08a2cu32; 3];
     let look = casa::Look {
-        table: cat_panial::layout::Table::simple(),
+        table: prismo::layout::Table::simple(),
         pal: &pal,
         scale: 2,
     };
@@ -658,7 +658,7 @@ fn oito() {
     h.set_manual(true);
     let pal = [0xf08a2cu32; 3];
     let look = casa::Look {
-        table: cat_panial::layout::Table::simple(),
+        table: prismo::layout::Table::simple(),
         pal: &pal,
         scale: 2,
     };
@@ -708,5 +708,157 @@ fn oito() {
             .unwrap();
             n += 1;
         }
+    }
+}
+
+/// Com a bolinha no quarto o gato brinca sozinho: vai atrás, dá tapas e a
+/// bolinha rola; cansado, para de brincar.
+#[test]
+fn brinca_sozinho_com_a_bolinha_no_quarto() {
+    let Some(mut h) = House::new() else { return };
+    let (w, hh) = (h.room.data.w as f64, h.room.data.h as f64);
+    h.drop_ball(w * 0.5, hh * 0.7);
+    let mut hits = 0;
+    let mut was = 0.0;
+    let mut rolled = 0.0;
+    let (mut px, mut py) = (h.ball.as_ref().unwrap().x, h.ball.as_ref().unwrap().y);
+    for _ in 0..(60 * 20) {
+        h.step(0.05, &casa::Input::default());
+        let b = h.ball.as_ref().unwrap();
+        if b.speed() > was + 40.0 {
+            hits += 1;
+        }
+        was = b.speed();
+        rolled += (b.x - px).hypot(b.y - py);
+        px = b.x;
+        py = b.y;
+        assert!(
+            b.carried || b.x > 0.0 && b.x < w && b.y > 0.0 && b.y <= hh,
+            "bolinha fora do quarto: {} {} carried={:?} cat={} {}",
+            b.x,
+            b.y,
+            b.carried,
+            h.cat.x,
+            h.cat.y
+        );
+    }
+    assert!(hits >= 3, "só {hits} tapas em 60 s");
+    assert!(rolled > 100.0, "a bolinha quase não rolou: {rolled}");
+}
+
+/// Prévia: o gato sozinho com a bolinha no quarto (CASA_BOLINHA=pasta).
+#[test]
+#[ignore]
+fn bolinha() {
+    let Ok(dir) = std::env::var("CASA_BOLINHA") else {
+        return;
+    };
+    let Some(mut h) = House::new() else { return };
+    let (w, hh) = (h.room.data.w, h.room.data.h);
+    h.needs.play = 0.9;
+    h.drop_ball(w as f64 * 0.5, hh as f64 * 0.7);
+    let pal = [0xf08a2cu32; 3];
+    let look = casa::Look {
+        table: prismo::layout::Table::simple(),
+        pal: &pal,
+        scale: 2,
+    };
+    let mut buf = Vec::new();
+    let mut hits = 0;
+    let mut was = 0.0;
+    for n in 0..(30 * 40) {
+        if n == 30 * 22 {
+            h.drop_ball(w as f64 * 0.2, hh as f64 * 0.8);
+        }
+        h.step(1.0 / 30.0, &casa::Input::default());
+        let s = h.ball.as_ref().unwrap().speed();
+        if s > was + 40.0 {
+            hits += 1;
+        }
+        was = s;
+        if n % 2 == 0 {
+            casa::render(&h.room, Some(&h.cat), &look, &mut buf);
+            casa::render_fx(&h, &mut buf);
+            let mut s = format!("P6 {w} {hh} 255\n").into_bytes();
+            for p in &buf {
+                s.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
+            }
+            std::fs::write(format!("{dir}/f{:04}.ppm", n / 2), s).unwrap();
+        }
+    }
+    eprintln!(
+        "tapas: {hits}, vontade no fim: {:.2}, carregando: {}",
+        h.needs.play,
+        h.ball.as_ref().unwrap().carried
+    );
+}
+
+/// O humor decide no quarto: carente e com o mouse na janela ele vem pra
+/// perto; com sono vai dormir na caminha; carinho acorda e passa a carência.
+#[test]
+fn humor_no_quarto() {
+    let Some(mut h) = House::new() else { return };
+    let (w, hh) = (h.room.data.w as f64, h.room.data.h as f64);
+    // Carente, com o mouse parado num canto: em pouco tempo está perto.
+    h.needs.attention = 1.0;
+    h.needs.curiosity = 0.0;
+    h.needs.groom = 0.0;
+    h.needs.play = 0.0;
+    let m = (w * 0.8, hh * 0.75);
+    h.mouse = Some(m);
+    let mut closest: f64 = 1e9;
+    for _ in 0..(90 * 20) {
+        h.mouse = Some(m);
+        h.step(0.05, &casa::Input::default());
+        closest = closest.min((h.cat.x - m.0).hypot(h.cat.y - m.1));
+    }
+    assert!(
+        closest < 30.0,
+        "não veio pra perto do mouse ({closest:.0} px) act={:?} path={} trans={} left={:.1} pos={:.0},{:.0} chase={}",
+        h.cat.act, h.cat.path.len(), h.cat.trans.len(), h.cat.left, h.cat.x, h.cat.y, h.chase
+    );
+    // Carinho: acorda, senta e mostra o coração.
+    h.cat.path.clear();
+    h.cat.trans.clear();
+    h.cat.act = casa::Act::Sleep;
+    h.pet();
+    assert!(h.heart > 0.0);
+    assert!(h.needs.attention < 0.6);
+    for _ in 0..20 {
+        h.step(0.05, &casa::Input::default());
+    }
+    assert_ne!(h.cat.act, casa::Act::Sleep);
+    // Muito tempo acordado: vai dormir na caminha.
+    h.mouse = None;
+    let mut slept = false;
+    for _ in 0..(60 * 20 * 6) {
+        h.step(0.05, &casa::Input::default());
+        if h.cat.act == casa::Act::Sleep && h.cat.to_bed {
+            slept = true;
+            break;
+        }
+    }
+    assert!(slept, "não foi dormir na caminha act={:?} path={} trans={} left={:.1} pos={:.0},{:.0} chase={} bed={}",
+        h.cat.act, h.cat.path.len(), h.cat.trans.len(), h.cat.left, h.cat.x, h.cat.y, h.chase, h.cat.to_bed);
+}
+
+/// O quarto já começa com uma bolinha; a bolinha jogada do PC cai dentro do
+/// quarto, rola e dá pra pegar de novo com o mouse.
+#[test]
+fn bolinha_entra_e_sai_do_quarto() {
+    let Some(mut h) = House::new() else { return };
+    let (w, hh) = (h.room.data.w as f64, h.room.data.h as f64);
+    assert!(h.ball.is_some(), "o quarto começa sem bolinha");
+    h.take_ball();
+    h.throw_ball_in(-30.0, hh * 0.5, 200.0, 50.0);
+    for _ in 0..40 {
+        h.step(0.05, &casa::Input::default());
+    }
+    let b = h.ball.as_ref().unwrap();
+    assert!(b.x > 0.0 && b.x < w && b.y > 0.0 && b.y <= hh);
+    let (bx, by) = (b.x, b.y - b.z - 2.5);
+    if !b.carried {
+        assert!(h.ball_at(bx, by));
+        assert!(!h.ball_at(bx + 20.0, by));
     }
 }

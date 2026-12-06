@@ -264,6 +264,38 @@ impl Room {
             })
     }
 
+    /// Onde a bolinha não entra: parede ou qualquer parte de um móvel (assim
+    /// ela nunca fica atrás ou em cima dele).
+    pub fn blocks_ball(&self, x: f64, y: f64) -> bool {
+        let (x, y) = (x.round() as i32, y.round() as i32);
+        self.solid_tile(x, y)
+            || self.objs.iter().any(|o| {
+                let d = o.data;
+                o.foot.is_some() && x >= d.x && x < d.x + d.w && y >= d.y && y < d.y + d.h + 2
+            })
+    }
+
+    /// O ponto livre para a bolinha mais perto de (x, y).
+    pub fn free_for_ball(&self, x: f64, y: f64) -> (f64, f64) {
+        for r in 0..40 {
+            let r = r as f64 * 2.0;
+            let n = ((r * 0.8) as i32).max(1) * 4;
+            for k in 0..n {
+                let a = k as f64 / n as f64 * std::f64::consts::TAU;
+                let (px, py) = (x + r * a.cos(), y + r * a.sin());
+                let ok = (6.0..self.data.w as f64 - 6.0).contains(&px)
+                    && (6.0..self.data.h as f64 - 3.0).contains(&py)
+                    && [(0.0, 0.0), (3.5, 0.0), (-3.5, 0.0), (0.0, 3.5), (0.0, -3.5)]
+                        .iter()
+                        .all(|d| !self.blocks_ball(px + d.0, py + d.1));
+                if ok {
+                    return (px, py);
+                }
+            }
+        }
+        (x, y)
+    }
+
     pub fn open_at(&self, x: i32, y: i32) -> bool {
         const HALF: i32 = 5;
         if x < HALF + 1 || x >= self.data.w - HALF - 1 || y >= self.data.h - 1 {
@@ -472,6 +504,9 @@ pub struct Cat {
     pub clock: f64,
     /// Indo para a caminha (para deitar em cima dela no fim).
     pub to_bed: bool,
+    /// Tempo andando sem chegar mais perto do ponto (preso num canto).
+    stuck: f64,
+    stuck_d: f64,
     /// Andando neste quadro, e correndo.
     pub moving: bool,
     pub running: bool,
@@ -639,6 +674,8 @@ impl Cat {
             left: 1.5,
             clock: 0.0,
             to_bed: false,
+            stuck: 0.0,
+            stuck_d: 1e9,
             moving: false,
             running: false,
             still: 0.0,
@@ -830,6 +867,22 @@ impl Cat {
             .windows(2)
             .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
             .sum::<f64>();
+        // Preso (encostado num móvel ou na parede): desiste e fica onde está.
+        if rest < self.stuck_d - 0.5 {
+            self.stuck_d = rest;
+            self.stuck = 0.0;
+        } else {
+            self.stuck += dt;
+            if self.stuck > 1.2 {
+                self.path.clear();
+                self.vx = 0.0;
+                self.vy = 0.0;
+                self.moving = false;
+                self.stuck = 0.0;
+                self.stuck_d = 1e9;
+                return true;
+            }
+        }
         let cap = (2.0 * BRAKE * 0.5 * rest).sqrt().max(10.0);
         let speed = top.min(cap);
         self.drive(room, dx / d, dy / d, speed, dt);
@@ -840,6 +893,8 @@ impl Cat {
         match room.path(self.x, self.y, goal) {
             Some(p) if !p.is_empty() => {
                 self.path = p;
+                self.stuck = 0.0;
+                self.stuck_d = 1e9;
                 self.then = then;
                 true
             }
@@ -1425,10 +1480,106 @@ pub struct House {
     pub hud: Hud,
     /// Flechas voando ou cravadas.
     pub arrows: Vec<Arrow>,
+    /// A bolinha do quarto (se o dono pôs uma).
+    pub ball: Option<RoomBall>,
+    /// Barrinhas de humor do gato no quarto (as mesmas do gato da tela):
+    /// brincar, curiosidade, carência e se limpar.
+    pub needs: crate::mind::Needs,
+    /// Nível de energia (1 a 5), o mesmo do gato da tela.
+    pub energy: u8,
+    /// Dono vendo vídeo/filme (o gato fica mais quieto).
+    pub quiet: bool,
+    /// O mouse dentro do quarto (no mapa), e quanto andou neste quadro.
+    pub mouse: Option<(f64, f64)>,
+    mouse_prev: Option<(f64, f64)>,
+    mouse_speed: f64,
+    /// Coraçãozinho em cima da cabeça depois de um carinho (segundos).
+    pub heart: f64,
+    /// Tempo acordado (dá sono) e pausa entre botes no ponteiro.
+    awake_for: f64,
+    pounce_cool: f64,
+    /// Indo atrás da bolinha; tempo até refazer o caminho.
+    pub chase: bool,
+    replan: f64,
+}
+
+/// A bolinha no chão do quarto: posição no chão, altura (quando quica) e
+/// velocidade. `carried`: na boca do gato.
+#[derive(Clone, Debug)]
+pub struct RoomBall {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub vx: f64,
+    pub vy: f64,
+    pub vz: f64,
+    pub carried: bool,
+}
+
+impl RoomBall {
+    pub fn speed(&self) -> f64 {
+        self.vx.hypot(self.vy)
+    }
+
+    /// Rola, perde velocidade, quica no chão e bate nas paredes e móveis.
+    fn step(&mut self, room: &Room, dt: f64) {
+        if self.carried {
+            return;
+        }
+        if self.z > 0.0 || self.vz > 0.0 {
+            self.vz -= 420.0 * dt;
+            self.z += self.vz * dt;
+            if self.z <= 0.0 {
+                self.z = 0.0;
+                self.vz = if self.vz < -40.0 {
+                    -self.vz * 0.45
+                } else {
+                    0.0
+                };
+            }
+        }
+        let k = (-1.4 * dt).exp();
+        self.vx *= k;
+        self.vy *= k;
+        if self.speed() < 3.0 {
+            self.vx = 0.0;
+            self.vy = 0.0;
+        }
+        let r = 3.0;
+        let nx = self.x + self.vx * dt;
+        let side = nx + r * self.vx.signum();
+        if room.blocks_ball(side, self.y) || !(4.0..room.data.w as f64 - 4.0).contains(&nx) {
+            self.vx = -self.vx * 0.6;
+        } else {
+            self.x = nx;
+        }
+        let ny = self.y + self.vy * dt;
+        let side = ny + r * self.vy.signum();
+        if room.blocks_ball(self.x, side) || !(4.0..room.data.h as f64 - 2.0).contains(&ny) {
+            self.vy = -self.vy * 0.6;
+        } else {
+            self.y = ny;
+        }
+    }
 }
 
 impl House {
+    /// A casinha com a bolinha dela: o quarto do Prismo sempre tem uma.
     pub fn new() -> Option<House> {
+        let mut h = Self::build()?;
+        let (w, hh) = (h.room.data.w as f64, h.room.data.h as f64);
+        let play = h.needs.play;
+        h.drop_ball(w * 0.35, hh * 0.75);
+        if let Some(b) = h.ball.as_mut() {
+            b.z = 0.0;
+            b.vx = 0.0;
+            b.vy = 0.0;
+        }
+        h.needs.play = play;
+        Some(h)
+    }
+
+    fn build() -> Option<House> {
         #[cfg(feature = "mapas-ao-vivo")]
         if let Some((data, w)) = ao_vivo::load("sala") {
             let room = Room::new(data);
@@ -1439,6 +1590,18 @@ impl House {
                 manual: false,
                 hud: Hud::default(),
                 arrows: Vec::new(),
+                ball: None,
+                needs: crate::mind::Needs::new(),
+                energy: 3,
+                quiet: false,
+                mouse: None,
+                mouse_prev: None,
+                mouse_speed: 0.0,
+                heart: 0.0,
+                awake_for: 0.0,
+                pounce_cool: 0.0,
+                chase: false,
+                replan: 0.0,
                 watch: Some(w),
             });
         }
@@ -1451,6 +1614,18 @@ impl House {
             manual: false,
             hud: Hud::default(),
             arrows: Vec::new(),
+            ball: None,
+            needs: crate::mind::Needs::new(),
+            energy: 3,
+            quiet: false,
+            mouse: None,
+            mouse_prev: None,
+            mouse_speed: 0.0,
+            heart: 0.0,
+            awake_for: 0.0,
+            pounce_cool: 0.0,
+            chase: false,
+            replan: 0.0,
             #[cfg(feature = "mapas-ao-vivo")]
             watch: None,
         })
@@ -1510,11 +1685,407 @@ impl House {
                 inp.roll = false;
                 inp.attack = false;
             } else {
+                self.mood(d);
+                self.ball_mind(d);
                 self.cat.step(&self.room, d);
             }
             self.arrows.append(&mut self.cat.shots);
             self.step_arrows(d);
+            self.step_ball(d);
             dt -= d;
+        }
+    }
+
+    /// Põe a bolinha no quarto (ou larga onde o dono clicou): cai do alto e
+    /// quica, e o gato fica com vontade de brincar.
+    pub fn drop_ball(&mut self, x: f64, y: f64) {
+        let (x, y) = self
+            .room
+            .nearest_free(x, y)
+            .map(Room::center)
+            .unwrap_or((self.room.data.w as f64 / 2.0, self.room.data.h as f64 / 2.0));
+        let (x, y) = self.room.free_for_ball(x, y);
+        self.ball = Some(RoomBall {
+            x,
+            y,
+            z: 30.0,
+            vx: rnd_range(-20.0, 20.0),
+            vy: rnd_range(-10.0, 10.0),
+            vz: 0.0,
+            carried: false,
+        });
+        self.needs.play = (self.needs.play + 0.45).min(1.0);
+    }
+
+    /// O dono clicou no gato (sem arrastar): carinho. Ele acorda se
+    /// estiver dormindo, senta, olha para o mouse e mostra um coração; a
+    /// carência passa.
+    pub fn pet(&mut self) {
+        let c = &mut self.cat;
+        crate::mind::Needs::ease(&mut self.needs.attention, 0.6);
+        crate::mind::Needs::bump(&mut self.needs.groom, 0.15);
+        self.heart = 1.6;
+        self.chase = false;
+        if !c.walking() {
+            if c.act == Act::Sleep {
+                c.set_act(Act::Sit);
+            } else if c.act != Act::Sit {
+                c.set_act(Act::Sit);
+            }
+            c.left = rnd_range(3.0, 6.0);
+        }
+        if let Some((mx, _)) = self.mouse {
+            if (mx - c.x).abs() > 2.0 {
+                c.face = (mx - c.x).signum() as i32;
+            }
+        }
+    }
+
+    /// As barrinhas sobem com o tempo; o gato olha para o mouse, às vezes
+    /// dá bote no ponteiro que passa rápido perto dele, e quando acaba o que
+    /// estava fazendo escolhe a próxima coisa pelo humor.
+    fn mood(&mut self, dt: f64) {
+        let c = &self.cat;
+        let sleeping = c.act == Act::Sleep;
+        self.needs
+            .grow(dt, self.energy, sleeping, false, self.quiet);
+        self.heart = (self.heart - dt).max(0.0);
+        self.pounce_cool = (self.pounce_cool - dt).max(0.0);
+        self.awake_for = if sleeping {
+            (self.awake_for - dt * 4.0).max(0.0)
+        } else {
+            self.awake_for + dt
+        };
+        // Velocidade do mouse (pixels do mapa por segundo).
+        self.mouse_speed = match (self.mouse, self.mouse_prev) {
+            (Some(a), Some(b)) => (a.0 - b.0).hypot(a.1 - b.1) / dt.max(1e-3),
+            _ => 0.0,
+        } * 0.3
+            + self.mouse_speed * 0.7;
+        self.mouse_prev = self.mouse;
+        let c = &mut self.cat;
+        // Parado e acordado: olha para o mouse.
+        if let Some((mx, my)) = self.mouse {
+            if !c.walking() && !sleeping && c.trans.is_empty() && (mx - c.x).abs() > 6.0 {
+                c.face = (mx - c.x).signum() as i32;
+            }
+            // Ponteiro passando rápido perto: bote (com vontade de brincar).
+            let near = (mx - c.x).hypot(my - c.y);
+            if !self.chase
+                && !sleeping
+                && self.pounce_cool <= 0.0
+                && near < 45.0
+                && self.mouse_speed > 80.0
+                && self.needs.play > 0.3
+                && c.trans.is_empty()
+            {
+                self.pounce_cool = rnd_range(1.2, 2.5);
+                if let Some(cell) = self.room.nearest_free(mx, my) {
+                    if c.go(&self.room, cell, Act::Idle) {
+                        c.hurry = true;
+                        c.to_bed = false;
+                        c.start_moving(false);
+                        crate::mind::Needs::ease(&mut self.needs.play, 0.05);
+                    }
+                }
+            }
+        }
+        // Acabou o que fazia: o humor decide o próximo (antes do cérebro
+        // simples do gato).
+        if !c.walking() && !self.chase && c.trans.is_empty() && c.left - dt <= 0.0 {
+            if c.to_bed {
+                c.leave_bed(&self.room);
+            }
+            self.decide_mood();
+        }
+    }
+
+    /// Escolhe a próxima coisa pelo humor: dormir (com sono), ir ficar perto
+    /// do dono (carente), explorar (curioso), se limpar, descansar perto dos
+    /// móveis, ou só passear.
+    fn decide_mood(&mut self) {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Do {
+            Sleep,
+            Owner,
+            Explore,
+            Groom,
+            Rest,
+        }
+        let n = self.needs;
+        let sleepy = (self.awake_for / 240.0).min(1.0);
+        let owner = self.mouse.is_some();
+        let pick = crate::mind::weighted(&[
+            (
+                Do::Sleep,
+                (0.08 + 0.6 * sleepy * sleepy + if self.quiet { 0.25 } else { 0.0 })
+                    * if owner { 1.0 - 0.7 * n.attention } else { 1.0 },
+            ),
+            (Do::Owner, if owner { 0.1 + 0.7 * n.attention } else { 0.0 }),
+            (Do::Explore, 0.1 + 0.5 * n.curiosity),
+            (Do::Groom, 0.05 + 0.5 * n.groom),
+            (Do::Rest, 0.2),
+        ]);
+        let room = &self.room;
+        let c = &mut self.cat;
+        c.to_bed = false;
+        c.hurry = false;
+        let planned = match pick {
+            Some(Do::Sleep) => room
+                .bed_spot()
+                .and_then(|(bx, by)| room.nearest_free(bx, by))
+                .map_or(false, |cell| {
+                    let ok = c.go(room, cell, Act::Sleep);
+                    c.to_bed = ok;
+                    ok
+                }),
+            Some(Do::Owner) => {
+                // Vai sentar perto do mouse (sem ficar em cima dele).
+                let (mx, my) = self.mouse.unwrap();
+                let side = if c.x < mx { -14.0 } else { 14.0 };
+                let ok = room
+                    .nearest_free(mx + side, my + 6.0)
+                    .map_or(false, |cell| c.go(room, cell, Act::Sit));
+                if ok {
+                    crate::mind::Needs::ease(&mut self.needs.attention, 0.35);
+                }
+                ok
+            }
+            Some(Do::Explore) => {
+                // Um lugar longe de onde está.
+                let mut best = None;
+                for _ in 0..8 {
+                    if let Some(cell) = room.random_free() {
+                        let (x, y) = Room::center(cell);
+                        let d = (x - c.x).hypot(y - c.y);
+                        if best.map_or(true, |(bd, _)| d > bd) {
+                            best = Some((d, cell));
+                        }
+                    }
+                }
+                let then = if chance(0.5) { Act::Sit } else { Act::Idle };
+                let ok = best.map_or(false, |(_, cell)| c.go(room, cell, then));
+                c.hurry = ok && n.play > 0.5 && chance(0.4);
+                if ok {
+                    crate::mind::Needs::ease(&mut self.needs.curiosity, 0.3);
+                }
+                ok
+            }
+            Some(Do::Groom) => {
+                c.set_act(Act::Groom);
+                c.left = rnd_range(4.0, 8.0);
+                crate::mind::Needs::ease(&mut self.needs.groom, 0.5);
+                return;
+            }
+            Some(Do::Rest) => {
+                let spots = room.spots_near_furniture();
+                let then = if chance(0.5) { Act::Loaf } else { Act::Lie };
+                !spots.is_empty()
+                    && c.go(
+                        room,
+                        spots[(rnd() * spots.len() as f64) as usize % spots.len()],
+                        then,
+                    )
+            }
+            None => room
+                .random_free()
+                .map_or(false, |cell| c.go(room, cell, Act::Idle)),
+        };
+        if planned {
+            c.start_moving(false);
+        } else {
+            c.set_act(if chance(0.5) { Act::Sit } else { Act::Loaf });
+        }
+        c.left = rnd_range(3.0, 7.0);
+    }
+
+    /// Tira a bolinha do quarto.
+    /// A bolinha chegou de fora (jogada do PC para dentro da casinha) no
+    /// ponto (x, y) do mapa, com velocidade em pixels do mapa por segundo.
+    pub fn throw_ball_in(&mut self, x: f64, y: f64, vx: f64, vy: f64) {
+        let (w, hh) = (self.room.data.w as f64, self.room.data.h as f64);
+        let (x, y) = self
+            .room
+            .free_for_ball(x.clamp(2.0, w - 2.0), (y + 4.0).clamp(2.0, hh - 1.0));
+        let lim = 260.0;
+        self.ball = Some(RoomBall {
+            x,
+            y,
+            z: 14.0,
+            vx: vx.clamp(-lim, lim),
+            vy: (vy * 0.6).clamp(-lim, lim),
+            vz: 40.0,
+            carried: false,
+        });
+        self.chase = false;
+        crate::mind::Needs::bump(&mut self.needs.play, 0.3);
+    }
+
+    /// O ponto (x, y) do mapa está em cima da bolinha (para pegar com o
+    /// mouse)? Na boca do gato não vale.
+    pub fn ball_at(&self, x: f64, y: f64) -> bool {
+        self.ball.as_ref().map_or(false, |b| {
+            !b.carried && (x - b.x).hypot(y - (b.y - b.z - 2.5)) < 6.0
+        })
+    }
+
+    pub fn take_ball(&mut self) {
+        self.ball = None;
+        self.chase = false;
+    }
+
+    /// Onde fica a boca do gato no mapa (para carregar a bolinha).
+    fn mouth_point(&self) -> (f64, f64) {
+        let c = &self.cat;
+        let (mx, mz) = c.mouth();
+        (c.x + mx * 0.9, c.y - mz * 0.45)
+    }
+
+    /// Física da bolinha e os toques do gato controlado nela (encostar
+    /// empurra, a espada rebate, a flecha empurra).
+    fn step_ball(&mut self, dt: f64) {
+        let mouth = self.mouth_point();
+        let Some(b) = self.ball.as_mut() else { return };
+        if b.carried {
+            b.x = mouth.0;
+            b.y = self.cat.y + 1.0;
+            b.z = self.cat.y - mouth.1;
+            return;
+        }
+        b.step(&self.room, dt);
+        if self.manual {
+            let c = &self.cat;
+            if let Some((x0, y0, x1, y1)) = c.sword_box() {
+                let (bx, by) = (b.x, b.y - b.z - 3.0);
+                if bx >= x0 && bx <= x1 && by >= y0 && by <= y1 && b.speed() < 150.0 {
+                    b.vx = c.atk_dir.0 * 210.0;
+                    b.vy = c.atk_dir.1 * 210.0;
+                    b.vz = 60.0;
+                }
+            } else if (b.x - c.x).abs() < 7.0 && (b.y - c.y).abs() < 4.0 && c.speed() > 10.0 {
+                let n = c.speed().max(1.0);
+                b.vx = c.vx / n * (c.speed() * 1.3 + 25.0);
+                b.vy = c.vy / n * (c.speed() * 1.3 + 25.0);
+                b.vz = 25.0;
+            }
+            for a in self.arrows.iter_mut().filter(|a| a.stuck <= 0.0) {
+                if (a.x - b.x).abs() < 4.0 && (a.y - b.y).abs() < 4.0 {
+                    b.vx += a.vx * 0.5;
+                    b.vy += a.vy * 0.5;
+                    a.life = 0.0;
+                }
+            }
+        }
+    }
+
+    /// O gato sozinho com a bolinha no quarto: a vontade de brincar sobe com
+    /// o tempo (e quando a bolinha passa rolando perto); com vontade, corre
+    /// atrás, dá tapas e pulinhos; cansando, às vezes leva a bolinha na
+    /// boca até a caminha e dorme com ela.
+    fn ball_mind(&mut self, dt: f64) {
+        let mouth = self.mouth_point();
+        let Some(b) = self.ball.as_mut() else {
+            self.chase = false;
+            return;
+        };
+        let c = &mut self.cat;
+        let awake = c.act != Act::Sleep;
+        if awake {
+            self.needs.play = (self.needs.play + dt * 0.012).min(1.0);
+        }
+        if b.carried {
+            // Chegou na caminha (ou onde ia): larga a bolinha do lado.
+            if !c.walking() && c.trans.is_empty() {
+                b.carried = false;
+                let (x, y) = self
+                    .room
+                    .free_for_ball(mouth.0 + c.face as f64 * 4.0, c.y + 2.0);
+                b.x = x;
+                b.y = y;
+                b.z = 4.0;
+            }
+            return;
+        }
+        let (dx, dy) = (b.x - c.x, b.y - c.y);
+        let near = dx.hypot(dy);
+        let moving = b.speed() > 15.0;
+        // Bolinha rolando perto acorda (às vezes) e dá vontade.
+        if moving && near < 70.0 && !self.chase {
+            self.needs.play = (self.needs.play + dt * 0.3).min(1.0);
+            if !awake && chance(dt * 1.5) {
+                c.left = 0.0;
+                c.set_act(Act::Sit);
+            }
+        }
+        if !self.chase {
+            let want = self.needs.play > 0.55 || (moving && self.needs.play > 0.25);
+            if want && awake && !c.walking() && c.trans.is_empty() {
+                self.chase = true;
+                self.replan = 0.0;
+            }
+            return;
+        }
+        if self.needs.play < 0.12 {
+            // Cansou: às vezes leva a bolinha para a caminha.
+            self.chase = false;
+            if near < 10.0 && chance(0.45) {
+                if let Some((bx, by)) = self.room.bed_spot() {
+                    if let Some(cell) = self.room.nearest_free(bx, by) {
+                        if c.go(&self.room, cell, Act::Sleep) {
+                            c.to_bed = true;
+                            c.hurry = false;
+                            c.start_moving(false);
+                            b.carried = true;
+                        }
+                    }
+                }
+            }
+            if !b.carried {
+                c.path.clear();
+                c.set_act(if chance(0.5) { Act::Loaf } else { Act::Groom });
+                c.left = rnd_range(4.0, 9.0);
+            }
+            return;
+        }
+        if near < 8.0 && c.trans.is_empty() {
+            // Tapa: a bolinha sai para a frente, para um lado ou para o outro.
+            c.path.clear();
+            c.vx = 0.0;
+            c.vy = 0.0;
+            if dx.abs() > 1.0 {
+                c.face = dx.signum() as i32;
+            }
+            c.act = Act::Idle;
+            c.trans
+                .extend_from_slice(&[("r_walk2", 0.06), ("r_walk3", 0.07), ("r_walk8", 0.08)]);
+            let a = (dy).atan2(dx) + rnd_range(-0.9, 0.9);
+            let v = rnd_range(60.0, 150.0) * (0.6 + 0.4 * self.needs.play);
+            b.vx = a.cos() * v;
+            b.vy = a.sin() * v * 0.8;
+            b.vz = rnd_range(20.0, 70.0);
+            self.needs.play -= rnd_range(0.04, 0.09);
+            self.replan = rnd_range(0.25, 0.6);
+            return;
+        }
+        self.replan -= dt;
+        if self.replan <= 0.0 && c.trans.is_empty() {
+            self.replan = 0.3;
+            if let Some(cell) = self.room.nearest_free(b.x, b.y) {
+                let was = c.act;
+                if c.go(&self.room, cell, Act::Idle) {
+                    c.hurry = moving || self.needs.play > 0.6;
+                    c.to_bed = false;
+                    if was != Act::Idle {
+                        c.start_moving(false);
+                    }
+                    // A última parada é a própria bolinha (não o meio da célula).
+                    if let Some(last) = c.path.last_mut() {
+                        *last = (b.x - dx.signum() * 3.0, b.y);
+                    }
+                } else {
+                    self.chase = false;
+                }
+            }
         }
     }
 
@@ -1825,6 +2396,7 @@ pub fn weapon_pixels(frame: &str, face: i32, scale: i32) -> Vec<(i32, i32, u32)>
 
 /// Flechas e a mira, por cima da cena.
 pub fn render_fx(house: &House, out: &mut [u32]) {
+    render_ball(house, out);
     let (w, h) = (house.room.data.w, house.room.data.h);
     let mut put = |x: i32, y: i32, c: u32, a: f64| {
         if x >= 0 && y >= 0 && x < w && y < h {
@@ -1853,6 +2425,28 @@ pub fn render_fx(house: &House, out: &mut [u32]) {
             };
             for (ox, oy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                 put(x.floor() as i32 + ox, y.floor() as i32 + oy, c, fade);
+            }
+        }
+    }
+    // Coraçãozinho do carinho, subindo e sumindo em cima da cabeça.
+    if house.heart > 0.0 {
+        let c = &house.cat;
+        let t = 1.6 - house.heart;
+        let (hx, hy) = (
+            (c.x - 5.0).round() as i32,
+            (c.y - 26.0 - t * 6.0).round() as i32,
+        );
+        let a = house.heart.min(0.6) / 0.6;
+        for (y, r) in [".#.#.", "#####", "#####", ".###.", "..#.."]
+            .iter()
+            .enumerate()
+        {
+            for (x, ch) in r.bytes().enumerate() {
+                if ch == b'#' {
+                    for (ox, oy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        put(hx + x as i32 * 2 + ox, hy + y as i32 * 2 + oy, 0xff5c7a, a);
+                    }
+                }
             }
         }
     }
@@ -2019,5 +2613,37 @@ fn pixel_alpha(a: f64) -> f64 {
         0.5
     } else {
         0.0
+    }
+}
+
+/// A bolinha do quarto: sombra no chão e a bolinha (vermelha, com brilho).
+pub fn render_ball(house: &House, out: &mut [u32]) {
+    let (w, h) = (house.room.data.w, house.room.data.h);
+    let mut put = |x: i32, y: i32, c: u32, a: f64| {
+        if x >= 0 && y >= 0 && x < w && y < h {
+            let i = (y * w + x) as usize;
+            out[i] = blend(out[i], c, a);
+        }
+    };
+    if let Some(b) = &house.ball {
+        let (bx, by) = (b.x.round() as i32, b.y.round() as i32);
+        if !b.carried {
+            for dx in -2..=2 {
+                put(bx + dx, by + 1, 0x000000, 0.25);
+            }
+        }
+        let top = (b.y - b.z).round() as i32;
+        const BALL: [&str; 6] = [".rrrr.", "rwrrrr", "rrrrrr", "rrrrrr", "drrrrd", ".dddd."];
+        for (y, r) in BALL.iter().enumerate() {
+            for (x, ch) in r.bytes().enumerate() {
+                let c = match ch {
+                    b'r' => 0xe0405a,
+                    b'w' => 0xffd7dd,
+                    b'd' => 0xa82840,
+                    _ => continue,
+                };
+                put(bx - 3 + x as i32, top - 5 + y as i32, c, 1.0);
+            }
+        }
     }
 }
