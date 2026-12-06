@@ -293,6 +293,7 @@ struct App {
     /// o aperto).
     pad: pad::Pad,
     keys_prev: [bool; 3],
+    next_reload: Instant,
     quit: bool,
 }
 
@@ -459,6 +460,7 @@ impl App {
             casa_last: None,
             pad: pad::Pad::new(),
             keys_prev: [false; 3],
+            next_reload: now,
             quit: false,
         };
         for (x, y) in app.config.shelves.clone() {
@@ -1095,6 +1097,14 @@ impl App {
                 h.y = cursor.1 as f64 + (BALL / 2.0) * s;
             }
             b.step(elapsed, &self.world);
+        }
+        if now >= self.next_reload {
+            // Exe de teste: mapa salvo no Tiled aparece na hora.
+            self.next_reload = now + Duration::from_secs(1);
+            if self.casa_visible() && self.house.as_mut().map_or(false, |h| h.reload_if_changed()) {
+                self.casa_last = None;
+                self.draw_house_now();
+            }
         }
         if self.home {
             // O gato está na casinha: ele vive lá, e a janelinha do PC some.

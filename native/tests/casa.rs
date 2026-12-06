@@ -182,3 +182,41 @@ fn filme() {
         }
     }
 }
+
+/// Exe de teste: lê o mapa da pasta igual ao que vai no exe, e percebe
+/// quando o arquivo muda.
+#[cfg(feature = "mapas-ao-vivo")]
+#[test]
+fn mapa_ao_vivo() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../pixelartpack/mapas");
+    if !dir.join("sala.tmx").exists() {
+        return;
+    }
+    let tmp = std::env::temp_dir().join(format!("casa-ao-vivo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    for f in ["sala.tmx", "piso.tsx", "moveis.tsx"] {
+        let t = std::fs::read_to_string(dir.join(f)).unwrap();
+        // As folhas ficam uma pasta acima dos mapas.
+        std::fs::write(tmp.join(f), t.replace("../", &format!("{}/", dir.join("..").display()))).unwrap();
+    }
+    std::env::set_var("CAT_PANIAL_MAPAS", &tmp);
+    let (live, watch) = casa::ao_vivo::load("sala").unwrap();
+    let baked = casa::ROOMS.iter().find(|r| r.name == "sala").unwrap();
+    assert_eq!((live.w, live.h, live.objects.len()), (baked.w, baked.h, baked.objects.len()));
+    assert_eq!(live.bg, baked.bg);
+    assert!(!watch.changed());
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let t = std::fs::read_to_string(tmp.join("sala.tmx")).unwrap();
+    std::fs::write(tmp.join("sala.tmx"), t.replace("name=\"sofa\"", "name=\"sofa2\"")).unwrap();
+    assert!(watch.changed());
+    let mut h = House::new().unwrap();
+    assert!(!h.reload_if_changed());
+    std::fs::write(tmp.join("sala.tmx"), t).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let t2 = std::fs::read_to_string(tmp.join("sala.tmx")).unwrap();
+    std::fs::write(tmp.join("sala.tmx"), t2.replace("name=\"planta\"", "name=\"vaso\"")).unwrap();
+    assert!(h.reload_if_changed());
+    assert!(h.room.objs.iter().any(|o| o.data.name == "vaso"));
+    let _ = std::fs::remove_dir_all(&tmp);
+}

@@ -7,6 +7,7 @@
 // o exe continuar pequeno.
 
 use std::collections::HashMap;
+#[allow(unused_imports)]
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -227,7 +228,31 @@ struct Obj {
     px: Layer,
 }
 
-fn build_map(path: &Path, deps: &mut Vec<PathBuf>, images: &mut Images) -> Option<String> {
+/// Um mapa lido, pronto para virar código (no build) ou ser usado na hora
+/// (no exe de teste, lendo a pasta).
+pub struct Built {
+    pub name: String,
+    pub w: i32,
+    pub h: i32,
+    pub tile: i32,
+    pub cols: i32,
+    pub rows: i32,
+    pub pal: Vec<u32>,
+    pub bg: Vec<u8>,
+    pub solid: Vec<u8>,
+    /// Nome, tipo, x, y, largura, altura, pé e pixels (RLE).
+    pub objs: Vec<(String, String, i32, i32, i32, i32, i32, Vec<u8>)>,
+    pub points: Vec<(String, i32, i32)>,
+}
+
+/// Lê um mapa do Tiled (e os arquivos que ele usa). Usado pelo exe de teste.
+#[allow(dead_code)]
+pub fn read_map(path: &Path, deps: &mut Vec<PathBuf>) -> Option<Built> {
+    let mut images = Images(HashMap::new());
+    build_map(path, deps, &mut images)
+}
+
+fn build_map(path: &Path, deps: &mut Vec<PathBuf>, images: &mut Images) -> Option<Built> {
     deps.push(path.to_path_buf());
     let text = std::fs::read_to_string(path).ok()?;
     let doc = roxmltree::Document::parse(&text).ok()?;
@@ -376,7 +401,38 @@ fn build_map(path: &Path, deps: &mut Vec<PathBuf>, images: &mut Images) -> Optio
         rle(&idx)
     };
     let stem = path.file_stem()?.to_string_lossy().to_string();
-    let out_dir = PathBuf::from(std::env::var("OUT_DIR").ok()?);
+    Some(Built {
+        name: stem,
+        w,
+        h,
+        tile: tw,
+        cols: mw,
+        rows: mh,
+        bg: enc(&bg),
+        objs: objs
+            .iter()
+            .map(|o| {
+                (
+                    o.name.clone(),
+                    o.kind.clone(),
+                    o.x,
+                    o.y,
+                    o.w,
+                    o.h,
+                    o.foot,
+                    enc(&o.px),
+                )
+            })
+            .collect(),
+        pal: pal.colors,
+        solid,
+        points,
+    })
+}
+
+/// Código Rust de um mapa (os pixels vão em arquivos ao lado).
+fn code(m: &Built, out_dir: &Path) -> String {
+    let stem = &m.name;
     let bin = |suffix: &str, data: &[u8]| -> String {
         let f = format!("casa_{stem}_{suffix}.bin");
         std::fs::write(out_dir.join(&f), data).unwrap();
@@ -385,31 +441,27 @@ fn build_map(path: &Path, deps: &mut Vec<PathBuf>, images: &mut Images) -> Optio
     let mut s = String::new();
     let _ = write!(
         s,
-        "RoomData {{ name: {stem:?}, w: {w}, h: {h}, tile: {tw}, cols: {mw}, rows: {mh}, pal: &{:?}, bg: {}, solid: &{:?}, objects: &[",
-        pal.colors,
-        bin("fundo", &enc(&bg)),
-        solid
+        "RoomData {{ name: {stem:?}, w: {}, h: {}, tile: {}, cols: {}, rows: {}, pal: &{:?}, bg: {}, solid: &{:?}, objects: &[",
+        m.w, m.h, m.tile, m.cols, m.rows,
+        m.pal,
+        bin("fundo", &m.bg),
+        m.solid
     );
-    for (i, o) in objs.iter().enumerate() {
-        let _ = write!(
+    for (i, o) in m.objs.iter().enumerate() {
+        let _ =
+            write!(
             s,
             "ObjData {{ name: {:?}, kind: {:?}, x: {}, y: {}, w: {}, h: {}, foot: {}, px: {} }},",
-            o.name,
-            o.kind,
-            o.x,
-            o.y,
-            o.w,
-            o.h,
-            o.foot,
-            bin(&format!("obj{i}"), &enc(&o.px))
+            o.0, o.1, o.2, o.3, o.4, o.5, o.6,
+            bin(&format!("obj{i}"), &o.7)
         );
     }
     s.push_str("], points: &[");
-    for (n, x, y) in &points {
+    for (n, x, y) in &m.points {
         let _ = write!(s, "({n:?}, {x}, {y}),");
     }
     s.push_str("] }");
-    Some(s)
+    s
 }
 
 /// Gera `casa.rs` com todos os mapas da pasta. Sem a pasta, nenhum mapa.
@@ -426,7 +478,7 @@ pub fn generate(dir: &Path, out: &Path) -> Vec<PathBuf> {
         files.sort();
         for f in files {
             match build_map(&f, &mut deps, &mut images) {
-                Some(r) => rooms.push(r),
+                Some(m) => rooms.push(code(&m, out.parent().unwrap())),
                 None => println!("cargo:warning=casinha: não consegui ler {}", f.display()),
             }
         }

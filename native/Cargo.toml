@@ -5,6 +5,15 @@ edition = "2021"
 description = "Um gatinho pixel art que vive na sua tela."
 license = "MIT"
 
+[features]
+# Exe de teste: lê os mapas direto de pixelartpack/mapas e recarrega quando
+# o arquivo muda (para editar no Tiled e ver na hora).
+mapas-ao-vivo = ["dep:png", "dep:roxmltree"]
+
+[dependencies]
+png = { version = "0.17", optional = true }
+roxmltree = { version = "0.20", optional = true }
+
 [[bin]]
 name = "cat-panial"
 path = "src/main.rs"

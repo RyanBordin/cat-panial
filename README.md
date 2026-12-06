@@ -243,7 +243,10 @@ Git (como `cats_clipart`). O `build.rs` lê os mapas e põe tudo dentro do exe:
 - o objeto chamado `caminha` é onde ele dorme, e o ponto `entrada` é onde ele
   aparece.
 
-Outra pasta de mapas: `CAT_PANIAL_MAPAS=caminho`. Sem os mapas ou sem o
+Exe de teste com mapas ao vivo: `cargo build --release --features mapas-ao-vivo`.
+Ele lê os mapas direto de `pixelartpack/mapas` (ao lado do exe ou até 3 pastas
+acima) e recarrega quando você salva no Tiled. O exe normal leva os mapas
+dentro dele. Outra pasta de mapas: `CAT_PANIAL_MAPAS=caminho`. Sem os mapas ou sem o
 pacote de gatos, o exe funciona como antes, sem a casinha.
 
 ## Estrutura do projeto

@@ -35,9 +35,126 @@ pub struct ObjData {
 
 include!(concat!(env!("OUT_DIR"), "/casa.rs"));
 
-/// O exe tem pelo menos um cômodo.
+/// O exe tem pelo menos um cômodo (ou, no exe de teste, a pasta de mapas).
 pub fn available() -> bool {
+    #[cfg(feature = "mapas-ao-vivo")]
+    if ao_vivo::folder().is_some() {
+        return true;
+    }
     !ROOMS.is_empty()
+}
+
+#[cfg(feature = "mapas-ao-vivo")]
+#[allow(dead_code, clippy::all)]
+#[path = "../casa_build.rs"]
+mod leitor;
+
+/// Exe de teste: os mapas vêm da pasta pixelartpack/mapas na hora, e
+/// recarregam quando algum arquivo deles muda.
+#[cfg(feature = "mapas-ao-vivo")]
+pub mod ao_vivo {
+    use super::{leitor, ObjData, RoomData};
+    use std::path::PathBuf;
+    use std::time::SystemTime;
+
+    /// A pasta dos mapas: `CAT_PANIAL_MAPAS`, ou pixelartpack/mapas ao lado
+    /// do exe ou umas pastas acima (o exe de teste fica em release/nativo).
+    pub fn folder() -> Option<PathBuf> {
+        if let Some(d) = std::env::var_os("CAT_PANIAL_MAPAS") {
+            return Some(PathBuf::from(d));
+        }
+        let exe = std::env::current_exe().ok()?;
+        let mut dir = exe.parent()?.to_path_buf();
+        for _ in 0..4 {
+            let c = dir.join("pixelartpack").join("mapas");
+            if c.join("sala.tmx").exists()
+                || std::fs::read_dir(&c).map_or(false, |mut r| {
+                    r.any(|e| {
+                        e.map_or(false, |e| {
+                            e.path().extension().map_or(false, |x| x == "tmx")
+                        })
+                    })
+                })
+            {
+                return Some(c);
+            }
+            dir = dir.parent()?.to_path_buf();
+        }
+        None
+    }
+
+    pub struct Watch {
+        files: Vec<(PathBuf, Option<SystemTime>)>,
+    }
+
+    fn stamp(p: &PathBuf) -> Option<SystemTime> {
+        std::fs::metadata(p).and_then(|m| m.modified()).ok()
+    }
+
+    impl Watch {
+        pub fn changed(&self) -> bool {
+            self.files.iter().any(|(p, t)| stamp(p) != *t)
+        }
+    }
+
+    fn leak<T>(v: Vec<T>) -> &'static [T] {
+        Box::leak(v.into_boxed_slice())
+    }
+
+    /// Lê o mapa `name` da pasta. Cada leitura fica na memória até o fim
+    /// (é só para testar mapas).
+    pub fn load(name: &str) -> Option<(&'static RoomData, Watch)> {
+        let dir = folder()?;
+        let mut path = dir.join(format!("{name}.tmx"));
+        if !path.exists() {
+            let mut all: Vec<PathBuf> = std::fs::read_dir(&dir)
+                .ok()?
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().map_or(false, |x| x == "tmx"))
+                .collect();
+            all.sort();
+            path = all.into_iter().next()?;
+        }
+        let mut deps = Vec::new();
+        let m = leitor::read_map(&path, &mut deps)?;
+        let s = |t: String| -> &'static str { Box::leak(t.into_boxed_str()) };
+        let objects: Vec<ObjData> = m
+            .objs
+            .into_iter()
+            .map(|o| ObjData {
+                name: s(o.0),
+                kind: s(o.1),
+                x: o.2,
+                y: o.3,
+                w: o.4,
+                h: o.5,
+                foot: o.6,
+                px: leak(o.7),
+            })
+            .collect();
+        let room = Box::leak(Box::new(RoomData {
+            name: s(m.name),
+            w: m.w,
+            h: m.h,
+            tile: m.tile,
+            cols: m.cols,
+            rows: m.rows,
+            pal: leak(m.pal),
+            bg: leak(m.bg),
+            solid: leak(m.solid),
+            objects: leak(objects),
+            points: leak(m.points.into_iter().map(|(n, x, y)| (s(n), x, y)).collect()),
+        }));
+        let files = deps
+            .into_iter()
+            .map(|p| {
+                let t = stamp(&p);
+                (p, t)
+            })
+            .collect();
+        Some((room, Watch { files }))
+    }
 }
 
 /// Pixel opaco: 0xFF_RRGGBB. Transparente: 0.
@@ -887,12 +1004,26 @@ pub fn render(room: &Room, cat: Option<&Cat>, look: &Look, out: &mut Vec<u32>) {
 pub struct House {
     pub room: Room,
     pub cat: Cat,
+    /// Exe de teste: os arquivos do mapa, para recarregar quando mudam.
+    #[cfg(feature = "mapas-ao-vivo")]
+    pub watch: Option<ao_vivo::Watch>,
     /// O jogador está controlando o gato.
     pub manual: bool,
 }
 
 impl House {
     pub fn new() -> Option<House> {
+        #[cfg(feature = "mapas-ao-vivo")]
+        if let Some((data, w)) = ao_vivo::load("sala") {
+            let room = Room::new(data);
+            let cat = Cat::new(&room);
+            return Some(House {
+                room,
+                cat,
+                manual: false,
+                watch: Some(w),
+            });
+        }
         let data = ROOMS.iter().find(|r| r.name == "sala").or(ROOMS.first())?;
         let room = Room::new(data);
         let cat = Cat::new(&room);
@@ -900,7 +1031,45 @@ impl House {
             room,
             cat,
             manual: false,
+            #[cfg(feature = "mapas-ao-vivo")]
+            watch: None,
         })
+    }
+
+    /// Exe de teste: se o mapa mudou no disco, lê de novo, e o gato fica
+    /// onde estava (ou no chão livre mais perto). Devolve se recarregou.
+    pub fn reload_if_changed(&mut self) -> bool {
+        #[cfg(feature = "mapas-ao-vivo")]
+        {
+            if !self.watch.as_ref().map_or(false, |w| w.changed()) {
+                return false;
+            }
+            let Some((data, w)) = ao_vivo::load(self.room.data.name) else {
+                return false;
+            };
+            self.watch = Some(w);
+            self.room = Room::new(data);
+            let c = &mut self.cat;
+            c.path.clear();
+            c.vx = 0.0;
+            c.vy = 0.0;
+            if !c.to_bed && !self.room.open_at(c.x.round() as i32, c.y.round() as i32) {
+                if let Some(cell) = self.room.nearest_free(c.x, c.y) {
+                    let (x, y) = Room::center(cell);
+                    c.x = x;
+                    c.y = y;
+                }
+            }
+            if c.to_bed {
+                if let Some((x, y)) = self.room.bed_spot() {
+                    c.x = x;
+                    c.y = y;
+                }
+            }
+            return true;
+        }
+        #[allow(unreachable_code)]
+        false
     }
 
     pub fn step(&mut self, mut dt: f64, inp: &Input) {
