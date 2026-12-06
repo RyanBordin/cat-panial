@@ -16,6 +16,7 @@
     "start": "electron .",
     "test": "node --test test/*.test.js",
     "icons": "node scripts/make-icons.mjs",
+    "medir": "node scripts/medir.mjs",
     "dist": "electron-builder",
     "dist:win": "electron-builder --win",
     "dist:mac": "electron-builder --mac",
@@ -30,7 +31,8 @@
     "appId": "com.catpanial.app",
     "productName": "Cat Panial",
     "files": [
-      "src/**/*"
+      "src/**/*",
+      "!node_modules/koffi/{src,vendor,doc}/**"
     ],
     "directories": {
       "output": "release"
@@ -44,23 +46,51 @@
       "target": [
         "nsis",
         "portable"
+      ],
+      "files": [
+        "!node_modules/koffi/build/koffi/darwin_arm64/**",
+        "!node_modules/koffi/build/koffi/darwin_x64/**",
+        "!node_modules/koffi/build/koffi/freebsd_arm64/**",
+        "!node_modules/koffi/build/koffi/freebsd_ia32/**",
+        "!node_modules/koffi/build/koffi/freebsd_x64/**",
+        "!node_modules/koffi/build/koffi/linux_arm64/**",
+        "!node_modules/koffi/build/koffi/linux_armhf/**",
+        "!node_modules/koffi/build/koffi/linux_ia32/**",
+        "!node_modules/koffi/build/koffi/linux_loong64/**",
+        "!node_modules/koffi/build/koffi/linux_riscv64d/**",
+        "!node_modules/koffi/build/koffi/linux_x64/**",
+        "!node_modules/koffi/build/koffi/musl_arm64/**",
+        "!node_modules/koffi/build/koffi/musl_x64/**",
+        "!node_modules/koffi/build/koffi/openbsd_ia32/**",
+        "!node_modules/koffi/build/koffi/openbsd_x64/**"
       ]
     },
     "mac": {
       "target": [
         "dmg"
       ],
-      "category": "public.app-category.entertainment"
+      "category": "public.app-category.entertainment",
+      "files": [
+        "!node_modules/koffi/**"
+      ]
     },
     "linux": {
       "target": [
         "AppImage"
       ],
-      "category": "Utility"
+      "category": "Utility",
+      "files": [
+        "!node_modules/koffi/**"
+      ]
     },
     "asarUnpack": [
       "**/node_modules/koffi/**"
-    ]
+    ],
+    "electronLanguages": [
+      "pt-BR",
+      "en-US"
+    ],
+    "compression": "maximum"
   },
   "dependencies": {
     "koffi": "^2.16.4"

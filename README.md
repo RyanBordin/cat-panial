@@ -115,6 +115,17 @@ puro, sem abrir janela:
 npm test
 ```
 
+Quanto ele gasta de CPU e memória (abre o gato, mede com ele ativo e depois
+dormindo, somando todos os processos):
+
+```bash
+npm run medir
+```
+
+Parado (sentado, deitado ou dormindo) e sem o mouse por perto, o gato roda a
+8 quadros por segundo em vez de 60 e lê as janelas com metade da frequência,
+então a CPU fica quase zerada.
+
 ## Gerando o executável
 
 ```bash
