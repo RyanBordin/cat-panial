@@ -518,11 +518,15 @@ fn espada_bate_em_todas_as_direcoes() {
             );
         }
         let frame = h.cat.frame();
-        if dy < -0.6 {
+        if dy < -0.85 {
+            assert_eq!(frame, "r_bstand", "{k}");
+        } else if dy > 0.85 {
+            assert_eq!(frame, "r_fstand", "{k}");
+        } else if dy < -0.6 {
             assert!(frame.starts_with("r_atkU"), "{k}: {frame}");
         } else if dy > 0.6 {
             assert!(frame.starts_with("r_atkD"), "{k}: {frame}");
-        } else {
+        } else if dy.abs() < 0.2 {
             assert_eq!(frame, "r_atk2", "{k}");
         }
         let px = casa::sword_pixels(&h.cat, frame, 2);

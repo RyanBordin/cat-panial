@@ -593,6 +593,8 @@ const ATK_LUNGE: f64 = 110.0;
 /// varre até SWING_TO, e depois volta.
 const SWING_FROM: f64 = 0.25;
 const SWING_TO: f64 = 0.6;
+/// A partir daqui (seno do ângulo) o golpe é reto para cima ou para baixo.
+const VERTICAL: f64 = 0.8;
 /// Escudo: anda devagar com ele levantado.
 const GUARD_SPEED: f64 = 28.0;
 /// Arco: velocidade da flecha e pausa entre tiros.
@@ -1231,9 +1233,16 @@ impl Cat {
         if let Some(p) = self.attack_phase() {
             // Pose pelo ângulo do golpe: para cima, de lado ou para baixo.
             let up = -self.atk_dir.1;
-            let set = if up > 0.5 {
+            // Reto para cima/baixo: de costas/de frente, com o corte em cima
+            // da cabeça (ou embaixo); nas diagonais, de lado empinado ou
+            // abaixado.
+            let set = if up > VERTICAL {
+                ["r_bcrouch", "r_bstand", "r_bstand"]
+            } else if up < -VERTICAL {
+                ["r_fcrouch", "r_fstand", "r_fstand"]
+            } else if up > 0.38 {
                 ["r_atkU1", "r_atkU2", "r_atk3"]
-            } else if up < -0.5 {
+            } else if up < -0.38 {
                 ["r_atkD1", "r_atkD2", "r_atk3"]
             } else {
                 ["r_atk1", "r_atk2", "r_atk3"]
@@ -1882,8 +1891,11 @@ pub fn mouth_of(frame: &str, face: i32, scale: i32) -> Option<(i32, i32)> {
 
 /// Ângulo da espada (radianos, y para cima) na parte `p` do golpe.
 fn sword_angle(theta: f64, face: f64, p: f64) -> f64 {
-    let start = theta + face * 1.9;
-    let end = theta - face * 1.25;
+    // De lado o golpe vem de cima da cabeça; reto para cima ou para baixo, o
+    // corte é simétrico em volta da direção.
+    let v = ((theta.sin().abs() - 0.38) / (VERTICAL - 0.38)).clamp(0.0, 1.0);
+    let start = theta + face * (1.9 - 0.85 * v);
+    let end = theta - face * (1.25 - 0.3 * v);
     if p < SWING_FROM {
         // Prepara: ergue um pouco mais para trás.
         start + face * 0.3 * (p / SWING_FROM)
@@ -1894,7 +1906,7 @@ fn sword_angle(theta: f64, face: f64, p: f64) -> f64 {
     } else {
         // Volta devagar para a direção do golpe.
         let t = (p - SWING_TO) / (1.0 - SWING_TO);
-        end + (theta - end) * 0.4 * t
+        end + (theta - end) * (0.4 + 0.6 * v) * t
     }
 }
 
@@ -1906,6 +1918,16 @@ pub fn sword_pixels(cat: &Cat, frame: &str, scale: i32) -> Vec<(i32, i32, u32, f
     };
     let Some((mx, my)) = mouth_of(frame, cat.face, scale) else {
         return Vec::new();
+    };
+    // De costas ou de frente a espada sai do meio da cabeça (em cima dela,
+    // ou do queixo).
+    let s_ = scale.max(1);
+    let (mx, my) = if frame.starts_with("r_b") {
+        (mx - 2 * cat.face * s_, my - 2 * s_)
+    } else if frame.starts_with("r_f") {
+        (mx - 2 * cat.face * s_, my + s_)
+    } else {
+        (mx, my)
     };
     let s = scale.max(1) as f64;
     let face = cat.face as f64;
