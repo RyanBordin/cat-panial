@@ -362,6 +362,19 @@ pub struct Cat {
     pub tail_down: bool,
     /// Fica de esfinge enquanto o dono estiver longe.
     pub stay: bool,
+    /// Onde estava quando foi pego (para voltar se for jogado longe).
+    pub grabbed_from: Option<GoBack>,
+    /// Foi jogado: corre de volta para onde estava.
+    pub go_back: Option<GoBack>,
+}
+
+/// Um lugar para voltar: a superfície e a distância até a borda esquerda da
+/// dona dela (assim acompanha se a janela andar).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GoBack {
+    pub key: Key,
+    pub dx: f64,
+    pub steps: i32,
 }
 
 impl Cat {
@@ -400,6 +413,8 @@ impl Cat {
             on_window: false,
             tail_down: false,
             stay: false,
+            grabbed_from: None,
+            go_back: None,
         }
     }
 
@@ -1307,6 +1322,9 @@ fn keep_ball_up(cat: &mut Cat, cur: &Surface, b: &Ball, dir: f64, strong: bool) 
 
 fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
     let r = rnd();
+    if cat.go_back.is_some() && go_back_step(cat, cur, world) {
+        return;
+    }
     if cat.trip.is_some() {
         return trip_step(cat, cur, world, ball);
     }
@@ -1492,6 +1510,17 @@ fn pounce(cat: &mut Cat, cur: &Surface) {
 }
 
 pub fn grab(cat: &mut Cat, by: By) {
+    // Pego parado numa superfície: lembra de onde. Pego no meio de um
+    // arremesso, continua querendo voltar para o lugar de antes.
+    cat.grabbed_from = match cat.surf_key {
+        Some(key) if !cat.st.busy() => Some(GoBack {
+            key,
+            dx: cat.x - cat.surf_x1,
+            steps: 0,
+        }),
+        _ => cat.go_back.or(cat.grabbed_from),
+    };
+    cat.go_back = None;
     cat.hold = Some(Hold {
         by,
         x: cat.x,
@@ -1520,7 +1549,53 @@ pub fn release(cat: &mut Cat) {
     // Solto pelo cangote, os pés ficam uns pixels abaixo da mão.
     cat.x = h.x;
     cat.y = h.y + (if h.by == By::Scruff { 10.0 } else { 3.0 }) * cat.scale;
+    // Jogado (e não só colocado em outro lugar): volta correndo para onde
+    // estava, como gato brincando na cama.
+    let thrown = cat.vx.hypot(cat.vy) > THROWN * cat.scale;
+    cat.go_back = if thrown {
+        cat.grabbed_from.take()
+    } else {
+        None
+    };
+    cat.grabbed_from = None;
     cat.go(St::Air, 1.0);
+}
+
+/// Velocidade (pixels do desenho por segundo) a partir da qual soltar o gato
+/// conta como jogar.
+pub const THROWN: f64 = 70.0;
+
+/// Um passo da volta depois de ser jogado. Devolve false se não tem mais o
+/// que fazer (chegou, ou não tem como chegar).
+fn go_back_step(cat: &mut Cat, cur: &Surface, world: &World) -> bool {
+    let s = cat.scale;
+    let Some(mut g) = cat.go_back else {
+        return false;
+    };
+    g.steps += 1;
+    cat.go_back = Some(g);
+    if g.steps > 30 {
+        cat.go_back = None;
+        return false;
+    }
+    if cur.key == g.key {
+        cat.go_back = None;
+        let m = TUNING.edge_margin * s;
+        let x = (cur.ox + g.dx).clamp(cur.x1 + m, cur.x2 - m);
+        if (x - cat.x).abs() < 4.0 * s {
+            return false;
+        }
+        cat.target = Some(Target::at(x));
+        cat.run = true;
+        cat.go(St::Rise, 0.05);
+        return true;
+    }
+    if !go_toward(cat, cur, world, g.key) {
+        cat.go_back = None;
+        return false;
+    }
+    cat.run = true;
+    true
 }
 
 /// Toque rápido no gato (sem arrastar).
@@ -2000,7 +2075,10 @@ fn step_inner(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>
                 "run4"
             };
             if cat.t > cat.dur {
-                if cat.trip.is_some() || ball.as_deref().is_some_and(|b| b.hold.is_some()) {
+                if cat.trip.is_some()
+                    || cat.go_back.is_some()
+                    || ball.as_deref().is_some_and(|b| b.hold.is_some())
+                {
                     cat.go(St::Sit, 0.12);
                 } else if ball
                     .as_deref()

@@ -14,6 +14,8 @@ pub struct Config {
     pub lock_display: Option<u64>,
     /// "simples" (os quadros de '#') ou "detalhada" (o pacote de gatos).
     pub skin: String,
+    /// Prateleiras: canto de cima à esquerda de cada uma, em pixels da tela.
+    pub shelves: Vec<(i32, i32)>,
 }
 
 impl Default for Config {
@@ -27,6 +29,7 @@ impl Default for Config {
             energy_auto: true,
             lock_display: None,
             skin: "detalhada".into(),
+            shelves: Vec::new(),
         }
     }
 }
@@ -79,6 +82,7 @@ impl Config {
                 ("energyAuto", Val::Bool(b)) => c.energy_auto = b,
                 ("lockDisplay", Val::Num(n)) if n >= 0.0 => c.lock_display = Some(n as u64),
                 ("skin", Val::Str(s)) if SKINS.iter().any(|k| k.0 == s) => c.skin = s,
+                ("shelves", Val::Str(s)) => c.shelves = parse_points(&s),
                 _ => {}
             }
         }
@@ -87,7 +91,7 @@ impl Config {
 
     pub fn to_json(&self) -> String {
         format!(
-            "{{\n  \"color\": \"{}\",\n  \"scale\": {},\n  \"climb\": {},\n  \"hideFullscreen\": {},\n  \"energy\": {},\n  \"energyAuto\": {},\n  \"lockDisplay\": {},\n  \"skin\": \"{}\"\n}}\n",
+            "{{\n  \"color\": \"{}\",\n  \"scale\": {},\n  \"climb\": {},\n  \"hideFullscreen\": {},\n  \"energy\": {},\n  \"energyAuto\": {},\n  \"lockDisplay\": {},\n  \"skin\": \"{}\",\n  \"shelves\": \"{}\"\n}}\n",
             self.color,
             self.scale,
             self.climb,
@@ -95,9 +99,25 @@ impl Config {
             self.energy,
             self.energy_auto,
             self.lock_display.map_or("null".to_string(), |v| v.to_string()),
-            self.skin
+            self.skin,
+            self.shelves
+                .iter()
+                .map(|(x, y)| format!("{x},{y}"))
+                .collect::<Vec<_>>()
+                .join(";")
         )
     }
+}
+
+/// "x,y;x,y" em lista de pontos (o que não entende, pula).
+fn parse_points(s: &str) -> Vec<(i32, i32)> {
+    s.split(';')
+        .filter_map(|p| {
+            let (x, y) = p.split_once(',')?;
+            Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+        })
+        .take(50)
+        .collect()
 }
 
 #[derive(Debug, PartialEq)]
@@ -183,6 +203,7 @@ mod tests {
                 energy_auto: true,
                 lock_display: None,
                 skin: "detalhada".into(),
+                shelves: Vec::new(),
             }
         );
     }
@@ -195,6 +216,7 @@ mod tests {
             energy_auto: false,
             skin: "simples".into(),
             color: "tricolor".into(),
+            shelves: vec![(100, 800), (-1500, 320)],
             ..Default::default()
         };
         assert_eq!(Config::parse(&c.to_json()), c);

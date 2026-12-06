@@ -29,6 +29,18 @@ pub struct Display {
     pub work: Rect,
 }
 
+/// Marca, na chave de uma `Win`, que ela é uma prateleira do próprio app:
+/// fica na frente de tudo e não tem lateral para escalar.
+pub const SHELF: u64 = 1 << 62;
+
+/// Tamanho da prateleira, em pixels do desenho.
+pub const SHELF_W: i32 = 36;
+pub const SHELF_H: i32 = 5;
+
+pub fn is_shelf(key: Key) -> bool {
+    matches!(key, Key::Win(k) if k & SHELF != 0)
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Win {
     pub key: u64,
@@ -171,6 +183,8 @@ pub fn build_surfaces(
             .collect();
         let x1 = r.x.max(wa.x);
         let x2 = (r.x + r.width).min(wa.x + wa.width);
+        // Prateleira: tábua fina, sem lateral para escalar.
+        let shelf = w.key & SHELF != 0;
         for (p1, p2) in subtract(x1, x2, &cuts) {
             if p2 - p1 < min_width {
                 continue;
@@ -185,8 +199,8 @@ pub fn build_surfaces(
                 wx1: r.x,
                 wx2: r.x + r.width,
                 wy2: r.y + r.height,
-                corner_l: p1 == r.x,
-                corner_r: p2 == r.x + r.width,
+                corner_l: !shelf && p1 == r.x,
+                corner_r: !shelf && p2 == r.x + r.width,
             });
         }
     }
