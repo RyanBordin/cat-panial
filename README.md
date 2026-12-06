@@ -136,6 +136,28 @@ npm run dist:mac     # macOS (.dmg), precisa rodar num Mac
 
 Os arquivos saem em `release/`.
 
+## Versão nativa (Windows, em teste)
+
+Na pasta `native/` está o mesmo gato reescrito em Rust, sem Electron: um
+`.exe` de uns 400 KB que desenha direto numa janela transparente do Windows.
+Mesmo cérebro, mesmos quadros, mesmos menus e o mesmo arquivo de
+configuração. Precisa do [Rust](https://rustup.rs/):
+
+```bash
+cd native
+cargo test               # os testes do cérebro, em Rust
+cargo build --release    # gera native/target/release/cat-panial.exe
+```
+
+Para comparar o consumo com a versão Electron:
+
+```bash
+npm run medir -- 30 native/target/release/cat-panial.exe
+```
+
+Por enquanto a versão nativa é só para Windows; no Linux continua a versão
+Electron.
+
 ## Estrutura do projeto
 
 ```

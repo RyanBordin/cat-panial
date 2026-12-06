@@ -1,0 +1,1617 @@
+// O "cérebro" do gato: física, decisões, pulos, escaladas e brincadeira.
+// Tradução direta de src/cat/brain.js, para o gato se comportar igual.
+
+use crate::ball::{Ball, BallSt};
+use crate::layout::{js_round, Mode, Pose};
+use crate::rng::{chance, rnd, rnd_range};
+use crate::world::{Bounds, Key, Kind, Screen, Surface, World};
+
+pub struct Tuning {
+    pub walk_speed: f64, // pixels do gato por segundo
+    pub run_speed: f64,
+    pub gravity: f64,
+    pub jump_arc: f64, // altura extra do arco do pulo, acima do ponto mais alto
+    pub hop_arc: f64,  // bote em cima da mesma superfície
+    pub max_jump_up: f64,
+    pub max_jump_side: f64,
+    pub edge_margin: f64, // distância mínima da beirada ao parar ou pousar
+    pub headroom: f64,    // espaço livre exigido acima de uma superfície
+    pub max_throw: f64,   // velocidade máxima ao ser arremessado
+    pub climb_speed: f64,
+    pub min_climb: f64, // só escala se o topo estiver mais alto que isso
+}
+
+pub const TUNING: Tuning = Tuning {
+    walk_speed: 13.0,
+    run_speed: 42.0,
+    gravity: 420.0,
+    jump_arc: 10.0,
+    hop_arc: 6.0,
+    max_jump_up: 90.0,
+    max_jump_side: 130.0,
+    edge_margin: 6.0,
+    headroom: 12.0,
+    max_throw: 900.0,
+    climb_speed: 34.0,
+    min_climb: 24.0,
+};
+
+/// Níveis de energia, de 1 (preguiçoso) a 5 (elétrico).
+pub struct Energy {
+    pub label: &'static str,
+    pub speed: f64,
+    pub run: f64,
+    pub rest: f64,
+    pub play: f64,
+    pub jump: f64,
+    pub spree: f64,
+    pub climb: f64,
+    pub wall: f64,
+    pub sit: (f64, f64),
+    pub awake: f64,
+    pub sleep_full: f64,
+    pub react: f64,
+    pub chase_run: bool,
+    pub hunt: bool,
+    pub bat: f64,
+    pub bat_power: f64,
+    pub nap: f64,
+}
+
+pub const ENERGY: [Energy; 5] = [
+    // 1 Preguiçoso: passeia devagar e dorme muito.
+    Energy {
+        label: "Preguiçoso",
+        speed: 0.7,
+        run: 0.0,
+        rest: 0.25,
+        play: 0.02,
+        jump: 0.06,
+        spree: 1.0,
+        climb: 0.0,
+        wall: 0.0,
+        sit: (5.0, 12.0),
+        awake: 120.0,
+        sleep_full: 150.0,
+        react: 2.5,
+        chase_run: false,
+        hunt: false,
+        bat: 0.2,
+        bat_power: 0.35,
+        nap: 0.7,
+    },
+    // 2 Calmo: anda bastante, sobe numa janela de vez em quando.
+    Energy {
+        label: "Calmo",
+        speed: 0.85,
+        run: 0.08,
+        rest: 0.15,
+        play: 0.05,
+        jump: 0.22,
+        spree: 1.0,
+        climb: 0.3,
+        wall: 0.0,
+        sit: (3.0, 8.0),
+        awake: 200.0,
+        sleep_full: 100.0,
+        react: 1.5,
+        chase_run: false,
+        hunt: false,
+        bat: 0.35,
+        bat_power: 0.55,
+        nap: 0.4,
+    },
+    // 3 Normal: metade do tempo passeando, metade explorando. Caça a bolinha.
+    Energy {
+        label: "Normal",
+        speed: 1.0,
+        run: 0.2,
+        rest: 0.07,
+        play: 0.1,
+        jump: 0.45,
+        spree: 2.0,
+        climb: 1.0,
+        wall: 0.0,
+        sit: (1.5, 5.0),
+        awake: 360.0,
+        sleep_full: 60.0,
+        react: 0.8,
+        chase_run: true,
+        hunt: true,
+        bat: 0.5,
+        bat_power: 0.8,
+        nap: 0.1,
+    },
+    // 4 Brincalhão: pula bastante e sobe pelas paredes.
+    Energy {
+        label: "Brincalhão",
+        speed: 1.0,
+        run: 0.35,
+        rest: 0.04,
+        play: 0.14,
+        jump: 0.7,
+        spree: 3.0,
+        climb: 1.4,
+        wall: 4.0,
+        sit: (1.0, 3.5),
+        awake: 540.0,
+        sleep_full: 40.0,
+        react: 0.5,
+        chase_run: true,
+        hunt: true,
+        bat: 0.6,
+        bat_power: 1.0,
+        nap: 0.03,
+    },
+    // 5 Elétrico: pula de janela em janela e vive subindo pelas paredes.
+    Energy {
+        label: "Elétrico",
+        speed: 1.15,
+        run: 0.5,
+        rest: 0.02,
+        play: 0.14,
+        jump: 0.85,
+        spree: 5.0,
+        climb: 1.8,
+        wall: 8.0,
+        sit: (0.6, 2.5),
+        awake: 900.0,
+        sleep_full: 25.0,
+        react: 0.35,
+        chase_run: true,
+        hunt: true,
+        bat: 0.8,
+        bat_power: 1.25,
+        nap: 0.0,
+    },
+];
+
+const CLIMB_H: f64 = 14.0; // altura do gato escalando, em pixels do desenho
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum St {
+    Air,
+    Held,
+    Climb,
+    Ceiling,
+    Sit,
+    Rise,
+    Move,
+    Stop,
+    Crouch,
+    Land,
+    Loaf,
+    Sleep,
+    Swat,
+    Wake,
+    Stretch,
+}
+
+impl St {
+    /// Estados em que ele não está apoiado numa superfície.
+    pub fn busy(self) -> bool {
+        matches!(self, St::Air | St::Held | St::Climb | St::Ceiling)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum By {
+    Scruff,
+    Tail,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Hold {
+    pub by: By,
+    pub x: f64,
+    pub y: f64,
+    pub vx: f64,
+    pub vy: f64,
+    pub shear: f64,
+    pub px: Option<f64>,
+    pub py: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Land {
+    pub x: f64,
+    pub y: f64,
+    pub key: Option<Key>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Jump {
+    pub x: f64,
+    pub y: f64,
+    pub key: Key,
+    pub arc: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Climb {
+    pub key: Option<Key>,
+    pub screen: Option<u64>,
+    pub side: f64,
+    pub gap: f64,
+}
+
+/// Um pulo ou escalada possível a partir da superfície atual.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Opt {
+    pub x: f64,
+    pub w: f64,
+    pub land: Land,
+    pub jump: Option<Jump>,
+    pub climb: Option<Climb>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Target {
+    pub x: f64,
+    pub jump: Option<Jump>,
+    pub climb: Option<Climb>,
+    pub pounce: bool,
+    pub bat: bool,
+    pub soft: bool,
+    pub ball: bool,
+    pub trap: bool,
+    pub hop_to: Option<f64>,
+    pub arc: f64,
+}
+
+impl Target {
+    fn at(x: f64) -> Self {
+        Target {
+            x,
+            ..Default::default()
+        }
+    }
+}
+
+impl From<Opt> for Target {
+    fn from(o: Opt) -> Self {
+        Target {
+            x: o.x,
+            jump: o.jump,
+            climb: o.climb,
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Wall {
+    pub key: Option<Key>,
+    pub screen: Option<u64>,
+    pub side: f64,
+    pub cling_at: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Ceil {
+    pub screen: u64,
+    pub x: f64,
+    pub laps: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Cat {
+    pub scale: f64,
+    pub x: f64,
+    pub y: f64,
+    pub vx: f64,
+    pub vy: f64,
+    pub face: f64,
+    pub st: St,
+    pub t: f64,
+    pub dur: f64,
+    pub frame: &'static str,
+    pub dist: f64,
+    pub surf_key: Option<Key>,
+    pub surf_x1: f64,
+    pub run: bool,
+    pub target: Option<Target>,
+    pub play: i32,
+    pub spree: i32,
+    pub hold: Option<Hold>,
+    pub climb: bool,
+    pub wall: Option<Wall>,
+    pub ceil: Option<Ceil>,
+    pub energy: u8,
+    pub tired: f64,
+    pub to_sleep: bool,
+    pub sleep_from: f64,
+    pub pouncing: bool,
+    pub trap: bool,
+}
+
+impl Cat {
+    pub fn new(x: f64, y: f64, scale: f64) -> Self {
+        Cat {
+            scale,
+            x,
+            y,
+            vx: 0.0,
+            vy: 0.0,
+            face: 1.0,
+            st: St::Air, // começa caindo até achar onde pousar
+            t: 0.0,
+            dur: 0.0,
+            frame: "fall",
+            dist: 0.0,
+            surf_key: None,
+            surf_x1: 0.0,
+            run: false,
+            target: None,
+            play: 0,
+            spree: 0,
+            hold: None,
+            climb: true,
+            wall: None,
+            ceil: None,
+            energy: 5,
+            tired: rnd() * 0.5,
+            to_sleep: false,
+            sleep_from: 0.0,
+            pouncing: false,
+            trap: false,
+        }
+    }
+
+    fn e(&self) -> &'static Energy {
+        &ENERGY[(self.energy.clamp(1, 5) - 1) as usize]
+    }
+
+    fn go(&mut self, st: St, dur: f64) {
+        self.st = st;
+        self.t = 0.0;
+        self.dur = dur;
+    }
+
+    /// Superfície onde o gato está apoiado, se ainda existir.
+    fn current_surface(&self, surfaces: &[Surface]) -> Option<Surface> {
+        let key = self.surf_key?;
+        let tol = 2.0 * self.scale;
+        let mut best: Option<Surface> = None;
+        for s in surfaces {
+            if s.key != key {
+                continue;
+            }
+            // Se a dona da superfície andou, testa a posição já deslocada junto.
+            let shift = s.ox - self.surf_x1;
+            let x = self.x + if shift.abs() < 400.0 { shift } else { 0.0 };
+            if x < s.x1 - tol || x > s.x2 + tol {
+                continue;
+            }
+            if best.map_or(true, |b| (s.y - self.y).abs() < (b.y - self.y).abs()) {
+                best = Some(*s);
+            }
+        }
+        best
+    }
+
+    fn launch(&mut self, x1: f64, y1: f64, arc: f64) -> Ballistic {
+        let g = TUNING.gravity * self.scale;
+        let b = ballistic(self.x, self.y, x1, y1, arc, g);
+        self.vx = b.vx;
+        self.vy = b.vy;
+        if b.vx.abs() > 1.0 {
+            self.face = if b.vx > 0.0 { 1.0 } else { -1.0 };
+        }
+        self.surf_key = None;
+        self.go(St::Air, 1.0);
+        b
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Ballistic {
+    pub vx: f64,
+    pub vy: f64,
+    pub t: f64,
+}
+
+/// Velocidade inicial para ir de (x0,y0) até (x1,y1) num arco.
+pub fn ballistic(x0: f64, y0: f64, x1: f64, y1: f64, arc: f64, g: f64) -> Ballistic {
+    let apex = y0.min(y1) - arc;
+    let vy = -(2.0 * g * (y0 - apex)).sqrt();
+    let t = -vy / g + ((2.0 * (y1 - apex)) / g).sqrt();
+    Ballistic {
+        vx: (x1 - x0) / t,
+        vy,
+        t,
+    }
+}
+
+fn sign(v: f64) -> f64 {
+    if v > 0.0 {
+        1.0
+    } else if v < 0.0 {
+        -1.0
+    } else {
+        0.0
+    }
+}
+
+struct WallInfo {
+    top: f64,
+    wy2: f64,
+    x: f64,
+    screen: Option<Screen>,
+}
+
+/// Lateral da janela (ou do monitor) que o gato está escalando.
+fn wall_of(key: Option<Key>, screen: Option<u64>, side: f64, world: &World) -> Option<WallInfo> {
+    if let Some(id) = screen {
+        let sc = world.screens.iter().find(|o| o.id == id)?;
+        return Some(WallInfo {
+            top: sc.top,
+            wy2: sc.bottom,
+            x: if side > 0.0 { sc.x2 } else { sc.x1 },
+            screen: Some(*sc),
+        });
+    }
+    let s = world
+        .surfaces
+        .iter()
+        .find(|o| Some(o.key) == key && if side > 0.0 { o.corner_l } else { o.corner_r })?;
+    Some(WallInfo {
+        top: s.y,
+        wy2: s.wy2,
+        x: if side > 0.0 { s.wx1 } else { s.wx2 },
+        screen: None,
+    })
+}
+
+/// Escaladas pela lateral do próprio monitor (níveis 4 e 5).
+fn screen_climb_options(cat: &Cat, cur: &Surface, screens: &[Screen]) -> Vec<Opt> {
+    let s = cat.scale;
+    let e = cat.e();
+    let mut opts = Vec::new();
+    if e.wall == 0.0 || cur.kind != Kind::Ground {
+        return opts;
+    }
+    for sc in screens {
+        if (cur.y - sc.bottom).abs() > 2.0 {
+            continue;
+        }
+        for (side, x, ok) in [(-1.0, sc.x1, sc.edge_l), (1.0, sc.x2, sc.edge_r)] {
+            if !ok {
+                continue;
+            }
+            let foot = x - side * 5.0 * s;
+            if foot < cur.x1 + s || foot > cur.x2 - s {
+                continue;
+            }
+            opts.push(Opt {
+                x: foot,
+                w: e.wall,
+                land: Land {
+                    x: x - side * 20.0 * s,
+                    y: sc.top,
+                    key: None,
+                },
+                jump: None,
+                climb: Some(Climb {
+                    key: None,
+                    screen: Some(sc.id),
+                    side,
+                    gap: 0.0,
+                }),
+            });
+        }
+    }
+    opts
+}
+
+/// Escaladas pela lateral de uma janela mais alta. side = 1 é a lateral
+/// esquerda (o gato sobe olhando para a direita).
+fn climb_options(cat: &Cat, cur: &Surface, surfaces: &[Surface], bounds: &Bounds) -> Vec<Opt> {
+    let s = cat.scale;
+    let mut opts = Vec::new();
+    for w in surfaces {
+        if w.kind != Kind::Window || w.key == cur.key {
+            continue;
+        }
+        let up = cur.y - w.y;
+        if up < TUNING.min_climb * s {
+            continue;
+        }
+        if w.y - TUNING.headroom * s < bounds.top {
+            continue;
+        }
+        for side in [1.0, -1.0] {
+            if !(if side > 0.0 { w.corner_l } else { w.corner_r }) {
+                continue;
+            }
+            let edge = if side > 0.0 { w.wx1 } else { w.wx2 };
+            let foot = edge - side * 5.0 * s;
+            if foot < cur.x1 + 2.0 * s || foot > cur.x2 - 2.0 * s {
+                continue;
+            }
+            if foot < bounds.x1 + 6.0 * s || foot > bounds.x2 - 6.0 * s {
+                continue;
+            }
+            // A janela não chega até o chão do gato: ele pula e se agarra na base.
+            let gap = (cur.y - w.wy2).max(0.0);
+            if gap > TUNING.max_jump_up * s {
+                continue;
+            }
+            opts.push(Opt {
+                x: foot,
+                // Quanto mais alta a janela, mais ele quer escalar.
+                w: (if up > TUNING.max_jump_up * s {
+                    6.0
+                } else {
+                    3.0
+                }) * cat.e().climb,
+                land: Land {
+                    x: edge + side * 9.0 * s,
+                    y: w.y,
+                    key: Some(w.key),
+                },
+                jump: None,
+                climb: Some(Climb {
+                    key: Some(w.key),
+                    screen: None,
+                    side,
+                    gap,
+                }),
+            });
+        }
+    }
+    opts
+}
+
+fn start_climb(cat: &mut Cat, c: Climb, world: &World) {
+    let s = cat.scale;
+    let Some(w) = wall_of(c.key, c.screen, c.side, world) else {
+        cat.go(St::Sit, 1.0);
+        return;
+    };
+    cat.face = c.side;
+    cat.surf_key = None;
+    cat.dist = 0.0;
+    if c.gap <= 2.0 * s {
+        cat.wall = Some(Wall {
+            key: c.key,
+            screen: c.screen,
+            side: c.side,
+            cling_at: None,
+        });
+        cat.x = w.x;
+        cat.go(St::Climb, 1.0);
+        return;
+    }
+    // Pulinho até a base da janela, e de lá agarra na lateral.
+    let y = w.wy2 + 2.0 * s;
+    let b = cat.launch(w.x, y, 5.0 * s);
+    cat.wall = Some(Wall {
+        key: c.key,
+        screen: None,
+        side: c.side,
+        cling_at: Some(b.t),
+    });
+}
+
+fn climb_step(cat: &mut Cat, dt: f64, world: &World) {
+    let s = cat.scale;
+    let wall = cat.wall.unwrap();
+    let w = wall_of(wall.key, wall.screen, wall.side, world);
+    let Some(w) = w.filter(|w| (w.x - cat.x).abs() <= 400.0) else {
+        // A janela sumiu ou foi coberta: solta e cai.
+        cat.wall = None;
+        cat.vx = -wall.side * 25.0 * s;
+        cat.vy = 0.0;
+        cat.go(St::Air, 1.0);
+        return;
+    };
+    cat.x = w.x;
+    // Sobe em arrancadas, como gato de verdade escalando.
+    let burst = 0.55 + 0.45 * (cat.t * 5.0).sin().abs();
+    let mv = TUNING.climb_speed * s * burst * cat.e().speed * dt;
+    cat.y -= mv;
+    cat.dist += mv / s;
+    cat.frame = ["climb1", "climb2", "climb3", "climb4"][((cat.dist / 2.4).floor() as usize) % 4];
+    if cat.y > w.wy2 + 4.0 * s {
+        cat.y = w.wy2 + 4.0 * s; // a janela subiu
+    }
+    if cat.y - CLIMB_H * s <= w.top {
+        let side = wall.side;
+        cat.wall = None;
+        if let Some(sc) = w.screen {
+            // No alto do monitor: vira de ponta-cabeça e anda pelo teto.
+            cat.ceil = Some(Ceil {
+                screen: sc.id,
+                x: w.x - side * rnd_range(60.0, 160.0) * s,
+                laps: rnd_range(1.0, 3.0).floor() as i32,
+            });
+            cat.y = sc.top;
+            cat.x = w.x;
+            cat.face = -side;
+            cat.dist = 0.0;
+            cat.go(St::Ceiling, 1.0);
+            return;
+        }
+        // Chegou no topo: impulso para cima e para dentro da janela.
+        cat.launch(w.x + side * 9.0 * s, w.top, 3.0 * s);
+    }
+}
+
+/// Andando de ponta-cabeça no teto do monitor; depois se solta e cai.
+fn ceiling_step(cat: &mut Cat, dt: f64, world: &World) {
+    let s = cat.scale;
+    let mut c = cat.ceil.unwrap();
+    let Some(sc) = world.screens.iter().find(|o| o.id == c.screen) else {
+        cat.ceil = None;
+        cat.go(St::Air, 1.0);
+        return;
+    };
+    cat.y = sc.top;
+    let tx = c.x.clamp(sc.x1 + 8.0 * s, sc.x2 - 8.0 * s);
+    let dx = tx - cat.x;
+    if dx.abs() > 0.5 {
+        cat.face = if dx > 0.0 { 1.0 } else { -1.0 };
+    }
+    let mv = dx
+        .abs()
+        .min(TUNING.walk_speed * 1.6 * s * cat.e().speed * dt);
+    cat.x += sign(dx) * mv;
+    cat.dist += mv / s;
+    cat.frame = ["walk1", "walk2", "walk3", "walk4"][((cat.dist / 2.2).floor() as usize) % 4];
+    if (tx - cat.x).abs() < 0.5 {
+        c.laps -= 1;
+        if c.laps > 0 {
+            c.x = cat.x + (if chance(0.5) { 1.0 } else { -1.0 }) * rnd_range(40.0, 120.0) * s;
+        } else {
+            // Se solta e cai de pé no que tiver embaixo.
+            cat.ceil = None;
+            cat.vx = 0.0;
+            cat.vy = 0.0;
+            cat.y += 2.0 * s;
+            cat.go(St::Air, 1.0);
+            return;
+        }
+    }
+    cat.ceil = Some(c);
+}
+
+/// Pulos e escaladas possíveis a partir da superfície atual.
+fn jump_options(
+    cat: &Cat,
+    cur: &Surface,
+    surfaces: &[Surface],
+    bounds: &Bounds,
+    screens: &[Screen],
+) -> Vec<Opt> {
+    let s = cat.scale;
+    let m = TUNING.edge_margin * s;
+    let mut opts = Vec::new();
+    for o in surfaces {
+        if o == cur || o.x2 - o.x1 < 2.0 * m {
+            continue;
+        }
+        if o.key == cur.key && (o.y - cur.y).abs() < 2.0 {
+            continue;
+        }
+        if o.y - TUNING.headroom * s < bounds.top {
+            continue;
+        }
+        let up = cur.y - o.y;
+        // Entre o chão de um monitor e o do outro ele pula mais alto.
+        let reach = (if o.kind == Kind::Ground && cur.kind == Kind::Ground {
+            2.5
+        } else {
+            1.0
+        }) * TUNING.max_jump_up
+            * s;
+        if up > reach {
+            continue;
+        }
+        if up < 0.0 && o.kind != Kind::Ground && -up < 8.0 * s {
+            continue;
+        }
+        let (lx, tx, arc);
+        if up >= 0.0 {
+            // Subindo: pousa no ponto da superfície mais perto do gato.
+            lx = cat.x.clamp(o.x1 + m, o.x2 - m);
+            let dir = if lx >= cat.x { 1.0 } else { -1.0 };
+            tx = (lx - dir * 16.0 * s).clamp(cur.x1 + m, cur.x2 - m);
+            arc = TUNING.jump_arc * s;
+        } else {
+            // Descendo: sai da beirada da superfície atual, com um arco baixo.
+            let sides: Vec<(f64, f64)> = [
+                (cur.x1 - 14.0 * s, cur.x1 + 2.0 * s),
+                (cur.x2 + 14.0 * s, cur.x2 - 2.0 * s),
+            ]
+            .into_iter()
+            .filter(|&(lx, _)| lx >= o.x1 + m && lx <= o.x2 - m)
+            .collect();
+            if sides.is_empty() {
+                continue;
+            }
+            let mut best = sides[0];
+            for &b in &sides[1..] {
+                if (b.1 - cat.x).abs() < (best.1 - cat.x).abs() {
+                    best = b;
+                }
+            }
+            lx = best.0;
+            tx = best.1;
+            arc = 3.0 * s;
+        }
+        let dx = (lx - tx).abs();
+        if dx > TUNING.max_jump_side * s {
+            continue;
+        }
+        if dx < 4.0 * s && up > 0.0 && cur.y - up - TUNING.jump_arc * s < bounds.top {
+            // Pulo quase vertical: só se houver espaço para o arco.
+            continue;
+        }
+        opts.push(Opt {
+            x: tx,
+            w: if o.kind == Kind::Window { 3.0 } else { 1.0 },
+            land: Land {
+                x: lx,
+                y: o.y,
+                key: Some(o.key),
+            },
+            jump: Some(Jump {
+                x: lx,
+                y: o.y,
+                key: o.key,
+                arc,
+            }),
+            climb: None,
+        });
+    }
+    if cat.climb {
+        opts.extend(climb_options(cat, cur, surfaces, bounds));
+        opts.extend(screen_climb_options(cat, cur, screens));
+    }
+    opts
+}
+
+/// Escolhe um pulo ou escalada possível a partir da superfície atual.
+pub fn pick_jump(
+    cat: &Cat,
+    cur: &Surface,
+    surfaces: &[Surface],
+    bounds: &Bounds,
+    screens: &[Screen],
+) -> Option<Opt> {
+    let opts: Vec<Opt> = jump_options(cat, cur, surfaces, bounds, screens)
+        .into_iter()
+        .filter(|o| o.w > 0.0)
+        .collect();
+    if opts.is_empty() {
+        return None;
+    }
+    // Prefere janelas a voltar para o chão.
+    let mut r = rnd() * opts.iter().map(|o| o.w).sum::<f64>();
+    for o in &opts {
+        r -= o.w;
+        if r <= 0.0 {
+            return Some(*o);
+        }
+    }
+    opts.last().copied()
+}
+
+fn random_spot(cat: &Cat, cur: &Surface) -> f64 {
+    let m = TUNING.edge_margin * cat.scale;
+    if cur.x2 - cur.x1 <= 2.0 * m {
+        return cat.x;
+    }
+    rnd_range(cur.x1 + m, cur.x2 - m)
+}
+
+fn ball_on(b: Option<&Ball>, cur: &Surface) -> bool {
+    match b {
+        Some(b) => {
+            b.hold.is_none()
+                && b.key == Some(cur.key)
+                && (b.y - cur.y).abs() < 2.0
+                && b.x >= cur.x1 - 2.0
+                && b.x <= cur.x2 + 2.0
+        }
+        None => false,
+    }
+}
+
+/// Brincando de bolinha: vai atrás dela pelo caminho que der e, quando chega
+/// perto, dá um tapa nela.
+fn chase_ball(cat: &mut Cat, cur: &Surface, world: &World, b: &Ball) {
+    let s = cat.scale;
+    let e = cat.e();
+    cat.spree = 0;
+    cat.play = 0;
+    if ball_on(Some(b), cur) {
+        let dx = b.x - cat.x;
+        let dir = if sign(dx) != 0.0 { sign(dx) } else { cat.face };
+        let dist = dx.abs();
+        let m = TUNING.edge_margin * s;
+        if !e.hunt {
+            // Níveis 1 e 2: vai até ela com calma, dá um tapinha ou se deita junto.
+            if dist < 11.0 * s {
+                cat.face = dir;
+                if chance(e.nap) {
+                    let sleepy = cat.tired > 0.3;
+                    return lie_down(cat, sleepy);
+                }
+                if chance(e.bat) {
+                    cat.target = Some(Target {
+                        x: cat.x,
+                        bat: true,
+                        soft: true,
+                        ..Default::default()
+                    });
+                    return cat.go(St::Crouch, rnd_range(0.3, 0.6));
+                }
+                return cat.go(St::Sit, rnd_range(1.5, 4.0));
+            }
+            cat.target = Some(Target {
+                x: b.x - dir * 8.0 * s,
+                ball: true,
+                ..Default::default()
+            });
+            cat.run = false;
+            return cat.go(St::Rise, 0.1);
+        }
+        // Nível 3 pra cima: caça de verdade.
+        if dist > 30.0 * s {
+            cat.target = Some(Target {
+                x: b.x - dir * 22.0 * s,
+                ball: true,
+                ..Default::default()
+            });
+            cat.run = true;
+            return cat.go(St::Rise, 0.08);
+        }
+        cat.face = dir;
+        if dist > 12.0 * s {
+            let over = b.x + dir * rnd_range(10.0, 16.0) * s;
+            if over > cur.x1 + m && over < cur.x2 - m && chance(0.7) {
+                cat.target = Some(Target {
+                    hop_to: Some(over),
+                    arc: rnd_range(12.0, 18.0) * s,
+                    ..Default::default()
+                });
+            } else {
+                cat.target = Some(Target {
+                    hop_to: Some(b.x),
+                    arc: rnd_range(7.0, 11.0) * s,
+                    trap: true,
+                    ..Default::default()
+                });
+            }
+            return cat.go(St::Crouch, rnd_range(0.6, 1.3) / e.speed);
+        }
+        // Pertinho: tapa. Nos níveis mais altos, às vezes um tapa forte com bote.
+        let strong = chance((e.bat_power - 0.8) * 0.6);
+        cat.target = Some(if strong {
+            Target {
+                x: cat.x,
+                pounce: true,
+                bat: true,
+                ..Default::default()
+            }
+        } else {
+            Target {
+                x: cat.x,
+                bat: true,
+                soft: true,
+                ..Default::default()
+            }
+        });
+        return cat.go(St::Crouch, rnd_range(0.15, 0.35));
+    }
+    let goal = Goal {
+        key: b.key,
+        x: b.x,
+        y: b.y,
+    };
+    if route_to(cat, cur, world, goal) {
+        return;
+    }
+    cat.face = if b.x >= cat.x { 1.0 } else { -1.0 };
+    cat.go(St::Sit, rnd_range(1.0, 2.0));
+}
+
+#[derive(Clone, Copy)]
+struct Goal {
+    key: Option<Key>,
+    x: f64,
+    y: f64,
+}
+
+/// Vai na direção de um ponto pelo melhor caminho de um passo: pulo, escalada
+/// ou andando. Devolve false se já está o mais perto que dá.
+fn route_to(cat: &mut Cat, cur: &Surface, world: &World, goal: Goal) -> bool {
+    let s = cat.scale;
+    let score = |y: f64, x: f64| (y - goal.y).abs() + 0.5 * (x - goal.x).abs();
+    let here = score(cur.y, goal.x.clamp(cur.x1, cur.x2));
+    let mut best: Option<Opt> = None;
+    let mut best_score = f64::INFINITY;
+    for o in jump_options(cat, cur, &world.surfaces, &world.bounds, &[]) {
+        let sc = if o.land.key.is_some() && o.land.key == goal.key {
+            -1e9 + (o.land.x - goal.x).abs()
+        } else {
+            score(o.land.y, o.land.x)
+        };
+        if sc < best_score {
+            best = Some(o);
+            best_score = sc;
+        }
+    }
+    if let Some(b) = best {
+        if (b.land.key.is_some() && b.land.key == goal.key) || best_score < here - 10.0 * s {
+            cat.target = Some(b.into());
+            cat.run = cat.e().chase_run;
+            cat.go(St::Rise, 0.08);
+            return true;
+        }
+    }
+    // Sem caminho melhor: chega o mais perto que dá andando.
+    let m = TUNING.edge_margin * s;
+    let tx = goal.x.clamp(cur.x1 + m, cur.x2 - m);
+    if (tx - cat.x).abs() > 4.0 * s {
+        cat.target = Some(Target::at(tx));
+        cat.run = cat.e().chase_run;
+        cat.go(St::Rise, 0.08);
+        return true;
+    }
+    false
+}
+
+/// Tapa na bolinha: ela sai rolando (ou voando, se for forte).
+fn bat_ball(cat: &Cat, b: Option<&mut Ball>, soft: bool) {
+    let Some(b) = b else { return };
+    if b.hold.is_some() || (b.x - cat.x).abs() > 16.0 * cat.scale {
+        return;
+    }
+    let p = cat.e().bat_power;
+    b.vx = cat.face
+        * (if soft {
+            rnd_range(140.0, 260.0)
+        } else {
+            rnd_range(160.0, 340.0)
+        })
+        * p;
+    b.vy = -(if soft {
+        rnd_range(20.0, 90.0)
+    } else {
+        rnd_range(120.0, 300.0)
+    }) * p;
+    b.key = None;
+    b.st = BallSt::Air;
+}
+
+/// Deita (enroladinho). Com sono, dorme em seguida; sem sono, só descansa.
+fn lie_down(cat: &mut Cat, sleepy: bool) {
+    cat.to_sleep = sleepy;
+    cat.target = None;
+    cat.spree = 0;
+    cat.go(
+        St::Loaf,
+        if sleepy {
+            rnd_range(0.6, 2.0)
+        } else {
+            rnd_range(4.0, 15.0)
+        },
+    );
+}
+
+fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
+    let r = rnd();
+    if let Some(b) = ball {
+        // Bolinha em jogo: vai atrás dela, ou fica olhando enquanto ela voa.
+        if b.hold.is_none() && b.key.is_some() {
+            return chase_ball(cat, cur, world, b);
+        }
+        return cat.go(St::Sit, 0.3);
+    }
+    if cat.play > 0 {
+        return start_play_move(cat, cur, world);
+    }
+    // Numa sequência de pulos ele emenda um no outro, de janela em janela.
+    let spree = cat.spree > 0;
+    let e = cat.e();
+    // Sono: quanto mais cansado, maior a chance de deitar para dormir.
+    if !spree && (cat.tired >= 1.0 || (cat.tired > 0.55 && chance((cat.tired - 0.55) * 0.8))) {
+        return lie_down(cat, true);
+    }
+    // Às vezes só deita um pouco para descansar, sem dormir.
+    if !spree && chance(e.rest) {
+        return lie_down(cat, false);
+    }
+    if !spree && r < e.play {
+        cat.play = rnd_range(3.0, 7.0).floor() as i32;
+        return start_play_move(cat, cur, world);
+    }
+    // Solto, ele prefere ficar no monitor onde está o mouse.
+    let h = world.home;
+    if let Some(h) = h {
+        if !spree
+            && (cat.x < h.x1 || cat.x > h.x2)
+            && chance(0.85)
+            && route_to(
+                cat,
+                cur,
+                world,
+                Goal {
+                    key: Some(h.key),
+                    x: (h.x1 + h.x2) / 2.0,
+                    y: h.y,
+                },
+            )
+        {
+            return;
+        }
+    }
+    if (spree || r < e.play + e.jump) && cat.climb {
+        let mut j = pick_jump(cat, cur, &world.surfaces, &world.bounds, &world.screens);
+        // No monitor do mouse, não pula para fora dele.
+        if let (Some(jj), Some(h)) = (j, h) {
+            if cat.x >= h.x1 && cat.x <= h.x2 && (jj.land.x < h.x1 || jj.land.x > h.x2) {
+                j = None;
+            }
+        }
+        if let Some(j) = j {
+            cat.spree = if spree {
+                cat.spree - 1
+            } else {
+                rnd_range(0.0, e.spree).floor() as i32
+            };
+            cat.target = Some(j.into());
+            cat.run = spree || (j.x - cat.x).abs() > 40.0 * cat.scale;
+            return cat.go(St::Rise, if spree { 0.08 } else { 0.16 });
+        }
+    }
+    cat.spree = 0;
+    cat.target = Some(Target::at(random_spot(cat, cur)));
+    cat.run = chance(e.run);
+    cat.go(St::Rise, 0.16);
+}
+
+fn start_play_move(cat: &mut Cat, cur: &Surface, world: &World) {
+    let s = cat.scale;
+    // Às vezes ele "caça" o ponteiro do mouse, se estiver por perto.
+    let x = match world.cursor {
+        Some((cx, cy))
+            if chance(0.5)
+                && (cy - (cur.y - 6.0 * s)).abs() < 30.0 * s
+                && cx > cur.x1
+                && cx < cur.x2 =>
+        {
+            cx.clamp(cur.x1 + 6.0 * s, cur.x2 - 6.0 * s)
+        }
+        _ => random_spot(cat, cur),
+    };
+    cat.target = Some(Target {
+        x,
+        pounce: true,
+        ..Default::default()
+    });
+    cat.run = true;
+    cat.go(St::Rise, 0.12);
+}
+
+/// Bote: pulinho para frente na mesma superfície.
+fn pounce(cat: &mut Cat, cur: &Surface) {
+    let s = cat.scale;
+    let m = TUNING.edge_margin * s;
+    let x1 = (cat.x + cat.face * rnd_range(14.0, 24.0) * s).clamp(cur.x1 + m, cur.x2 - m);
+    cat.play = (cat.play - 1).max(0);
+    cat.launch(x1, cur.y, TUNING.hop_arc * s);
+    cat.pouncing = true;
+}
+
+pub fn grab(cat: &mut Cat, by: By) {
+    cat.hold = Some(Hold {
+        by,
+        x: cat.x,
+        y: cat.y,
+        vx: 0.0,
+        vy: 0.0,
+        shear: 0.0,
+        px: None,
+        py: 0.0,
+    });
+    cat.surf_key = None;
+    cat.target = None;
+    cat.wall = None;
+    cat.ceil = None;
+    cat.play = 0;
+    cat.spree = 0;
+    cat.go(St::Held, 1.0);
+}
+
+pub fn release(cat: &mut Cat) {
+    let Some(h) = cat.hold.take() else { return };
+    let lim = TUNING.max_throw;
+    cat.vx = h.vx.clamp(-lim, lim);
+    cat.vy = h.vy.clamp(-lim, lim * 0.5);
+    // Solto pelo cangote, os pés ficam uns pixels abaixo da mão.
+    cat.x = h.x;
+    cat.y = h.y + (if h.by == By::Scruff { 10.0 } else { 3.0 }) * cat.scale;
+    cat.go(St::Air, 1.0);
+}
+
+/// Toque rápido no gato (sem arrastar).
+pub fn poke(cat: &mut Cat) {
+    if matches!(cat.st, St::Sleep | St::Loaf) {
+        return cat.go(St::Wake, 0.3);
+    }
+    if cat.st.busy() {
+        return;
+    }
+    // Susto: pulinho no lugar.
+    let (x, y) = (cat.x, cat.y);
+    cat.launch(x, y, 5.0 * cat.scale);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Command {
+    Ball,
+    Play,
+    Sleep,
+}
+
+pub fn command(cat: &mut Cat, what: Command) {
+    if cat.st.busy() {
+        return;
+    }
+    match what {
+        Command::Ball => {
+            cat.play = 0;
+            cat.target = None;
+            cat.go(St::Sit, 0.3);
+        }
+        Command::Play => {
+            cat.play = rnd_range(4.0, 8.0).floor() as i32;
+            cat.go(St::Sit, 0.0);
+        }
+        Command::Sleep => {
+            cat.play = 0;
+            cat.tired = cat.tired.max(0.8);
+            lie_down(cat, true);
+        }
+    }
+}
+
+/// Avança a simulação. A bolinha, quando existe, vem separada do mundo porque
+/// o gato mexe nela (tapas, botes).
+pub fn step(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>) {
+    let s = cat.scale;
+    let g = TUNING.gravity * s;
+    cat.t += dt;
+    if !matches!(cat.st, St::Sleep | St::Loaf) {
+        // Acordado, vai cansando; correndo, pulando e escalando cansa mais.
+        let busy = if cat.run || matches!(cat.st, St::Air | St::Climb | St::Ceiling | St::Crouch) {
+            1.6
+        } else {
+            1.0
+        };
+        cat.tired = (cat.tired + (busy * dt) / cat.e().awake).min(1.2);
+    }
+
+    if cat.st == St::Held {
+        let t = cat.t;
+        let h = cat.hold.as_mut().unwrap();
+        if let Some(px) = h.px {
+            let ivx = (h.x - px) / dt.max(1e-3);
+            let ivy = (h.y - h.py) / dt.max(1e-3);
+            h.vx = h.vx * 0.6 + ivx * 0.4;
+            h.vy = h.vy * 0.6 + ivy * 0.4;
+        }
+        h.px = Some(h.x);
+        h.py = h.y;
+        // As pernas e o rabo ficam para trás quando o mouse mexe, e balançam.
+        let want = (-h.vx / (60.0 * s)).clamp(-3.0, 3.0) + (t * 3.0).sin() * 0.4;
+        h.shear += (want - h.shear) * (dt * 10.0).min(1.0);
+        let (x, y) = (h.x, h.y);
+        cat.x = x;
+        cat.y = y;
+        cat.frame = "hang";
+        return;
+    }
+
+    if cat.st == St::Air {
+        let py = cat.y;
+        cat.vy += g * dt;
+        cat.x += cat.vx * dt;
+        cat.y += cat.vy * dt;
+        let b = world.bounds;
+        if cat.x < b.x1 + 4.0 * s || cat.x > b.x2 - 4.0 * s {
+            cat.x = cat.x.clamp(b.x1 + 4.0 * s, b.x2 - 4.0 * s);
+            cat.vx = -cat.vx * 0.3;
+        }
+        if cat.vx.abs() > 5.0 {
+            cat.face = if cat.vx > 0.0 { 1.0 } else { -1.0 };
+        }
+        cat.frame = if cat.vy < 0.0 { "leap" } else { "fall" };
+        if let Some(wall) = cat.wall {
+            if let Some(at) = wall.cling_at {
+                if cat.t >= at {
+                    // Agarrou na lateral da janela.
+                    if let Some(w) = wall_of(wall.key, wall.screen, wall.side, world) {
+                        cat.wall = Some(Wall {
+                            cling_at: None,
+                            ..wall
+                        });
+                        cat.x = w.x;
+                        cat.face = wall.side;
+                        cat.vx = 0.0;
+                        cat.vy = 0.0;
+                        cat.dist = 0.0;
+                        cat.go(St::Climb, 1.0);
+                        return;
+                    }
+                    cat.wall = None;
+                }
+            }
+        }
+        if cat.vy > 0.0 {
+            // Pousa na primeira superfície que cruzou de cima para baixo.
+            let mut land: Option<Surface> = None;
+            for sf in &world.surfaces {
+                if cat.x < sf.x1 || cat.x > sf.x2 {
+                    continue;
+                }
+                if sf.y < py - 0.5 || sf.y > cat.y {
+                    continue;
+                }
+                if land.map_or(true, |l| sf.y < l.y) {
+                    land = Some(*sf);
+                }
+            }
+            if land.is_none() && cat.y >= b.bottom {
+                land = Some(Surface::plain(
+                    Key::Floor,
+                    Kind::Ground,
+                    b.x1,
+                    b.x2,
+                    b.bottom,
+                ));
+            }
+            if let Some(l) = land {
+                cat.wall = None;
+                if let Some(bl) = ball.as_deref_mut() {
+                    if bl.hold.is_none()
+                        && bl.key == Some(l.key)
+                        && (bl.x - cat.x).abs() < 6.0 * cat.scale
+                    {
+                        if cat.trap {
+                            // Bote certeiro: prende a bolinha com as patas.
+                            bl.vx = 0.0;
+                        } else {
+                            // Caiu de mau jeito em cima dela: ela escapa rolando.
+                            bl.vx = (if bl.x >= cat.x { 1.0 } else { -1.0 })
+                                * rnd_range(40.0, 120.0)
+                                * cat.e().bat_power;
+                        }
+                    }
+                }
+                cat.trap = false;
+                cat.y = l.y;
+                cat.surf_key = Some(l.key);
+                cat.surf_x1 = l.ox;
+                cat.vx = 0.0;
+                cat.vy = 0.0;
+                if cat.pouncing {
+                    cat.pouncing = false;
+                    cat.go(St::Land, 0.18);
+                } else {
+                    cat.go(St::Land, 0.3);
+                }
+            }
+        }
+        return;
+    }
+
+    if cat.st == St::Climb {
+        if cat.wall.is_none() {
+            cat.go(St::Air, 1.0);
+        } else {
+            climb_step(cat, dt, world);
+        }
+        return;
+    }
+
+    if cat.st == St::Ceiling {
+        if cat.ceil.is_none() {
+            cat.go(St::Air, 1.0);
+        } else {
+            ceiling_step(cat, dt, world);
+        }
+        return;
+    }
+
+    // Daqui para baixo o gato está apoiado em alguma superfície.
+    let Some(cur) = cat.current_surface(&world.surfaces) else {
+        // A janela sumiu, minimizou ou saiu de baixo dele: cai.
+        cat.surf_key = None;
+        cat.vx = 0.0;
+        cat.vy = 0.0;
+        cat.go(St::Air, 1.0);
+        return;
+    };
+    // Anda junto com a janela.
+    if cur.ox != cat.surf_x1 {
+        let d = cur.ox - cat.surf_x1;
+        if d.abs() < 400.0 {
+            cat.x += d;
+        }
+        cat.surf_x1 = cur.ox;
+    }
+    cat.y = cur.y;
+    cat.x = cat.x.clamp(cur.x1, cur.x2);
+
+    match cat.st {
+        St::Sit => {
+            cat.frame = if (cat.t * 1.3).floor() as i64 % 5 == 4 {
+                "sit_b"
+            } else {
+                "sit_a"
+            };
+            if let Some(b) = ball.as_deref() {
+                if b.hold.is_none() {
+                    // Fica de olho na bolinha.
+                    if (b.x - cat.x).abs() > 2.0 * s {
+                        cat.face = if b.x > cat.x { 1.0 } else { -1.0 };
+                    }
+                    if b.key.is_some() && !ball_on(Some(b), &cur) && cat.t > cat.e().react {
+                        decide(cat, &cur, world, Some(b));
+                        return;
+                    }
+                }
+            }
+            if cat.t > cat.dur {
+                decide(cat, &cur, world, ball.as_deref());
+            }
+        }
+        St::Rise => {
+            cat.frame = "rise";
+            if cat.t > cat.dur {
+                cat.go(St::Move, 1.0);
+            }
+        }
+        St::Move => {
+            let Some(mut tgt) = cat.target else {
+                cat.go(St::Sit, rnd_range(2.0, 5.0));
+                return;
+            };
+            if tgt.ball {
+                let b = ball.as_deref();
+                if !ball_on(b, &cur) {
+                    cat.target = None;
+                    cat.go(St::Sit, 0.2);
+                    return;
+                }
+                let b = b.unwrap();
+                // A bolinha rolou: corrige o rumo.
+                tgt.x = b.x - (if b.x >= cat.x { 1.0 } else { -1.0 }) * 8.0 * s;
+                cat.target = Some(tgt);
+                if (b.x - cat.x).abs() < 11.0 * s {
+                    cat.face = if b.x >= cat.x { 1.0 } else { -1.0 };
+                    cat.target = Some(Target {
+                        x: cat.x,
+                        pounce: true,
+                        bat: true,
+                        ..Default::default()
+                    });
+                    cat.go(St::Crouch, rnd_range(0.2, 0.45));
+                    return;
+                }
+            }
+            // Para pular ou escalar ele pode ir até a beirada.
+            let m = if tgt.jump.is_some() || tgt.climb.is_some() {
+                s
+            } else {
+                TUNING.edge_margin * s
+            };
+            let tx = tgt.x.clamp(cur.x1 + m, cur.x2 - m);
+            let dx = tx - cat.x;
+            if dx.abs() > 0.5 {
+                cat.face = if dx > 0.0 { 1.0 } else { -1.0 };
+            }
+            let sp = (if cat.run {
+                TUNING.run_speed
+            } else {
+                TUNING.walk_speed
+            }) * s
+                * cat.e().speed;
+            let mv = dx.abs().min(sp * dt);
+            cat.x += sign(dx) * mv;
+            cat.dist += mv / s;
+            cat.frame = if cat.run {
+                ["run1", "run2", "run3", "run4"][((cat.dist / 3.4).floor() as usize) % 4]
+            } else {
+                ["walk1", "walk2", "walk3", "walk4"][((cat.dist / 2.2).floor() as usize) % 4]
+            };
+            if (tx - cat.x).abs() < 0.5 {
+                if let Some(c) = tgt.climb {
+                    cat.target = None;
+                    cat.face = c.side;
+                    if c.gap > 2.0 * s {
+                        cat.target = Some(tgt);
+                        cat.go(St::Crouch, rnd_range(0.3, 0.5));
+                    } else {
+                        start_climb(cat, c, world);
+                    }
+                } else if let Some(j) = tgt.jump {
+                    cat.face = if j.x >= cat.x { 1.0 } else { -1.0 };
+                    cat.go(St::Crouch, rnd_range(0.35, 0.6));
+                } else if tgt.pounce {
+                    cat.go(St::Crouch, rnd_range(0.3, 0.55));
+                } else {
+                    cat.target = None;
+                    let run = cat.run;
+                    let sit = cat.e().sit;
+                    cat.go(
+                        if run { St::Stop } else { St::Sit },
+                        if run { 0.22 } else { rnd_range(sit.0, sit.1) },
+                    );
+                }
+            }
+        }
+        St::Stop => {
+            cat.frame = if cat.t < 0.1 { "run4" } else { "rise" };
+            if cat.t > cat.dur {
+                let sit = cat.e().sit;
+                cat.go(St::Sit, rnd_range(sit.0, sit.1));
+            }
+        }
+        St::Crouch => {
+            // Rebola o bumbum antes de pular.
+            cat.frame = if (cat.t * 9.0).floor() as i64 % 2 != 0 {
+                "crouch1"
+            } else {
+                "crouch2"
+            };
+            if cat.t > cat.dur {
+                let tgt = cat.target.take();
+                match tgt {
+                    Some(t) if t.hop_to.is_some() => {
+                        cat.launch(t.hop_to.unwrap(), cur.y, t.arc);
+                        cat.pouncing = true;
+                        cat.trap = t.trap;
+                    }
+                    Some(t) if t.climb.is_some() => start_climb(cat, t.climb.unwrap(), world),
+                    Some(t) if t.jump.is_some() => {
+                        let j = t.jump.unwrap();
+                        cat.launch(j.x, j.y, j.arc);
+                    }
+                    Some(t) if t.soft => {
+                        bat_ball(cat, ball.as_deref_mut(), true);
+                        cat.go(St::Swat, 0.28);
+                    }
+                    _ => {
+                        if tgt.map_or(false, |t| t.bat) {
+                            bat_ball(cat, ball.as_deref_mut(), false);
+                        }
+                        pounce(cat, &cur);
+                    }
+                }
+            }
+        }
+        St::Land => {
+            cat.frame = if cat.t < cat.dur * 0.4 {
+                "fall"
+            } else {
+                "run4"
+            };
+            if cat.t > cat.dur {
+                if ball
+                    .as_deref()
+                    .map_or(false, |b| b.key.is_some() && b.hold.is_none())
+                {
+                    cat.go(St::Sit, 0.2);
+                } else if cat.play > 0 {
+                    start_play_move(cat, &cur, world);
+                } else {
+                    let sit = cat.e().sit;
+                    let d = if cat.spree > 0 {
+                        rnd_range(0.25, 0.8)
+                    } else {
+                        rnd_range(sit.0, sit.1)
+                    };
+                    cat.go(St::Sit, d);
+                }
+            }
+        }
+        St::Loaf | St::Sleep => {
+            // Bolinha voando ou na mão de alguém acorda o gato.
+            if ball
+                .as_deref()
+                .map_or(false, |b| b.hold.is_some() || b.st == BallSt::Air)
+            {
+                cat.go(St::Wake, 0.25);
+                return;
+            }
+            if cat.st == St::Sleep {
+                cat.frame = if (cat.t * 0.9).floor() as i64 % 2 != 0 {
+                    "sleep2"
+                } else {
+                    "sleep1"
+                };
+                // Dormindo, o cansaço vai embora até acordar descansado.
+                cat.tired = (cat.tired - (cat.sleep_from / cat.dur.max(1.0)) * dt).max(0.0);
+                if cat.t > cat.dur {
+                    cat.go(St::Wake, 0.4);
+                }
+                return;
+            }
+            cat.frame = "loaf";
+            if cat.t > cat.dur {
+                if cat.to_sleep || cat.tired > 0.6 {
+                    let e = cat.e();
+                    cat.sleep_from = cat.tired.max(0.3);
+                    let d = e.sleep_full * cat.sleep_from * rnd_range(0.7, 1.3);
+                    cat.go(St::Sleep, d);
+                } else {
+                    cat.go(St::Stretch, 1.0);
+                }
+            }
+        }
+        St::Swat => {
+            // Tapa rápido com a pata da frente.
+            cat.frame = "stretch";
+            if cat.t > cat.dur {
+                cat.go(St::Sit, 0.15);
+            }
+        }
+        St::Wake => {
+            cat.frame = "loaf";
+            if cat.t > cat.dur {
+                cat.go(St::Stretch, 1.0);
+            }
+        }
+        St::Stretch => {
+            cat.frame = "stretch";
+            if cat.t > cat.dur {
+                cat.go(St::Sit, rnd_range(2.0, 4.0));
+            }
+        }
+        _ => cat.go(St::Sit, 2.0),
+    }
+}
+
+/// O que precisa para desenhar o quadro atual.
+pub fn pose(cat: &Cat) -> Pose {
+    let face = if cat.face < 0.0 { -1 } else { 1 };
+    match cat.st {
+        St::Held => {
+            let h = cat.hold.unwrap();
+            Pose {
+                frame: "hang",
+                face,
+                mode: if h.by == By::Scruff {
+                    Mode::Scruff
+                } else {
+                    Mode::Tail
+                },
+                shear: js_round(h.shear * 10.0) / 10.0,
+            }
+        }
+        St::Climb => Pose {
+            frame: cat.frame,
+            face,
+            mode: Mode::Climb,
+            shear: 0.0,
+        },
+        St::Ceiling => Pose {
+            frame: cat.frame,
+            face,
+            mode: Mode::Ceiling,
+            shear: 0.0,
+        },
+        _ => Pose {
+            frame: cat.frame,
+            face,
+            mode: Mode::Stand,
+            shear: 0.0,
+        },
+    }
+}

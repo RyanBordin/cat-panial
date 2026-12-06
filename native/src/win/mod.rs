@@ -1,0 +1,1084 @@
+// O gato no Windows: janelinha transparente, mouse, menus, bandeja e o loop.
+// Mesmo comportamento da versão em Electron (src/main.js), sem navegador.
+
+mod gfx;
+mod sys;
+
+use crate::ball::{Ball, BALL};
+use crate::brain::{self, By, Cat, Command, St, ENERGY, TUNING};
+use crate::config::{Config, COLORS, SIZES};
+use crate::layout::{anchor, js_round, pixels, Pose, CH, CW};
+use crate::world::{build_world, Display, Win, World};
+use gfx::{Px, Sprite};
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
+use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Registry::*;
+use windows_sys::Win32::System::Threading::*;
+use windows_sys::Win32::UI::HiDpi::{
+    GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows_sys::Win32::UI::Shell::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+// Ritmo do loop: 60 quadros por segundo quando ele se mexe; parado e sem o
+// mouse por perto, 8 bastam.
+const TICK: Duration = Duration::from_micros(16_667);
+const CALM_TICK: Duration = Duration::from_millis(125);
+const CALM_AFTER: Duration = Duration::from_millis(400);
+const STEP_MAX: f64 = 0.05;
+const POLL: Duration = Duration::from_millis(250);
+const CALM_POLL: Duration = Duration::from_millis(500);
+
+const WM_TRAY: u32 = WM_APP + 1;
+const WM_CALL: u32 = WM_APP + 2;
+const BW: i32 = BALL as i32 + 2; // janela da bolinha, com 1 pixel de folga
+
+// Itens dos menus.
+const ID_BALL: u32 = 1;
+const ID_PLAY: u32 = 2;
+const ID_SLEEP: u32 = 3;
+const ID_CALL: u32 = 4;
+const ID_ENERGY: u32 = 10; // + 1..5
+const ID_LOCK: u32 = 20;
+const ID_COLOR: u32 = 30; // + índice
+const ID_SIZE: u32 = 40; // + índice
+const ID_CLIMB: u32 = 50;
+const ID_HIDE_FS: u32 = 51;
+const ID_AUTOSTART: u32 = 52;
+const ID_QUIT: u32 = 99;
+
+const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const RUN_VALUE: &str = "Cat Panial";
+
+fn w(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+// --- Eventos: a janela só anota o que aconteceu; o loop trata depois. -------
+
+enum Ev {
+    Down(HWND, i32, i32),
+    Up(HWND),
+    Menu(HWND),
+    Tray,
+    Call,
+    Displays,
+    TaskbarCreated,
+    Quit,
+}
+
+thread_local! {
+    static EVENTS: RefCell<Vec<Ev>> = const { RefCell::new(Vec::new()) };
+    static TASKBAR_MSG: Cell<u32> = const { Cell::new(0) };
+}
+
+fn push(e: Ev) {
+    EVENTS.with(|q| q.borrow_mut().push(e));
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let x = (lp & 0xffff) as i16 as i32;
+    let y = ((lp >> 16) & 0xffff) as i16 as i32;
+    match msg {
+        WM_LBUTTONDOWN => push(Ev::Down(hwnd, x, y)),
+        WM_LBUTTONUP | WM_CAPTURECHANGED => push(Ev::Up(hwnd)),
+        WM_RBUTTONUP => push(Ev::Menu(hwnd)),
+        WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT,
+        WM_SETCURSOR => {
+            SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+            return 1;
+        }
+        WM_TRAY => {
+            let m = (lp & 0xffff) as u32;
+            if m == WM_LBUTTONUP || m == WM_RBUTTONUP {
+                push(Ev::Tray);
+            }
+        }
+        WM_CALL => push(Ev::Call),
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => push(Ev::Displays),
+        WM_ENDSESSION if wp != 0 => push(Ev::Quit),
+        _ if msg != 0 && msg == TASKBAR_MSG.with(|c| c.get()) => push(Ev::TaskbarCreated),
+        _ => return DefWindowProcW(hwnd, msg, wp, lp),
+    }
+    0
+}
+
+// --- O app ---------------------------------------------------------------
+
+struct Pressed {
+    x: i32,
+    y: i32,
+    at: Instant,
+    by: By,
+}
+
+struct App {
+    hinst: HINSTANCE,
+    app_hwnd: HWND,
+    pid: u32,
+    config: Config,
+    config_path: Option<PathBuf>,
+    dpi: f64,
+    cat: Cat,
+    sprite: Sprite,
+    ball: Option<Ball>,
+    ball_sprite: Option<Sprite>,
+    ball_pressed: bool,
+    pressed: Option<Pressed>,
+    displays: Vec<Display>,
+    windows: Vec<Win>,
+    fg_fullscreen: bool,
+    world: World,
+    world_key: Option<(u64, u64, Option<u64>, i32, Option<u64>)>,
+    displays_ver: u64,
+    windows_ver: u64,
+    last_pose: Option<Pose>,
+    last_tick: Instant,
+    last_move: Instant,
+    calm: bool,
+    next_poll: Instant,
+    next_top: Instant,
+    next_displays: Instant,
+    next_sleep_cmd: Instant,
+    tray_icon: HICON,
+    quit: bool,
+}
+
+pub fn run() {
+    unsafe {
+        // Uma instância só: a segunda chama o gato até o mouse e sai.
+        let mutex_name = w("CatPanialNative.SingleInstance");
+        CreateMutexW(null(), 1, mutex_name.as_ptr());
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let cls = w("CatPanialApp");
+            let other = FindWindowW(cls.as_ptr(), null());
+            if !other.is_null() {
+                PostMessageW(other, WM_CALL, 0, 0);
+            }
+            return;
+        }
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let hinst = GetModuleHandleW(null());
+        for (name, cursor) in [("CatPanialApp", false), ("CatPanialSprite", true)] {
+            let cls = w(name);
+            let wc = WNDCLASSW {
+                style: 0,
+                lpfnWndProc: Some(wndproc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: hinst,
+                hIcon: null_mut(),
+                hCursor: if cursor {
+                    LoadCursorW(null_mut(), IDC_HAND)
+                } else {
+                    null_mut()
+                },
+                hbrBackground: null_mut(),
+                lpszMenuName: null(),
+                lpszClassName: cls.as_ptr(),
+            };
+            RegisterClassW(&wc);
+            std::mem::forget(cls);
+        }
+        let tb = w("TaskbarCreated");
+        TASKBAR_MSG.with(|c| c.set(RegisterWindowMessageW(tb.as_ptr())));
+
+        let mut app = App::new(hinst);
+        app.main_loop();
+        app.shutdown();
+    }
+}
+
+fn sprite_window(hinst: HINSTANCE, w_: i32, h_: i32) -> HWND {
+    let cls = w("CatPanialSprite");
+    let title = w("Cat Panial");
+    unsafe {
+        CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            cls.as_ptr(),
+            title.as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            w_,
+            h_,
+            null_mut(),
+            null_mut(),
+            hinst,
+            null(),
+        )
+    }
+}
+
+fn config_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|a| {
+        PathBuf::from(a)
+            .join("Cat Panial")
+            .join("cat-panial-config.json")
+    })
+}
+
+fn cursor_pos() -> (i32, i32) {
+    let mut p = POINT { x: 0, y: 0 };
+    unsafe { GetCursorPos(&mut p) };
+    (p.x, p.y)
+}
+
+impl App {
+    fn new(hinst: HINSTANCE) -> App {
+        let path = config_path();
+        let config = path
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|t| Config::parse(&t))
+            .unwrap_or_default();
+        let app_hwnd = unsafe {
+            let cls = w("CatPanialApp");
+            let title = w("Cat Panial");
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                cls.as_ptr(),
+                title.as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                null_mut(),
+                null_mut(),
+                hinst,
+                null(),
+            )
+        };
+        let displays = sys::displays();
+        let dpi = unsafe { GetDpiForSystem() } as f64 / 96.0;
+        let now = Instant::now();
+        let mut app = App {
+            hinst,
+            app_hwnd,
+            pid: unsafe { GetCurrentProcessId() },
+            config,
+            config_path: path,
+            dpi: if dpi > 0.0 { dpi } else { 1.0 },
+            cat: Cat::new(0.0, 0.0, 4.0),
+            sprite: Sprite::new(sprite_window(hinst, CW * 4, CH * 4)),
+            ball: None,
+            ball_sprite: None,
+            ball_pressed: false,
+            pressed: None,
+            displays,
+            windows: Vec::new(),
+            fg_fullscreen: false,
+            world: World::default(),
+            world_key: None,
+            displays_ver: 1,
+            windows_ver: 1,
+            last_pose: None,
+            last_tick: now,
+            last_move: now,
+            calm: false,
+            next_poll: now,
+            next_top: now,
+            next_displays: now + Duration::from_secs(3),
+            next_sleep_cmd: now + Duration::from_millis(1500),
+            tray_icon: null_mut(),
+            quit: false,
+        };
+        let s = app.scale();
+        let (x, y) = app
+            .displays
+            .first()
+            .map(|d| (d.work.x + d.work.width / 2.0, d.work.y + 10.0))
+            .unwrap_or((500.0, 10.0));
+        app.cat = Cat::new(x, y, s as f64);
+        app.cat.climb = app.config.climb;
+        app.cat.energy = app.config.energy;
+        app.add_tray();
+        app.poll_windows();
+        if std::env::var_os("CAT_PANIAL_BALL").is_some() {
+            app.start_ball();
+        }
+        app
+    }
+
+    /// Tamanho de cada pixel do desenho na tela: o tamanho escolhido vezes o
+    /// zoom do Windows, arredondado para o desenho continuar nítido.
+    fn scale(&self) -> i32 {
+        ((self.config.scale as f64 * self.dpi).round() as i32).max(1)
+    }
+
+    fn save(&self) {
+        if let Some(p) = &self.config_path {
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(p, self.config.to_json());
+        }
+    }
+
+    // --- Mundo -------------------------------------------------------------
+
+    fn refresh_displays(&mut self) {
+        let d = sys::displays();
+        if d != self.displays && !d.is_empty() {
+            self.displays = d;
+            self.displays_ver += 1;
+        }
+        let dpi = unsafe { GetDpiForSystem() } as f64 / 96.0;
+        if dpi > 0.0 && dpi != self.dpi {
+            self.dpi = dpi;
+            self.apply_scale();
+        }
+    }
+
+    fn poll_windows(&mut self) {
+        let list = if self.config.climb {
+            sys::windows(self.pid)
+        } else {
+            Vec::new()
+        };
+        if list != self.windows {
+            self.windows = list;
+            self.windows_ver += 1;
+        }
+        self.fg_fullscreen = sys::foreground(self.pid).map_or(false, |r| {
+            self.displays.iter().any(|d| {
+                (r.x - d.bounds.x).abs() <= 2.0
+                    && (r.y - d.bounds.y).abs() <= 2.0
+                    && (r.width - d.bounds.width).abs() <= 2.0
+                    && (r.height - d.bounds.height).abs() <= 2.0
+            })
+        });
+    }
+
+    fn lock_id(&self) -> Option<u64> {
+        self.config
+            .lock_display
+            .filter(|id| self.displays.iter().any(|d| d.id == *id))
+    }
+
+    fn display_at(&self, x: f64, y: f64) -> Option<&Display> {
+        self.displays
+            .iter()
+            .find(|d| {
+                x >= d.bounds.x
+                    && x < d.bounds.x + d.bounds.width
+                    && y >= d.bounds.y - 2000.0
+                    && y < d.bounds.y + d.bounds.height + 2000.0
+            })
+            .or(self.displays.first())
+    }
+
+    /// Só remonta o mundo quando muda alguma coisa nele.
+    fn update_world(&mut self, cursor: (i32, i32)) {
+        let s = self.scale();
+        let lock = self.lock_id();
+        let (cx, cy) = (cursor.0 as f64, cursor.1 as f64);
+        let home = if lock.is_none() && self.displays.len() > 1 {
+            self.displays
+                .iter()
+                .find(|o| {
+                    cx >= o.bounds.x
+                        && cx < o.bounds.x + o.bounds.width
+                        && cy >= o.bounds.y
+                        && cy < o.bounds.y + o.bounds.height
+                })
+                .map(|d| d.id)
+        } else {
+            None
+        };
+        let key = (self.displays_ver, self.windows_ver, lock, s, home);
+        if self.world_key != Some(key) {
+            let none: [Win; 0] = [];
+            let wins: &[Win] = if self.config.climb {
+                &self.windows
+            } else {
+                &none
+            };
+            let sf = s as f64;
+            self.world = build_world(
+                &self.displays,
+                wins,
+                lock,
+                Some((cx, cy)),
+                2.0 * TUNING.edge_margin * sf + 4.0 * sf,
+                TUNING.headroom * sf,
+            );
+            self.world_key = Some(key);
+        }
+        self.world.cursor = Some((cx, cy));
+    }
+
+    // --- Desenho -----------------------------------------------------------
+
+    fn cat_grid(p: &Pose, rgb: u32) -> Vec<Option<Px>> {
+        let mut g = vec![None; (CW * CH) as usize];
+        let px = pixels(p);
+        for &(x, y) in &px {
+            if (0..CW).contains(&x) && (0..CH).contains(&y) {
+                g[(y * CW + x) as usize] = Some(Px::Color(rgb));
+            }
+        }
+        // Folga de 1 pixel em volta, invisível, para ficar fácil de pegar.
+        for &(x, y) in &px {
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if (0..CW).contains(&nx)
+                        && (0..CH).contains(&ny)
+                        && g[(ny * CW + nx) as usize].is_none()
+                    {
+                        g[(ny * CW + nx) as usize] = Some(Px::Grip);
+                    }
+                }
+            }
+        }
+        g
+    }
+
+    fn ball_grid() -> Vec<Option<Px>> {
+        const ROWS: [&str; 5] = [".###.", "#####", "#####", "#####", ".###."];
+        let mut g = vec![Some(Px::Grip); (BW * BW) as usize];
+        for (y, r) in ROWS.iter().enumerate() {
+            for (x, c) in r.bytes().enumerate() {
+                if c == b'#' {
+                    g[(y as i32 + 1) as usize * BW as usize + x + 1] = Some(Px::Color(0xe8475f));
+                }
+            }
+        }
+        g[(2 * BW + 2) as usize] = Some(Px::Color(0xffd6dc)); // brilho
+        g
+    }
+
+    fn place_cat(&mut self, now: Instant) {
+        let s = self.scale();
+        let p = brain::pose(&self.cat);
+        let a = anchor(&p);
+        let x = js_round(self.cat.x - a.0 * s as f64) as i32;
+        let y = js_round(self.cat.y - a.1 * s as f64) as i32;
+        if (x, y) != (self.sprite.x, self.sprite.y) {
+            self.last_move = now;
+        }
+        if self.last_pose != Some(p) || self.sprite.size() != (CW * s, CH * s) {
+            self.last_pose = Some(p);
+            let g = Self::cat_grid(&p, self.config.rgb());
+            self.sprite.draw(CW, CH, s, &g, x, y);
+        } else {
+            self.sprite.move_to(x, y);
+        }
+        let hide = self.config.hide_fullscreen && self.fg_fullscreen && self.cat.st != St::Held;
+        self.sprite.show(!hide);
+    }
+
+    fn place_ball(&mut self) {
+        let s = self.scale();
+        let (Some(b), Some(sp)) = (self.ball.as_ref(), self.ball_sprite.as_mut()) else {
+            return;
+        };
+        let x = js_round(b.x - (BW as f64 / 2.0) * s as f64) as i32;
+        let y = js_round(b.y - (BW as f64 - 1.0) * s as f64) as i32;
+        if sp.size() != (BW * s, BW * s) {
+            sp.draw(BW, BW, s, &Self::ball_grid(), x, y);
+        } else {
+            sp.move_to(x, y);
+        }
+        sp.show(true);
+    }
+
+    // --- Bolinha -----------------------------------------------------------
+
+    fn start_ball(&mut self) {
+        if self.ball.is_some() {
+            return;
+        }
+        let s = self.scale() as f64;
+        let mut b = Ball::new(
+            self.cat.x + self.cat.face * 40.0 * s,
+            self.cat.y - 60.0 * s,
+            s,
+        );
+        b.vx = self.cat.face * 60.0;
+        self.ball = Some(b);
+        self.ball_sprite = Some(Sprite::new(sprite_window(self.hinst, BW * 4, BW * 4)));
+        brain::command(&mut self.cat, Command::Ball);
+    }
+
+    fn stop_ball(&mut self) {
+        if let Some(mut sp) = self.ball_sprite.take() {
+            sp.destroy();
+        }
+        self.ball = None;
+        self.ball_pressed = false;
+    }
+
+    // --- Loop --------------------------------------------------------------
+
+    fn tick(&mut self) {
+        let now = Instant::now();
+        let cap = if self.calm { 0.5 } else { STEP_MAX };
+        let mut elapsed = (now - self.last_tick).as_secs_f64().min(cap);
+        self.last_tick = now;
+
+        if now >= self.next_displays {
+            self.next_displays = now + Duration::from_secs(3);
+            self.refresh_displays();
+        }
+        if now >= self.next_poll {
+            self.poll_windows();
+            self.next_poll = now + if self.calm { CALM_POLL } else { POLL };
+        }
+        if now >= self.next_top {
+            self.next_top = now + Duration::from_secs(1);
+            self.keep_on_top();
+        }
+        if std::env::var_os("CAT_PANIAL_SLEEP").is_some() && now >= self.next_sleep_cmd {
+            // Usado para medir o consumo com ele dormindo.
+            self.next_sleep_cmd = now + Duration::from_secs(1);
+            if !matches!(self.cat.st, St::Sleep | St::Loaf) {
+                brain::command(&mut self.cat, Command::Sleep);
+            }
+        }
+
+        let cursor = cursor_pos();
+        if let Some(p) = &self.pressed {
+            if self.cat.hold.is_none() {
+                // Vira arraste se o mouse andou um pouco ou segurou um tempinho.
+                let moved = (((cursor.0 - p.x).pow(2) + (cursor.1 - p.y).pow(2)) as f64).sqrt();
+                if moved > 4.0 || p.at.elapsed() > Duration::from_millis(180) {
+                    let by = p.by;
+                    brain::grab(&mut self.cat, by);
+                }
+            }
+        }
+        if let Some(h) = self.cat.hold.as_mut() {
+            h.x = cursor.0 as f64;
+            h.y = cursor.1 as f64;
+        }
+        self.update_world(cursor);
+        let s = self.scale() as f64;
+        if let Some(b) = self.ball.as_mut() {
+            if let Some(h) = b.hold.as_mut() {
+                h.x = cursor.0 as f64;
+                h.y = cursor.1 as f64 + (BALL / 2.0) * s;
+            }
+            b.step(elapsed, &self.world);
+        }
+        loop {
+            let dt = elapsed.min(STEP_MAX);
+            brain::step(&mut self.cat, dt, &self.world, self.ball.as_mut());
+            elapsed -= dt;
+            if elapsed <= 1e-4 {
+                break;
+            }
+        }
+        self.place_cat(now);
+        self.place_ball();
+
+        // Ritmo calmo: parado, sem bolinha, sem ninguém segurando e sem o
+        // mouse perto (para pegar o gato responder na hora).
+        let (sx, sy) = (self.sprite.x as i64, self.sprite.y as i64);
+        let (ww, wh) = (self.sprite.size().0 as i64, self.sprite.size().1 as i64);
+        let (cx, cy) = (cursor.0 as i64, cursor.1 as i64);
+        let near = cx > sx - ww && cx < sx + 2 * ww && cy > sy - wh && cy < sy + 2 * wh;
+        self.calm = self.ball.is_none()
+            && self.pressed.is_none()
+            && self.cat.hold.is_none()
+            && !near
+            && !self.cat.st.busy()
+            && now - self.last_move > CALM_AFTER;
+    }
+
+    fn keep_on_top(&self) {
+        for sp in std::iter::once(&self.sprite).chain(self.ball_sprite.as_ref()) {
+            if sp.visible {
+                unsafe {
+                    SetWindowPos(
+                        sp.hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    )
+                };
+            }
+        }
+    }
+
+    unsafe fn main_loop(&mut self) {
+        let timer = CreateWaitableTimerExW(
+            null(),
+            null(),
+            CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+            TIMER_ALL_ACCESS,
+        );
+        let timer = if timer.is_null() {
+            CreateWaitableTimerW(null(), 0, null())
+        } else {
+            timer
+        };
+        let mut next = Instant::now();
+        loop {
+            let wait = next.saturating_duration_since(Instant::now());
+            let due: i64 = -((wait.as_micros() as i64 * 10).max(1));
+            SetWaitableTimer(timer, &due, 0, None, null(), 0);
+            loop {
+                let r = MsgWaitForMultipleObjectsEx(
+                    1,
+                    &timer,
+                    INFINITE,
+                    QS_ALLINPUT,
+                    MWMO_INPUTAVAILABLE,
+                );
+                let mut msg: MSG = std::mem::zeroed();
+                while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    if msg.message == WM_QUIT {
+                        self.quit = true;
+                    }
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                self.handle_events();
+                if self.quit {
+                    CloseHandle(timer);
+                    return;
+                }
+                if r == WAIT_OBJECT_0 {
+                    break;
+                }
+            }
+            let start = Instant::now();
+            self.tick();
+            next = start + if self.calm { CALM_TICK } else { TICK };
+        }
+    }
+
+    fn handle_events(&mut self) {
+        loop {
+            let evs = EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()));
+            if evs.is_empty() {
+                return;
+            }
+            for e in evs {
+                self.handle(e);
+            }
+        }
+    }
+
+    fn is_ball(&self, h: HWND) -> bool {
+        self.ball_sprite.as_ref().map_or(false, |s| s.hwnd == h)
+    }
+
+    fn handle(&mut self, e: Ev) {
+        match e {
+            Ev::Down(h, x, _y) if h == self.sprite.hwnd => {
+                let s = self.scale();
+                let lx = (x as f64 / s as f64).floor();
+                // Pegou na frente do corpo: pendura pelo cangote. Atrás: pelo rabo.
+                let a = anchor(&brain::pose(&self.cat));
+                let front = (lx + 0.5 - a.0) * self.cat.face > -1.0;
+                let c = cursor_pos();
+                self.pressed = Some(Pressed {
+                    x: c.0,
+                    y: c.1,
+                    at: Instant::now(),
+                    by: if front { By::Scruff } else { By::Tail },
+                });
+                unsafe { SetCapture(h) };
+                self.calm = false;
+            }
+            Ev::Down(h, _, _) if self.is_ball(h) => {
+                if let Some(b) = self.ball.as_mut() {
+                    b.grab();
+                }
+                self.ball_pressed = true;
+                unsafe { SetCapture(h) };
+            }
+            Ev::Up(h) if self.is_ball(h) => {
+                if self.ball_pressed {
+                    self.ball_pressed = false;
+                    if let Some(b) = self.ball.as_mut() {
+                        b.release();
+                    }
+                    unsafe { ReleaseCapture() };
+                }
+            }
+            Ev::Up(h) if h == self.sprite.hwnd => {
+                if self.cat.hold.is_some() {
+                    brain::release(&mut self.cat);
+                    self.follow_lock();
+                } else if self.pressed.is_some() {
+                    brain::poke(&mut self.cat);
+                }
+                if self.pressed.take().is_some() {
+                    unsafe { ReleaseCapture() };
+                }
+            }
+            Ev::Menu(h) if h == self.sprite.hwnd || self.is_ball(h) => self.popup(false),
+            Ev::Tray => self.popup(true),
+            Ev::Call => self.call_cat(),
+            Ev::Displays => {
+                self.refresh_displays();
+                self.last_pose = None;
+            }
+            Ev::TaskbarCreated => self.add_tray(),
+            Ev::Quit => self.quit = true,
+            _ => {}
+        }
+    }
+
+    fn call_cat(&mut self) {
+        let c = cursor_pos();
+        let top = self
+            .display_at(c.0 as f64, c.1 as f64)
+            .map_or(c.1 as f64, |d| d.work.y + 10.0);
+        self.pressed = None;
+        if self.cat.hold.is_some() {
+            brain::release(&mut self.cat);
+        }
+        let cat = &mut self.cat;
+        cat.x = c.0 as f64;
+        cat.y = top;
+        cat.vx = 0.0;
+        cat.vy = 0.0;
+        cat.st = St::Air;
+        cat.surf_key = None;
+        cat.target = None;
+        cat.wall = None;
+        cat.ceil = None;
+        self.follow_lock();
+    }
+
+    /// Travado e solto em outro monitor pela mão do dono: a trava vai junto.
+    fn follow_lock(&mut self) {
+        if self.config.lock_display.is_none() {
+            return;
+        }
+        let id = self.display_at(self.cat.x, self.cat.y - 4.0).map(|d| d.id);
+        if id.is_some() && id != self.config.lock_display {
+            self.config.lock_display = id;
+            self.save();
+        }
+    }
+
+    fn apply_scale(&mut self) {
+        let s = self.scale() as f64;
+        self.cat.scale = s;
+        if let Some(b) = self.ball.as_mut() {
+            b.scale = s;
+        }
+        // O gato e a bolinha se redesenham no próximo quadro com o tamanho novo.
+        self.last_pose = None;
+    }
+
+    // --- Menus e bandeja -----------------------------------------------------
+
+    fn popup(&mut self, tray: bool) {
+        unsafe {
+            let m = CreatePopupMenu();
+            let add = |menu: HMENU, id: u32, text: &str, checked: bool, enabled: bool| {
+                let t = w(text);
+                let mut f = MF_STRING;
+                if checked {
+                    f |= MF_CHECKED;
+                }
+                if !enabled {
+                    f |= MF_GRAYED;
+                }
+                AppendMenuW(menu, f, id as usize, t.as_ptr());
+            };
+            let sep = |menu: HMENU| {
+                AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            };
+            let sub = |menu: HMENU, child: HMENU, text: &str| {
+                let t = w(text);
+                AppendMenuW(menu, MF_POPUP, child as usize, t.as_ptr());
+            };
+            let radio = |menu: HMENU, first: u32, last: u32, on: u32| {
+                CheckMenuRadioItem(menu, first, last, on, MF_BYCOMMAND);
+            };
+
+            let energy = CreatePopupMenu();
+            for n in 1..=5u32 {
+                add(
+                    energy,
+                    ID_ENERGY + n,
+                    &format!("{} · {}", n, ENERGY[n as usize - 1].label),
+                    false,
+                    true,
+                );
+            }
+            radio(
+                energy,
+                ID_ENERGY + 1,
+                ID_ENERGY + 5,
+                ID_ENERGY + self.config.energy as u32,
+            );
+            let colors = CreatePopupMenu();
+            for (i, c) in COLORS.iter().enumerate() {
+                add(colors, ID_COLOR + i as u32, c.1, false, true);
+            }
+            let ci = COLORS
+                .iter()
+                .position(|c| c.0 == self.config.color)
+                .unwrap_or(0) as u32;
+            radio(
+                colors,
+                ID_COLOR,
+                ID_COLOR + COLORS.len() as u32 - 1,
+                ID_COLOR + ci,
+            );
+
+            let ball_label = if self.ball.is_some() {
+                "Guardar a bolinha"
+            } else {
+                "Brincar com a bolinha"
+            };
+            let multi = self.displays.len() > 1;
+            if tray {
+                add(m, 0, "Cat Panial", false, false);
+                sep(m);
+                add(m, ID_BALL, ball_label, false, true);
+                add(m, ID_PLAY, "Brincar sozinho", false, true);
+                add(m, ID_SLEEP, "Dormir", false, true);
+                add(m, ID_CALL, "Chamar o gato até o mouse", false, true);
+                sep(m);
+                sub(m, energy, "Energia");
+                if multi {
+                    add(
+                        m,
+                        ID_LOCK,
+                        "Travar neste monitor",
+                        self.config.lock_display.is_some(),
+                        true,
+                    );
+                }
+                sub(m, colors, "Cor");
+                let sizes = CreatePopupMenu();
+                for (i, s) in SIZES.iter().enumerate() {
+                    add(sizes, ID_SIZE + i as u32, s.1, false, true);
+                }
+                let si = SIZES
+                    .iter()
+                    .position(|s| s.0 == self.config.scale)
+                    .map(|i| i as u32);
+                if let Some(si) = si {
+                    radio(
+                        sizes,
+                        ID_SIZE,
+                        ID_SIZE + SIZES.len() as u32 - 1,
+                        ID_SIZE + si,
+                    );
+                }
+                sub(m, sizes, "Tamanho");
+                add(m, ID_CLIMB, "Subir nas janelas", self.config.climb, true);
+                add(
+                    m,
+                    ID_HIDE_FS,
+                    "Esconder com app em tela cheia",
+                    self.config.hide_fullscreen,
+                    true,
+                );
+                add(
+                    m,
+                    ID_AUTOSTART,
+                    "Abrir junto com o computador",
+                    autostart_enabled(),
+                    true,
+                );
+                sep(m);
+                add(m, ID_QUIT, "Sair", false, true);
+            } else {
+                add(m, ID_BALL, ball_label, false, true);
+                sub(m, energy, "Energia");
+                if multi {
+                    add(
+                        m,
+                        ID_LOCK,
+                        "Travar neste monitor",
+                        self.config.lock_display.is_some(),
+                        true,
+                    );
+                }
+                sub(m, colors, "Cor");
+                add(m, ID_SLEEP, "Dormir", false, true);
+            }
+
+            // O menu só fecha direito (clicando fora) se a dona dele estiver
+            // em primeiro plano. O gato espera enquanto o menu está aberto.
+            let c = cursor_pos();
+            SetForegroundWindow(self.app_hwnd);
+            let id = TrackPopupMenuEx(
+                m,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+                c.0,
+                c.1,
+                self.app_hwnd,
+                null(),
+            ) as u32;
+            PostMessageW(self.app_hwnd, WM_NULL, 0, 0);
+            DestroyMenu(m);
+            self.pressed = None;
+            self.last_tick = Instant::now();
+            self.menu_command(id);
+        }
+    }
+
+    fn menu_command(&mut self, id: u32) {
+        match id {
+            ID_BALL => {
+                if self.ball.is_some() {
+                    self.stop_ball()
+                } else {
+                    self.start_ball()
+                }
+            }
+            ID_PLAY => brain::command(&mut self.cat, Command::Play),
+            ID_SLEEP => brain::command(&mut self.cat, Command::Sleep),
+            ID_CALL => self.call_cat(),
+            _ if (ID_ENERGY + 1..=ID_ENERGY + 5).contains(&id) => {
+                self.config.energy = (id - ID_ENERGY) as u8;
+                self.cat.energy = self.config.energy;
+                self.save();
+            }
+            ID_LOCK => {
+                self.config.lock_display = if self.config.lock_display.is_some() {
+                    None
+                } else {
+                    self.display_at(self.cat.x, self.cat.y - 4.0).map(|d| d.id)
+                };
+                self.save();
+            }
+            _ if (ID_COLOR..ID_COLOR + COLORS.len() as u32).contains(&id) => {
+                self.config.color = COLORS[(id - ID_COLOR) as usize].0.to_string();
+                self.save();
+                self.last_pose = None;
+                self.add_tray();
+            }
+            _ if (ID_SIZE..ID_SIZE + SIZES.len() as u32).contains(&id) => {
+                self.config.scale = SIZES[(id - ID_SIZE) as usize].0;
+                self.save();
+                self.apply_scale();
+            }
+            ID_CLIMB => {
+                self.config.climb = !self.config.climb;
+                self.cat.climb = self.config.climb;
+                self.save();
+                self.poll_windows();
+            }
+            ID_HIDE_FS => {
+                self.config.hide_fullscreen = !self.config.hide_fullscreen;
+                self.save();
+            }
+            ID_AUTOSTART => set_autostart(!autostart_enabled()),
+            ID_QUIT => self.quit = true,
+            _ => {}
+        }
+    }
+
+    fn tray_data(&self) -> NOTIFYICONDATAW {
+        let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = self.app_hwnd;
+        nid.uID = 1;
+        nid
+    }
+
+    /// Ícone da bandeja: o gatinho sentado, na cor escolhida.
+    fn add_tray(&mut self) {
+        unsafe {
+            let size = GetSystemMetrics(SM_CXSMICON).max(16);
+            let p = Pose {
+                frame: "sit_a",
+                face: 1,
+                mode: crate::layout::Mode::Stand,
+                shear: 0.0,
+            };
+            let px = pixels(&p);
+            let (minx, maxx) = (
+                px.iter().map(|p| p.0).min().unwrap(),
+                px.iter().map(|p| p.0).max().unwrap(),
+            );
+            let (miny, maxy) = (
+                px.iter().map(|p| p.1).min().unwrap(),
+                px.iter().map(|p| p.1).max().unwrap(),
+            );
+            let (gw, gh) = (maxx - minx + 1, maxy - miny + 1);
+            let mut g = vec![None; (gw * gh) as usize];
+            for (x, y) in px {
+                g[((y - miny) * gw + (x - minx)) as usize] = Some(Px::Color(self.config.rgb()));
+            }
+            let icon = gfx::make_icon(size, gw, gh, &g);
+            let mut nid = self.tray_data();
+            nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+            nid.uCallbackMessage = WM_TRAY;
+            nid.hIcon = icon;
+            for (i, c) in "Cat Panial".encode_utf16().enumerate() {
+                nid.szTip[i] = c;
+            }
+            if Shell_NotifyIconW(NIM_MODIFY, &nid) == 0 {
+                Shell_NotifyIconW(NIM_ADD, &nid);
+            }
+            if !self.tray_icon.is_null() {
+                DestroyIcon(self.tray_icon);
+            }
+            self.tray_icon = icon;
+        }
+    }
+
+    fn shutdown(&mut self) {
+        unsafe {
+            let nid = self.tray_data();
+            Shell_NotifyIconW(NIM_DELETE, &nid);
+        }
+        self.stop_ball();
+        self.sprite.destroy();
+    }
+}
+
+// --- Abrir junto com o computador (chave Run do usuário) --------------------
+
+fn autostart_enabled() -> bool {
+    let key = w(RUN_KEY);
+    let val = w(RUN_VALUE);
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            val.as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+        ) == 0
+    }
+}
+
+fn set_autostart(on: bool) {
+    let key = w(RUN_KEY);
+    let val = w(RUN_VALUE);
+    unsafe {
+        if on {
+            let Ok(exe) = std::env::current_exe() else {
+                return;
+            };
+            let data = w(&format!("\"{}\"", exe.display()));
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                val.as_ptr(),
+                REG_SZ,
+                data.as_ptr() as *const _,
+                (data.len() * 2) as u32,
+            );
+        } else {
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), val.as_ptr());
+        }
+    }
+}
