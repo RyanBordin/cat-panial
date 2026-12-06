@@ -1,0 +1,1400 @@
+//! A casinha: um cômodo visto de cima, montado no Tiled, com o gato vivendo
+//! dentro. Aqui fica a parte que não depende do sistema (mapa, caminho, o que
+//! o gato faz e o desenho em pixels); a janela do Windows fica em
+//! `win/casa.rs`.
+
+use crate::layout::{Mode, Pose, Table};
+use crate::rng::{chance, rnd, rnd_range};
+use std::collections::VecDeque;
+
+pub struct RoomData {
+    pub name: &'static str,
+    pub w: i32,
+    pub h: i32,
+    pub tile: i32,
+    pub cols: i32,
+    pub rows: i32,
+    pub pal: &'static [u32],
+    pub bg: &'static [u8],
+    pub solid: &'static [u8],
+    pub objects: &'static [ObjData],
+    pub points: &'static [(&'static str, i32, i32)],
+}
+
+pub struct ObjData {
+    pub name: &'static str,
+    pub kind: &'static str,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    /// Altura do pé (o que ocupa o chão) dita no mapa, ou -1.
+    pub foot: i32,
+    pub px: &'static [u8],
+}
+
+include!(concat!(env!("OUT_DIR"), "/casa.rs"));
+
+/// O exe tem pelo menos um cômodo (ou, no exe de teste, a pasta de mapas).
+pub fn available() -> bool {
+    #[cfg(feature = "mapas-ao-vivo")]
+    if ao_vivo::folder().is_some() {
+        return true;
+    }
+    !ROOMS.is_empty()
+}
+
+#[cfg(feature = "mapas-ao-vivo")]
+#[allow(dead_code, clippy::all)]
+#[path = "../casa_build.rs"]
+mod leitor;
+
+/// Exe de teste: os mapas vêm da pasta pixelartpack/mapas na hora, e
+/// recarregam quando algum arquivo deles muda.
+#[cfg(feature = "mapas-ao-vivo")]
+pub mod ao_vivo {
+    use super::{leitor, ObjData, RoomData};
+    use std::path::PathBuf;
+    use std::time::SystemTime;
+
+    /// A pasta dos mapas: `CAT_PANIAL_MAPAS`, ou pixelartpack/mapas ao lado
+    /// do exe ou umas pastas acima (o exe de teste fica em release/nativo).
+    pub fn folder() -> Option<PathBuf> {
+        if let Some(d) = std::env::var_os("CAT_PANIAL_MAPAS") {
+            return Some(PathBuf::from(d));
+        }
+        let exe = std::env::current_exe().ok()?;
+        let mut dir = exe.parent()?.to_path_buf();
+        for _ in 0..4 {
+            let c = dir.join("pixelartpack").join("mapas");
+            if c.join("sala.tmx").exists()
+                || std::fs::read_dir(&c).map_or(false, |mut r| {
+                    r.any(|e| {
+                        e.map_or(false, |e| {
+                            e.path().extension().map_or(false, |x| x == "tmx")
+                        })
+                    })
+                })
+            {
+                return Some(c);
+            }
+            dir = dir.parent()?.to_path_buf();
+        }
+        None
+    }
+
+    pub struct Watch {
+        files: Vec<(PathBuf, Option<SystemTime>)>,
+    }
+
+    fn stamp(p: &PathBuf) -> Option<SystemTime> {
+        std::fs::metadata(p).and_then(|m| m.modified()).ok()
+    }
+
+    impl Watch {
+        pub fn changed(&self) -> bool {
+            self.files.iter().any(|(p, t)| stamp(p) != *t)
+        }
+    }
+
+    fn leak<T>(v: Vec<T>) -> &'static [T] {
+        Box::leak(v.into_boxed_slice())
+    }
+
+    /// Lê o mapa `name` da pasta. Cada leitura fica na memória até o fim
+    /// (é só para testar mapas).
+    pub fn load(name: &str) -> Option<(&'static RoomData, Watch)> {
+        let dir = folder()?;
+        let mut path = dir.join(format!("{name}.tmx"));
+        if !path.exists() {
+            let mut all: Vec<PathBuf> = std::fs::read_dir(&dir)
+                .ok()?
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().map_or(false, |x| x == "tmx"))
+                .collect();
+            all.sort();
+            path = all.into_iter().next()?;
+        }
+        let mut deps = Vec::new();
+        let m = leitor::read_map(&path, &mut deps)?;
+        let s = |t: String| -> &'static str { Box::leak(t.into_boxed_str()) };
+        let objects: Vec<ObjData> = m
+            .objs
+            .into_iter()
+            .map(|o| ObjData {
+                name: s(o.0),
+                kind: s(o.1),
+                x: o.2,
+                y: o.3,
+                w: o.4,
+                h: o.5,
+                foot: o.6,
+                px: leak(o.7),
+            })
+            .collect();
+        let room = Box::leak(Box::new(RoomData {
+            name: s(m.name),
+            w: m.w,
+            h: m.h,
+            tile: m.tile,
+            cols: m.cols,
+            rows: m.rows,
+            pal: leak(m.pal),
+            bg: leak(m.bg),
+            solid: leak(m.solid),
+            objects: leak(objects),
+            points: leak(m.points.into_iter().map(|(n, x, y)| (s(n), x, y)).collect()),
+        }));
+        let files = deps
+            .into_iter()
+            .map(|p| {
+                let t = stamp(&p);
+                (p, t)
+            })
+            .collect();
+        Some((room, Watch { files }))
+    }
+}
+
+/// Pixel opaco: 0xFF_RRGGBB. Transparente: 0.
+fn unpack(data: &[u8], pal: &[u32], n: usize) -> Vec<u32> {
+    let mut out = Vec::with_capacity(n);
+    for ch in data.chunks_exact(3) {
+        let run = ch[0] as usize + 1;
+        let i = u16::from_le_bytes([ch[1], ch[2]]) as usize;
+        let v = if i == 0 { 0 } else { 0xff00_0000 | pal[i] };
+        out.extend(std::iter::repeat(v).take(run));
+    }
+    out.resize(n, 0);
+    out
+}
+
+/// Lado de cada célula da grade de caminhos, em pixels do mapa.
+pub const CELL: i32 = 4;
+
+pub struct Obj {
+    pub data: &'static ObjData,
+    pub px: Vec<u32>,
+    /// Retângulo do chão que ele ocupa (x0, y0, x1, y1), se ocupa.
+    pub foot: Option<(i32, i32, i32, i32)>,
+    /// Linha usada para saber quem fica na frente.
+    pub depth: i32,
+}
+
+pub struct Room {
+    pub data: &'static RoomData,
+    pub bg: Vec<u32>,
+    pub objs: Vec<Obj>,
+    pub gw: i32,
+    pub gh: i32,
+    pub free: Vec<bool>,
+}
+
+fn is_bed(name: &str) -> bool {
+    name.starts_with("caminha")
+}
+
+impl Room {
+    pub fn new(data: &'static RoomData) -> Room {
+        let bg = unpack(data.bg, data.pal, (data.w * data.h) as usize);
+        let objs: Vec<Obj> = data
+            .objects
+            .iter()
+            .map(|o| {
+                let px = unpack(o.px, data.pal, (o.w * o.h) as usize);
+                let bed = is_bed(o.name);
+                let foot = if bed || o.kind == "livre" {
+                    None
+                } else {
+                    let f = if o.foot >= 0 {
+                        o.foot
+                    } else {
+                        ((o.h as f64 * 0.42).round() as i32).clamp(6, o.h)
+                    };
+                    (f > 0).then_some((o.x + 1, o.y + o.h - f, o.x + o.w - 1, o.y + o.h))
+                };
+                // A caminha fica embaixo do gato quando ele deita nela.
+                let depth = if bed { o.y + 2 } else { o.y + o.h };
+                Obj {
+                    data: o,
+                    px,
+                    foot,
+                    depth,
+                }
+            })
+            .collect();
+        let (gw, gh) = (data.w / CELL, data.h / CELL);
+        let mut room = Room {
+            data,
+            bg,
+            objs,
+            gw,
+            gh,
+            free: vec![false; (gw * gh) as usize],
+        };
+        for cy in 0..gh {
+            for cx in 0..gw {
+                let (x, y) = (cx * CELL + CELL / 2, cy * CELL + CELL / 2);
+                room.free[(cy * gw + cx) as usize] = room.open_at(x, y);
+            }
+        }
+        room
+    }
+
+    fn solid_tile(&self, x: i32, y: i32) -> bool {
+        let d = self.data;
+        if x < 0 || y < 0 || x >= d.w || y >= d.h {
+            return true;
+        }
+        d.solid
+            .get(((y / d.tile) * d.cols + x / d.tile) as usize)
+            .map_or(true, |&s| s != 0)
+    }
+
+    /// Os pés do gato cabem em (x, y)? O corpo tem uns 10 px de largura.
+    pub fn open_at(&self, x: i32, y: i32) -> bool {
+        const HALF: i32 = 5;
+        if x < HALF + 1 || x >= self.data.w - HALF - 1 || y >= self.data.h - 1 {
+            return false;
+        }
+        for (dx, dy) in [(-HALF, 0), (HALF, 0), (0, 0), (0, -3)] {
+            if self.solid_tile(x + dx, y + dy) {
+                return false;
+            }
+        }
+        !self.objs.iter().any(|o| {
+            o.foot.map_or(false, |(x0, y0, x1, y1)| {
+                x + HALF > x0 && x - HALF < x1 && y + 1 > y0 && y - 2 < y1
+            })
+        })
+    }
+
+    fn cell(&self, x: f64, y: f64) -> (i32, i32) {
+        (
+            (x as i32 / CELL).clamp(0, self.gw - 1),
+            (y as i32 / CELL).clamp(0, self.gh - 1),
+        )
+    }
+
+    fn is_free(&self, c: (i32, i32)) -> bool {
+        c.0 >= 0
+            && c.1 >= 0
+            && c.0 < self.gw
+            && c.1 < self.gh
+            && self.free[(c.1 * self.gw + c.0) as usize]
+    }
+
+    fn center(c: (i32, i32)) -> (f64, f64) {
+        (
+            (c.0 * CELL + CELL / 2) as f64,
+            (c.1 * CELL + CELL / 2) as f64,
+        )
+    }
+
+    /// Célula livre mais perto de (x, y).
+    pub fn nearest_free(&self, x: f64, y: f64) -> Option<(i32, i32)> {
+        let start = self.cell(x, y);
+        let mut best: Option<((i32, i32), i32)> = None;
+        for cy in 0..self.gh {
+            for cx in 0..self.gw {
+                if self.is_free((cx, cy)) {
+                    let d = (cx - start.0).pow(2) + (cy - start.1).pow(2);
+                    if best.map_or(true, |b| d < b.1) {
+                        best = Some(((cx, cy), d));
+                    }
+                }
+            }
+        }
+        best.map(|b| b.0)
+    }
+
+    /// Caminho (busca em largura, 8 vizinhos) de (x, y) até a célula `goal`,
+    /// já como pontos do mapa, sem o ponto de partida.
+    pub fn path(&self, x: f64, y: f64, goal: (i32, i32)) -> Option<Vec<(f64, f64)>> {
+        let start = self.nearest_free(x, y)?;
+        if !self.is_free(goal) {
+            return None;
+        }
+        let idx = |c: (i32, i32)| (c.1 * self.gw + c.0) as usize;
+        let mut prev = vec![usize::MAX; self.free.len()];
+        prev[idx(start)] = idx(start);
+        let mut q = VecDeque::from([start]);
+        while let Some(c) = q.pop_front() {
+            if c == goal {
+                break;
+            }
+            for (dx, dy) in [
+                (1, 0),
+                (-1, 0),
+                (0, 1),
+                (0, -1),
+                (1, 1),
+                (1, -1),
+                (-1, 1),
+                (-1, -1),
+            ] {
+                let n = (c.0 + dx, c.1 + dy);
+                // Na diagonal, sem cortar quina.
+                if !self.is_free(n)
+                    || (dx != 0
+                        && dy != 0
+                        && (!self.is_free((c.0 + dx, c.1)) || !self.is_free((c.0, c.1 + dy))))
+                {
+                    continue;
+                }
+                if prev[idx(n)] == usize::MAX {
+                    prev[idx(n)] = idx(c);
+                    q.push_back(n);
+                }
+            }
+        }
+        if prev[idx(goal)] == usize::MAX {
+            return None;
+        }
+        let mut cells = vec![goal];
+        let mut i = idx(goal);
+        while i != idx(start) {
+            i = prev[i];
+            cells.push(((i as i32) % self.gw, (i as i32) / self.gw));
+        }
+        cells.reverse();
+        let mut pts: Vec<(f64, f64)> = cells.into_iter().map(Room::center).collect();
+        // Tira os pontos do meio de trechos retos (anda mais solto).
+        let mut out: Vec<(f64, f64)> = Vec::new();
+        for (k, p) in pts.drain(..).enumerate() {
+            if out.len() >= 2 && k > 0 {
+                let a = out[out.len() - 2];
+                let b = out[out.len() - 1];
+                let (d1, d2) = ((b.0 - a.0, b.1 - a.1), (p.0 - b.0, p.1 - b.1));
+                if (d1.0 * d2.1 - d1.1 * d2.0).abs() < 1e-6 && d1.0 * d2.0 + d1.1 * d2.1 > 0.0 {
+                    out.pop();
+                }
+            }
+            out.push(p);
+        }
+        if out.len() > 1 {
+            out.remove(0);
+        }
+        Some(out)
+    }
+
+    pub fn point(&self, name: &str) -> Option<(f64, f64)> {
+        self.data
+            .points
+            .iter()
+            .find(|p| p.0 == name)
+            .map(|p| (p.1 as f64, p.2 as f64))
+    }
+
+    /// Onde o gato deita na caminha: o meio dela, um pouco abaixo.
+    pub fn bed_spot(&self) -> Option<(f64, f64)> {
+        self.objs.iter().find(|o| is_bed(o.data.name)).map(|o| {
+            let d = o.data;
+            (d.x as f64 + d.w as f64 / 2.0, (d.y + d.h) as f64 - 3.0)
+        })
+    }
+
+    /// Pontos ao lado dos móveis, onde o gato gosta de ficar.
+    fn spots_near_furniture(&self) -> Vec<(i32, i32)> {
+        let mut out = Vec::new();
+        for o in &self.objs {
+            let Some((x0, _, x1, y1)) = o.foot else {
+                continue;
+            };
+            for (x, y) in [((x0 + x1) / 2, y1 + 4), (x0 - 7, y1 - 2), (x1 + 7, y1 - 2)] {
+                let c = (x / CELL, y / CELL);
+                if self.is_free(c) {
+                    out.push(c);
+                }
+            }
+        }
+        out
+    }
+
+    fn random_free(&self) -> Option<(i32, i32)> {
+        for _ in 0..200 {
+            let c = (
+                (rnd() * self.gw as f64) as i32,
+                (rnd() * self.gh as f64) as i32,
+            );
+            if self.is_free(c) {
+                return Some(c);
+            }
+        }
+        None
+    }
+}
+
+// --- O gato na casinha ---------------------------------------------------
+//
+// Movimento com peso: velocidade que acelera e freia, animação que anda no
+// ritmo dos passos (a pata não escorrega), virada com um quadro de frente, e
+// transições entre as poses (levantar, abaixar, deitar, espreguiçar).
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Act {
+    Idle,
+    Sit,
+    Groom,
+    Loaf,
+    Lie,
+    Sleep,
+}
+
+fn resting(a: Act) -> bool {
+    matches!(a, Act::Loaf | Act::Lie | Act::Sleep)
+}
+
+#[derive(Clone, Debug)]
+pub struct Cat {
+    pub x: f64,
+    pub y: f64,
+    pub vx: f64,
+    pub vy: f64,
+    pub face: i32,
+    pub path: Vec<(f64, f64)>,
+    /// O que está fazendo parado (ou vai fazer quando chegar).
+    pub act: Act,
+    pub then: Act,
+    pub left: f64,
+    pub clock: f64,
+    /// Indo para a caminha (para deitar em cima dela no fim).
+    pub to_bed: bool,
+    /// Andando neste quadro, e correndo.
+    pub moving: bool,
+    pub running: bool,
+    /// Parado sem comando há quanto tempo (no modo controle).
+    pub still: f64,
+    /// Distância andada (em pixels do mapa): escolhe o quadro dos passos.
+    pub stride: f64,
+    /// Quadros de transição ainda por mostrar (nome, segundos).
+    pub trans: Vec<(&'static str, f64)>,
+    /// Corre neste trajeto (no modo livre).
+    pub hurry: bool,
+    /// Rolada: tempo que falta, direção, e a pausa antes da próxima.
+    pub roll: f64,
+    pub roll_dir: (f64, f64),
+    pub roll_cool: f64,
+}
+
+/// Comandos do jogador num quadro: direção (-1 a 1 em cada eixo), correr, e
+/// o botão de ação (só no quadro em que foi apertado).
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Input {
+    pub dx: f64,
+    pub dy: f64,
+    pub run: bool,
+    pub action: bool,
+    /// Rolar (só no quadro em que foi apertado).
+    pub roll: bool,
+}
+
+/// Velocidades (pixels do mapa por segundo) e quanto acelera e freia.
+/// Rápido e responsivo (estilo roguelike): chega na velocidade máxima em
+/// menos de um décimo de segundo e para quase na hora.
+const WALK_SPEED: f64 = 40.0;
+const PLAYER_WALK: f64 = 72.0;
+const PLAYER_RUN: f64 = 124.0;
+const ACCEL: f64 = 1400.0;
+const BRAKE: f64 = 2200.0;
+/// Quanto ele anda em um ciclo inteiro da animação.
+const WALK_CYCLE: f64 = 42.0;
+const RUN_CYCLE: f64 = 54.0;
+/// Abaixo disso, conta como parado.
+const STOPPED: f64 = 4.0;
+
+/// Ciclos da folha de referência: o pulinho (s_cat 2 a 8) e a corrida.
+const WALK: [&str; 7] = [
+    "r_walk2", "r_walk3", "r_walk4", "r_walk5", "r_walk6", "r_walk7", "r_walk8",
+];
+const RUN: [&str; 6] = ["r_run1", "r_run2", "r_run3", "r_run4", "r_run5", "r_run6"];
+/// Deitando para dormir (s_cat_sleep 1 a 8) e respirando dormindo.
+const SLEEP_IN: [&str; 7] = [
+    "r_sleep2", "r_sleep3", "r_sleep4", "r_sleep5", "r_sleep6", "r_sleep7", "r_sleep8",
+];
+const SLEEP_LOOP: [&str; 4] = ["r_sleep9", "r_sleep10", "r_sleep11", "r_sleep10"];
+/// Rolada (estilo Dark Souls): rápida, perde velocidade no fim, e nos
+/// primeiros instantes nada machuca o gato.
+const ROLL_TIME: f64 = 0.38;
+const ROLL_SPEED: f64 = 210.0;
+const ROLL_IFRAMES: f64 = 0.30;
+const ROLL_COOL: f64 = 0.12;
+const ROLL: [&str; 8] = [
+    "r_roll1", "r_roll2", "r_roll3", "r_roll4", "r_roll5", "r_roll6", "r_roll7", "r_roll8",
+];
+/// Sentado parado (primeiro quadro da folha).
+const SIT: &str = "r_walk1";
+
+impl Cat {
+    pub fn new(room: &Room) -> Cat {
+        let (x, y) = room
+            .point("entrada")
+            .and_then(|(x, y)| room.nearest_free(x, y))
+            .or_else(|| room.random_free())
+            .map(Room::center)
+            .unwrap_or((room.data.w as f64 / 2.0, room.data.h as f64 - 8.0));
+        Cat {
+            x,
+            y,
+            vx: 0.0,
+            vy: 0.0,
+            face: 1,
+            path: Vec::new(),
+            act: Act::Sit,
+            then: Act::Idle,
+            left: 1.5,
+            clock: 0.0,
+            to_bed: false,
+            moving: false,
+            running: false,
+            still: 0.0,
+            stride: 0.0,
+            trans: Vec::new(),
+            hurry: false,
+            roll: 0.0,
+            roll_dir: (1.0, 0.0),
+            roll_cool: 0.0,
+        }
+    }
+
+    pub fn walking(&self) -> bool {
+        !self.path.is_empty()
+    }
+
+    pub fn speed(&self) -> f64 {
+        self.vx.hypot(self.vy)
+    }
+
+    /// Muda o que ele faz parado, com os quadros do meio do caminho.
+    fn set_act(&mut self, a: Act) {
+        if a == self.act {
+            return;
+        }
+        let t: &[(&'static str, f64)] = match (self.act, a) {
+            (Act::Idle | Act::Sit | Act::Groom, Act::Loaf | Act::Lie) => &[("crouch1", 0.12)],
+            (Act::Loaf | Act::Lie, Act::Sit | Act::Groom) => &[("crouch1", 0.1)],
+            (Act::Loaf | Act::Lie, Act::Sleep) => &[("crouch1", 0.1)],
+            _ => &[],
+        };
+        self.trans.extend_from_slice(t);
+        // Dormir: a sequência inteira da folha, do sentado ao enroladinho.
+        if a == Act::Sleep {
+            self.trans.extend(SLEEP_IN.iter().map(|f| (*f, 0.11)));
+        }
+        if self.act == Act::Sleep {
+            self.trans
+                .extend(SLEEP_IN.iter().rev().skip(1).map(|f| (*f, 0.05)));
+        }
+        self.act = a;
+    }
+
+    /// Quadros antes de sair andando, conforme a pose em que estava.
+    fn start_moving(&mut self, player: bool) {
+        if self.act == Act::Idle {
+            return;
+        }
+        // Interrompe o que estava no meio (deitando, por exemplo).
+        self.trans.clear();
+        match self.act {
+            // Acordando no modo livre: levanta devagar e espreguiça.
+            Act::Sleep if !player => {
+                self.trans.extend(SLEEP_IN.iter().rev().map(|f| (*f, 0.08)));
+                self.trans.push(("stretch", 0.45));
+            }
+            // No controle: levanta num piscar (a sequência ao contrário, rápida).
+            Act::Sleep => self
+                .trans
+                .extend(SLEEP_IN.iter().rev().step_by(2).map(|f| (*f, 0.035))),
+            Act::Loaf | Act::Lie => self.trans.push(("crouch1", 0.05)),
+            _ => {}
+        }
+        self.act = Act::Idle;
+    }
+
+    /// Sai da caminha pela beira (antes de andar para outro lugar).
+    fn leave_bed(&mut self, room: &Room) {
+        if self.to_bed && !self.walking() {
+            if let Some(c) = room.nearest_free(self.x, self.y) {
+                let (x, y) = Room::center(c);
+                self.x = x;
+                self.y = y;
+            }
+        }
+        self.to_bed = false;
+    }
+
+    /// Acelera na direção (ux, uy) (tamanho até 1) até `top`, freia quando
+    /// ela é zero, e anda sem atravessar nada.
+    fn drive(&mut self, room: &Room, ux: f64, uy: f64, top: f64, dt: f64) {
+        let (tx, ty) = (ux * top, uy * top);
+        let (dx, dy) = (tx - self.vx, ty - self.vy);
+        let d = dx.hypot(dy);
+        // Freia mais forte do que acelera (gato para rápido).
+        let along = self.vx * tx + self.vy * ty;
+        let rate = if tx.hypot(ty) < 1.0 || along < 0.0 {
+            BRAKE
+        } else {
+            ACCEL
+        };
+        let k = (rate * dt / d.max(1e-9)).min(1.0);
+        self.vx += dx * k;
+        self.vy += dy * k;
+        // Vira na hora, sem perder o embalo.
+        if ux.abs() > 0.3 && ux.signum() as i32 != self.face {
+            self.face = ux.signum() as i32;
+        }
+        self.slide(room, dt);
+    }
+
+    /// Anda com a velocidade atual, sem atravessar nada.
+    fn slide(&mut self, room: &Room, dt: f64) {
+        let (nx, ny) = (self.x + self.vx * dt, self.y + self.vy * dt);
+        let (x0, y0) = (self.x, self.y);
+        if room.open_at(nx.round() as i32, self.y.round() as i32) {
+            self.x = nx;
+        } else {
+            self.vx = 0.0;
+        }
+        if room.open_at(self.x.round() as i32, ny.round() as i32) {
+            self.y = ny;
+        } else {
+            self.vy = 0.0;
+        }
+        let moved = (self.x - x0).hypot(self.y - y0);
+        // Saindo do parado: o ciclo começa do primeiro quadro (o impulso).
+        if !self.moving {
+            self.stride = 0.0;
+        }
+        self.stride += moved;
+        self.moving = self.speed() > STOPPED;
+        self.running = self.speed() > (PLAYER_WALK + PLAYER_RUN) / 2.0;
+    }
+
+    /// Mostra os quadros de transição. Devolve true enquanto tem algum.
+    fn play_trans(&mut self, dt: f64) -> bool {
+        let Some(t) = self.trans.first_mut() else {
+            return false;
+        };
+        t.1 -= dt;
+        if t.1 <= 0.0 {
+            self.trans.remove(0);
+        }
+        true
+    }
+
+    /// Segue o caminho; devolve true quando chegou.
+    fn follow(&mut self, room: &Room, top: f64, dt: f64) -> bool {
+        while let Some(&(px, py)) = self.path.first() {
+            if (px - self.x).hypot(py - self.y) < 2.0 && self.path.len() > 1 {
+                self.path.remove(0);
+            } else {
+                break;
+            }
+        }
+        let Some(&(px, py)) = self.path.first() else {
+            return true;
+        };
+        let (dx, dy) = (px - self.x, py - self.y);
+        let d = dx.hypot(dy);
+        if self.path.len() == 1 && d < 1.0 {
+            self.path.clear();
+            self.vx = 0.0;
+            self.vy = 0.0;
+            self.moving = false;
+            return true;
+        }
+        // Chegando no fim, vai freando (sem parar de supetão).
+        let rest: f64 = d + self
+            .path
+            .windows(2)
+            .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+            .sum::<f64>();
+        let cap = (2.0 * BRAKE * 0.5 * rest).sqrt().max(10.0);
+        let speed = top.min(cap);
+        self.drive(room, dx / d, dy / d, speed, dt);
+        false
+    }
+
+    fn go(&mut self, room: &Room, goal: (i32, i32), then: Act) -> bool {
+        match room.path(self.x, self.y, goal) {
+            Some(p) if !p.is_empty() => {
+                self.path = p;
+                self.then = then;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Manda o gato andar até (x, y) do mapa e sentar lá.
+    pub fn walk_to(&mut self, room: &Room, x: f64, y: f64) {
+        self.leave_bed(room);
+        if let Some(c) = room.nearest_free(x, y) {
+            if self.go(room, c, Act::Sit) {
+                self.still = 0.0;
+                self.start_moving(true);
+            }
+        }
+    }
+
+    /// Chegou onde ia: faz o que tinha planejado.
+    fn arrive(&mut self, room: &Room) {
+        if self.to_bed {
+            if let Some((bx, by)) = room.bed_spot() {
+                self.x = bx;
+                self.y = by;
+            }
+        }
+        self.set_act(self.then);
+        self.left = match self.then {
+            Act::Sleep => rnd_range(20.0, 45.0),
+            Act::Idle => rnd_range(0.6, 2.0),
+            _ => rnd_range(3.0, 8.0),
+        };
+    }
+
+    /// Um passo no modo controle: o jogador manda, o gato não decide nada
+    /// sozinho (só descansa se ficar muito tempo parado).
+    pub fn step_player(&mut self, room: &Room, inp: &Input, dt: f64) {
+        self.clock += dt;
+        let mag = inp.dx.hypot(inp.dy);
+        self.roll_cool = (self.roll_cool - dt).max(0.0);
+        if self.roll > 0.0 {
+            self.step_roll(room, dt);
+            return;
+        }
+        if inp.roll && self.roll_cool <= 0.0 {
+            // Rola para onde está mandando, ou para a frente.
+            self.roll_dir = if mag > 0.2 {
+                (inp.dx / mag, inp.dy / mag)
+            } else {
+                (self.face as f64, 0.0)
+            };
+            if self.roll_dir.0.abs() > 0.3 {
+                self.face = self.roll_dir.0.signum() as i32;
+            }
+            self.leave_bed(room);
+            self.path.clear();
+            self.trans.clear();
+            self.act = Act::Idle;
+            self.still = 0.0;
+            self.roll = ROLL_TIME;
+            self.step_roll(room, dt);
+            return;
+        }
+        if inp.action {
+            self.still = 0.0;
+            if resting(self.act) && !self.walking() {
+                self.leave_bed(room);
+                self.set_act(Act::Sit);
+            } else if let Some((bx, by)) = room
+                .bed_spot()
+                .filter(|b| (b.0 - self.x).hypot(b.1 - self.y) < 22.0)
+            {
+                // Perto da caminha: deita nela e dorme.
+                self.path.clear();
+                self.vx = 0.0;
+                self.vy = 0.0;
+                self.x = bx;
+                self.y = by;
+                self.to_bed = true;
+                self.set_act(Act::Sleep);
+            } else {
+                self.path.clear();
+                self.set_act(Act::Loaf);
+            }
+            return;
+        }
+        if mag > 0.2 && self.act != Act::Idle {
+            // Mandou andar parado ou deitado: levanta (interrompe o que for).
+            self.path.clear();
+            self.still = 0.0;
+            self.leave_bed(room);
+            self.start_moving(true);
+            return;
+        }
+        if self.play_trans(dt) {
+            self.moving = false;
+            return;
+        }
+        if mag > 0.2 {
+            self.path.clear();
+            self.still = 0.0;
+            let top = if inp.run { PLAYER_RUN } else { PLAYER_WALK } * mag.min(1.0);
+            self.drive(room, inp.dx / mag, inp.dy / mag, top, dt);
+            return;
+        }
+        if self.walking() {
+            // Indo até onde o jogador clicou.
+            if self.follow(room, PLAYER_WALK, dt) {
+                self.path.clear();
+                self.arrive(room);
+                self.left = f64::INFINITY;
+            }
+            return;
+        }
+        // Sem comando: freia e, parado, senta; muito tempo parado, deita.
+        if self.speed() > 0.0 {
+            self.drive(room, 0.0, 0.0, 0.0, dt);
+            if self.moving {
+                return;
+            }
+            self.vx = 0.0;
+            self.vy = 0.0;
+        }
+        self.moving = false;
+        self.still += dt;
+        match self.act {
+            Act::Idle if self.still > 0.35 => self.set_act(Act::Sit),
+            Act::Sit if self.still > 30.0 => self.set_act(Act::Loaf),
+            Act::Loaf if self.still > 70.0 => self.set_act(Act::Sleep),
+            _ => {}
+        }
+    }
+
+    fn step_roll(&mut self, room: &Room, dt: f64) {
+        self.roll = (self.roll - dt).max(0.0);
+        let p = 1.0 - self.roll / ROLL_TIME;
+        let v = ROLL_SPEED * (1.0 - 0.6 * p * p);
+        self.vx = self.roll_dir.0 * v;
+        self.vy = self.roll_dir.1 * v;
+        self.slide(room, dt);
+        if self.roll <= 0.0 {
+            // Sai da rolada já andando (o embalo continua).
+            self.roll_cool = ROLL_COOL;
+            self.vx = self.roll_dir.0 * PLAYER_WALK;
+            self.vy = self.roll_dir.1 * PLAYER_WALK;
+        }
+    }
+
+    pub fn rolling(&self) -> bool {
+        self.roll > 0.0
+    }
+
+    /// Nada machuca o gato no começo da rolada.
+    pub fn invulnerable(&self) -> bool {
+        self.roll > 0.0 && ROLL_TIME - self.roll < ROLL_IFRAMES
+    }
+
+    /// Escolhe a próxima coisa a fazer (modo livre).
+    fn decide(&mut self, room: &Room) {
+        self.to_bed = false;
+        self.hurry = false;
+        let r = rnd();
+        let mut planned = false;
+        if r < 0.18 {
+            if let Some((bx, by)) = room.bed_spot() {
+                if let Some(c) = room.nearest_free(bx, by) {
+                    if self.go(room, c, Act::Sleep) {
+                        self.to_bed = true;
+                        planned = true;
+                    }
+                }
+            }
+        }
+        if !planned && r < 0.40 {
+            let spots = room.spots_near_furniture();
+            if !spots.is_empty() {
+                let c = spots[(rnd() * spots.len() as f64) as usize % spots.len()];
+                let then = if chance(0.5) {
+                    Act::Sit
+                } else if chance(0.5) {
+                    Act::Loaf
+                } else {
+                    Act::Groom
+                };
+                planned = self.go(room, c, then);
+            }
+        }
+        if !planned && r < 0.80 {
+            if let Some(c) = room.random_free() {
+                let then = if chance(0.4) {
+                    Act::Idle
+                } else if chance(0.5) {
+                    Act::Sit
+                } else {
+                    Act::Lie
+                };
+                planned = self.go(room, c, then);
+                // Às vezes sai correndo (gato tem dessas).
+                self.hurry = planned && chance(0.18);
+            }
+        }
+        if planned {
+            self.start_moving(false);
+        } else {
+            let a = [Act::Sit, Act::Groom, Act::Loaf, Act::Lie][(rnd() * 4.0) as usize % 4];
+            self.set_act(a);
+            self.left = rnd_range(3.0, 7.0);
+        }
+    }
+
+    pub fn step(&mut self, room: &Room, dt: f64) {
+        self.clock += dt;
+        if self.play_trans(dt) {
+            self.moving = false;
+            return;
+        }
+        if self.walking() {
+            let top = if self.hurry {
+                PLAYER_RUN * 0.9
+            } else {
+                WALK_SPEED
+            };
+            if self.follow(room, top, dt) {
+                self.path.clear();
+                self.arrive(room);
+            }
+            return;
+        }
+        self.moving = false;
+        self.left -= dt;
+        if self.left <= 0.0 {
+            if self.to_bed {
+                self.leave_bed(room);
+            }
+            self.decide(room);
+        }
+    }
+
+    /// Nome do quadro para agora.
+    pub fn frame(&self) -> &'static str {
+        if self.roll > 0.0 {
+            let p = 1.0 - self.roll / ROLL_TIME;
+            return ROLL[((p * 8.0) as usize).min(7)];
+        }
+        if let Some(t) = self.trans.first() {
+            return t.0;
+        }
+        if self.moving {
+            if self.running {
+                let i = (self.stride / RUN_CYCLE * 6.0) as usize % 6;
+                return RUN[i];
+            }
+            let i = (self.stride / WALK_CYCLE * 7.0) as usize % 7;
+            return WALK[i];
+        }
+        let t = self.clock;
+        match self.act {
+            Act::Idle | Act::Sit => SIT,
+            Act::Groom => ["groom1", "groom2", "groom3", "groom2"][((t * 5.0) as usize) % 4],
+            Act::Loaf => {
+                if (t % 4.0) < 0.5 {
+                    "loaf2"
+                } else {
+                    "loaf"
+                }
+            }
+            Act::Lie => {
+                if (t % 4.0) < 0.5 {
+                    "lie4"
+                } else {
+                    "lie3"
+                }
+            }
+            Act::Sleep => SLEEP_LOOP[((t / 0.7) as usize) % 4],
+        }
+    }
+}
+
+// --- Desenho -------------------------------------------------------------
+
+/// Como o gato é desenhado na casinha: os quadros de uma skin, as cores e
+/// quantos pixels do mapa vale cada pixel do quadro.
+pub struct Look<'a> {
+    pub table: &'a Table,
+    pub pal: &'a [u32],
+    pub scale: i32,
+}
+
+impl Look<'_> {
+    /// Pixels do quadro em volta dos pés: (dx, dy, cor), com dy <= 0 na
+    /// linha dos pés. O quadro vem dos mesmos desenhos do gato da tela.
+    pub fn pixels(&self, frame: &'static str, face: i32) -> Vec<(i32, i32, u32)> {
+        let pose = Pose {
+            frame,
+            face,
+            mode: Mode::Stand,
+            shear: 0.0,
+            zzz: -1,
+        };
+        let t = self.table;
+        let px = t.pixels(&pose);
+        let Some(bottom) = px.iter().map(|p| p.1).max() else {
+            return Vec::new();
+        };
+        let cx = (t.anchor(&pose).0 * t.k as f64).round() as i32;
+        let s = self.scale.max(1);
+        let mut out = Vec::with_capacity(px.len() * (s * s) as usize);
+        for (x, y, v) in px {
+            let c = self.pal[v as usize % self.pal.len().max(1)];
+            for yy in 0..s {
+                for xx in 0..s {
+                    out.push(((x - cx) * s + xx, (y - bottom) * s + yy - (s - 1), c));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Desenha o cômodo com o gato em `out` (0xRRGGBB, w x h do mapa).
+pub fn render(room: &Room, cat: Option<&Cat>, look: &Look, out: &mut Vec<u32>) {
+    let (w, h) = (room.data.w, room.data.h);
+    out.clear();
+    out.extend(room.bg.iter().map(|&p| p & 0xff_ffff));
+    let put = |out: &mut Vec<u32>, x: i32, y: i32, c: u32| {
+        if x >= 0 && y >= 0 && x < w && y < h {
+            out[(y * w + x) as usize] = c;
+        }
+    };
+    let feet = cat.map_or(i32::MAX, |c| c.y.round() as i32);
+    let mut cat_drawn = cat.is_none();
+    let draw_cat = |out: &mut Vec<u32>| {
+        if let Some(cat) = cat {
+            let (x0, y0) = (cat.x.round() as i32, feet);
+            for (dx, dy, c) in look.pixels(cat.frame(), cat.face) {
+                put(out, x0 + dx, y0 + dy, c);
+            }
+        }
+    };
+    let mut order: Vec<&Obj> = room.objs.iter().collect();
+    order.sort_by_key(|o| o.depth);
+    for o in order {
+        if !cat_drawn && feet < o.depth {
+            draw_cat(out);
+            cat_drawn = true;
+        }
+        let d = o.data;
+        for y in 0..d.h {
+            for x in 0..d.w {
+                let p = o.px[(y * d.w + x) as usize];
+                if p != 0 {
+                    put(out, d.x + x, d.y + y, p & 0xff_ffff);
+                }
+            }
+        }
+    }
+    if !cat_drawn {
+        draw_cat(out);
+    }
+}
+
+/// Uma casinha aberta: o cômodo e o gato.
+pub struct House {
+    pub room: Room,
+    pub cat: Cat,
+    /// Exe de teste: os arquivos do mapa, para recarregar quando mudam.
+    #[cfg(feature = "mapas-ao-vivo")]
+    pub watch: Option<ao_vivo::Watch>,
+    /// O jogador está controlando o gato.
+    pub manual: bool,
+    /// As setas do canto (vida e brilho).
+    pub hud: Hud,
+}
+
+impl House {
+    pub fn new() -> Option<House> {
+        #[cfg(feature = "mapas-ao-vivo")]
+        if let Some((data, w)) = ao_vivo::load("sala") {
+            let room = Room::new(data);
+            let cat = Cat::new(&room);
+            return Some(House {
+                room,
+                cat,
+                manual: false,
+                hud: Hud::default(),
+                watch: Some(w),
+            });
+        }
+        let data = ROOMS.iter().find(|r| r.name == "sala").or(ROOMS.first())?;
+        let room = Room::new(data);
+        let cat = Cat::new(&room);
+        Some(House {
+            room,
+            cat,
+            manual: false,
+            hud: Hud::default(),
+            #[cfg(feature = "mapas-ao-vivo")]
+            watch: None,
+        })
+    }
+
+    /// Exe de teste: se o mapa mudou no disco, lê de novo, e o gato fica
+    /// onde estava (ou no chão livre mais perto). Devolve se recarregou.
+    pub fn reload_if_changed(&mut self) -> bool {
+        #[cfg(feature = "mapas-ao-vivo")]
+        {
+            if !self.watch.as_ref().map_or(false, |w| w.changed()) {
+                return false;
+            }
+            let Some((data, w)) = ao_vivo::load(self.room.data.name) else {
+                return false;
+            };
+            self.watch = Some(w);
+            self.room = Room::new(data);
+            let c = &mut self.cat;
+            c.path.clear();
+            c.vx = 0.0;
+            c.vy = 0.0;
+            if !c.to_bed && !self.room.open_at(c.x.round() as i32, c.y.round() as i32) {
+                if let Some(cell) = self.room.nearest_free(c.x, c.y) {
+                    let (x, y) = Room::center(cell);
+                    c.x = x;
+                    c.y = y;
+                }
+            }
+            if c.to_bed {
+                if let Some((x, y)) = self.room.bed_spot() {
+                    c.x = x;
+                    c.y = y;
+                }
+            }
+            return true;
+        }
+        #[allow(unreachable_code)]
+        false
+    }
+
+    pub fn step(&mut self, mut dt: f64, inp: &Input) {
+        let mut inp = *inp;
+        self.hud.step(&inp, dt);
+        if !self.manual {
+            self.cat.roll = 0.0;
+        }
+        while dt > 1e-6 {
+            let d = dt.min(0.05);
+            if self.manual {
+                self.cat.step_player(&self.room, &inp, d);
+                inp.action = false;
+                inp.roll = false;
+            } else {
+                self.cat.step(&self.room, d);
+            }
+            dt -= d;
+        }
+    }
+
+    /// Dano: tira uma vida, menos no meio da rolada. Devolve se machucou.
+    pub fn hurt(&mut self) -> bool {
+        if self.cat.invulnerable() {
+            return false;
+        }
+        self.hud.hurt();
+        true
+    }
+
+    /// Liga ou desliga o controle. Soltando, ele volta a viver sozinho.
+    pub fn set_manual(&mut self, on: bool) {
+        self.manual = on;
+        self.cat.still = 0.0;
+        self.cat.moving = false;
+        if on {
+            self.cat.path.clear();
+            self.cat.hurry = false;
+            if !resting(self.cat.act) {
+                self.cat.set_act(Act::Sit);
+            }
+            self.cat.left = f64::INFINITY;
+        } else {
+            self.cat.left = rnd_range(2.0, 5.0);
+        }
+    }
+}
+
+/// Retângulo do gato no mapa (x0, y0, x1, y1), para pegar com o mouse.
+pub fn cat_box(cat: &Cat, look: &Look) -> (i32, i32, i32, i32) {
+    let px = look.pixels(cat.frame(), cat.face);
+    let (x, y) = (cat.x.round() as i32, cat.y.round() as i32);
+    let f = |g: fn(&(i32, i32, u32)) -> i32, min: bool| {
+        let it = px.iter().map(g);
+        if min { it.min() } else { it.max() }.unwrap_or(0)
+    };
+    (
+        x + f(|p| p.0, true),
+        y + f(|p| p.1, true),
+        x + f(|p| p.0, false),
+        y + f(|p| p.1, false),
+    )
+}
+
+impl House {
+    /// Põe o gato na casinha perto do ponto (x, y) do mapa.
+    pub fn put_cat(&mut self, x: f64, y: f64) {
+        let mut c = Cat::new(&self.room);
+        if let Some(cell) = self.room.nearest_free(x, y) {
+            let (cx, cy) = Room::center(cell);
+            c.x = cx;
+            c.y = cy;
+        }
+        c.face = self.cat.face;
+        c.left = if self.manual {
+            f64::INFINITY
+        } else {
+            rnd_range(1.0, 2.5)
+        };
+        self.cat = c;
+    }
+}
+
+// --- Setas (vida) --------------------------------------------------------
+//
+// As quatro teclas das setas (só os quadrados) no canto de baixo à esquerda,
+// transparentes. Cada tecla é uma vida: acende quando o gato anda para aquele lado, e a que
+// se perdeu (dano) fica apagada e não acende mais.
+
+/// Ordem das setas: cima, esquerda, baixo, direita.
+pub const UP: usize = 0;
+pub const LEFT: usize = 1;
+pub const DOWN: usize = 2;
+pub const RIGHT: usize = 3;
+pub const MAX_LIVES: u8 = 4;
+/// Qual seta apaga a cada dano (a de cima é a última que sobra).
+const LOSS_ORDER: [usize; 4] = [RIGHT, DOWN, LEFT, UP];
+
+#[derive(Clone, Debug)]
+pub struct Hud {
+    pub lives: u8,
+    /// Brilho de cada seta, de 0 a 1.
+    pub glow: [f64; 4],
+}
+
+impl Default for Hud {
+    fn default() -> Self {
+        Hud {
+            lives: MAX_LIVES,
+            glow: [0.0; 4],
+        }
+    }
+}
+
+impl Hud {
+    pub fn alive(&self, key: usize) -> bool {
+        let lost = (MAX_LIVES - self.lives) as usize;
+        !LOSS_ORDER[..lost].contains(&key)
+    }
+
+    pub fn hurt(&mut self) {
+        self.lives = self.lives.saturating_sub(1);
+    }
+
+    pub fn heal(&mut self) {
+        self.lives = (self.lives + 1).min(MAX_LIVES);
+    }
+
+    /// Acende na hora a seta apertada e apaga devagar a que soltou.
+    pub fn step(&mut self, inp: &Input, dt: f64) {
+        let on = [inp.dy < -0.3, inp.dx < -0.3, inp.dy > 0.3, inp.dx > 0.3];
+        for k in 0..4 {
+            let alive = self.alive(k);
+            let g = &mut self.glow[k];
+            if on[k] && alive {
+                *g = (*g + dt / 0.05).min(1.0);
+            } else {
+                *g = (*g - dt / 0.3).max(0.0);
+            }
+        }
+    }
+
+    /// Resumo do que está na tela (para só redesenhar quando muda).
+    pub fn key(&self) -> u32 {
+        let mut k = self.lives as u32;
+        for g in self.glow {
+            k = k * 16 + (g * 15.0).round() as u32;
+        }
+        k
+    }
+}
+
+/// Tecla: 9x10, com a face de cima e a borda de baixo (o "degrau" da tecla).
+const KEYCAP: [&str; 10] = [
+    ".#######.",
+    "#.......#",
+    "#.......#",
+    "#.......#",
+    "#.......#",
+    "#.......#",
+    "#.......#",
+    "#.......#",
+    "#########",
+    ".#######.",
+];
+
+fn blend(dst: u32, src: u32, a: f64) -> u32 {
+    let ch = |s: u32| {
+        let d = (dst >> s) & 0xff;
+        let c = (src >> s) & 0xff;
+        ((d as f64 + (c as f64 - d as f64) * a).round() as u32).min(255) << s
+    };
+    ch(16) | ch(8) | ch(0)
+}
+
+/// Desenha as setas por cima da cena (em pixels do mapa).
+pub fn render_hud(hud: &Hud, w: i32, h: i32, out: &mut [u32]) {
+    const KW: i32 = 9;
+    const KH: i32 = 10;
+    const GAP: i32 = 1;
+    const MARGIN: i32 = 4;
+    let x0 = MARGIN;
+    let y0 = h - MARGIN - 2 * KH - GAP;
+    let at = [
+        (x0 + KW + GAP, y0),
+        (x0, y0 + KH + GAP),
+        (x0 + KW + GAP, y0 + KH + GAP),
+        (x0 + 2 * (KW + GAP), y0 + KH + GAP),
+    ];
+    let mut put = |x: i32, y: i32, c: u32, a: f64| {
+        if x >= 0 && y >= 0 && x < w && y < h {
+            let i = (y * w + x) as usize;
+            out[i] = blend(out[i], c, a);
+        }
+    };
+    const WHITE: u32 = 0xffffff;
+    const LIT: u32 = 0xfff2c2;
+    const DEAD: u32 = 0x1a1622;
+    for k in 0..4 {
+        let (kx, ky) = at[k];
+        let alive = hud.alive(k);
+        let g = if alive { hud.glow[k] } else { 0.0 };
+        // Brilho em volta da tecla acesa.
+        if g > 0.0 {
+            for y in -1..=KH {
+                for x in -1..=KW {
+                    let inside = (0..KW).contains(&x) && (0..KH).contains(&y);
+                    if !inside {
+                        put(kx + x, ky + y, LIT, 0.25 * g);
+                    }
+                }
+            }
+        }
+        for (y, r) in KEYCAP.iter().enumerate() {
+            for (x, c) in r.bytes().enumerate() {
+                let (px, py) = (kx + x as i32, ky + y as i32);
+                let edge = c == b'#';
+                let face = !edge && x > 0 && x < 8 && y > 0 && y < 8;
+                let (col, a) = if !alive {
+                    (
+                        DEAD,
+                        if edge {
+                            0.45
+                        } else if face {
+                            0.2
+                        } else {
+                            0.0
+                        },
+                    )
+                } else if edge {
+                    (blend(WHITE, LIT, g), 0.5 + 0.45 * g)
+                } else if face {
+                    (blend(WHITE, LIT, g), 0.15 + 0.6 * g)
+                } else {
+                    (0, 0.0)
+                };
+                if a > 0.0 {
+                    put(px, py, col, a);
+                }
+            }
+        }
+    }
+}

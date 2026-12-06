@@ -213,6 +213,45 @@ npm run medir -- 30 native/target/release/cat-panial.exe
 Por enquanto a versão nativa é só para Windows; no Linux continua a versão
 Electron.
 
+## A casinha do gato
+
+Abrindo o exe, abre a casinha: uma janela com um cômodo em pixel art e o gato
+vivendo lá dentro (anda, senta, se lambe, deita e dorme na caminha). Dentro de
+casa ele não sai sozinho.
+
+- **Soltar no PC:** pegue o gato com o mouse e solte fora da janela. Ele vira o
+  gatinho da tela de sempre, e aí dá para minimizar ou fechar a casinha.
+- **Guardar em casa:** arraste o gato do PC e solte em cima da casinha.
+- **Abrir o exe de novo** reabre a casinha (não abre um segundo gato).
+- **Só o gato simples dentro de casa** (na pelagem escolhida), com movimento rápido de roguelike: acelera e para quase na hora e vira sem atraso. As animações de andar (pulinho), correr e deitar para dormir são os quadros `r_*` de `native/src/frames.rs`.
+- **Setas no canto (vida):** as 4 teclas das setas (só os quadrados, sem desenho de seta) ficam no canto de baixo à esquerda, transparentes. Cada uma acende quando o gato anda para aquele lado e é uma vida (4 no total): a que se perde no dano fica apagada. No exe de teste, H tira uma vida e J devolve.
+- **Origem dos quadros da casinha:** os `r_*` foram tirados da folha de sprites de um jogo gratuito do itch.io (s_cat, s_cat_run e s_cat_sleep) que o Ryan indicou como livre. **Antes da Steam:** guardar aqui o link da página e o texto da licença; se a licença não permitir uso comercial, trocar por quadros próprios.
+- **Controlar o gato:** botão "Controlar o gato" no alto da casinha (ou Tab;
+  Esc para soltar). Anda com WASD ou setas (Shift corre), clicando no chão ele
+  vai até lá, e Ctrl deita, levanta ou dorme na caminha (perto
+  dela). Espaço rola, estilo Dark Souls: nada machuca o gato no começo da
+  rolada. Controle de videogame (Xbox/XInput): analógico ou direcional anda,
+  X/gatilho direito corre, B rola, A é a ação e Start liga e desliga o controle.
+- Fechar a casinha com o gato dentro fecha o jogo. Abrindo junto com o
+  Windows (`--pc`), o gato vai direto para a tela.
+
+Os cômodos são feitos no [Tiled](https://www.mapeditor.org) e ficam em
+`pixelartpack/mapas/*.tmx`, junto com as folhas de pixel art compradas, fora do
+Git (como `cats_clipart`). O `build.rs` lê os mapas e põe tudo dentro do exe:
+- camadas de blocos de 16 px: blocos com a propriedade `solido` (em
+  `piso.tsx`) são parede, e o gato não pisa neles;
+- objetos de tipo `parede` e `tapete` vão para o fundo; os de tipo `chao` são
+  móveis, desenhados na frente ou atrás do gato conforme a profundidade, e a
+  parte de baixo deles (o "pé", ou a propriedade `pe` em pixels) é sólida;
+- o objeto chamado `caminha` é onde ele dorme, e o ponto `entrada` é onde ele
+  aparece.
+
+Exe de teste com mapas ao vivo: `cargo build --release --features mapas-ao-vivo`.
+Ele lê os mapas direto de `pixelartpack/mapas` (ao lado do exe ou até 3 pastas
+acima) e recarrega quando você salva no Tiled. O exe normal leva os mapas
+dentro dele. Outra pasta de mapas: `CAT_PANIAL_MAPAS=caminho`. Sem os mapas ou sem o
+pacote de gatos, o exe funciona como antes, sem a casinha.
+
 ## Estrutura do projeto
 
 ```

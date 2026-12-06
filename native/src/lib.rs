@@ -5,6 +5,7 @@
 pub mod activity;
 pub mod ball;
 pub mod brain;
+pub mod casa;
 pub mod config;
 pub mod frames;
 pub mod layout;

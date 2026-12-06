@@ -396,7 +396,9 @@ mod tests {
             let t = Table::detailed(c.id).unwrap();
             for (name, _) in FRAMES {
                 let base = name.trim_end_matches("_edge");
-                if base.starts_with("eat") || base.starts_with("drink") {
+                // Comer e beber ainda não são usados; os "r_" são só da
+                // casinha, que usa sempre a skin simples.
+                if base.starts_with("eat") || base.starts_with("drink") || base.starts_with("r_") {
                     continue;
                 }
                 assert!(t.frames.contains_key(base), "{} sem {base}", c.id);

@@ -2,7 +2,9 @@
 // Mesmo comportamento da versão em Electron (src/main.js), sem navegador.
 
 mod audio;
+mod casinha;
 mod gfx;
+mod pad;
 mod sys;
 
 use crate::activity::{Activity, AWAY_AFTER_SECS};
@@ -63,6 +65,10 @@ const ID_BALL: u32 = 1;
 const ID_PLAY: u32 = 2;
 const ID_SLEEP: u32 = 3;
 const ID_CALL: u32 = 4;
+const ID_CASA: u32 = 5;
+const ID_HOME: u32 = 6;
+/// Pixels do mapa por pixel da skin simples na casinha.
+const HOUSE_SIMPLE_SCALE: i32 = 2;
 const ID_ENERGY: u32 = 10; // + 0 (Automático) ou 1..5
 const ID_LOCK: u32 = 20;
 const ID_COLOR: u32 = 30; // + índice
@@ -94,6 +100,11 @@ enum Ev {
     Displays,
     TaskbarCreated,
     Quit,
+    /// Clique na casinha (ponto da área do desenho).
+    CasaDown(i32, i32),
+    CasaClose,
+    /// Botão "Controlar o gato" da casinha.
+    CasaControl,
 }
 
 thread_local! {
@@ -268,6 +279,22 @@ struct App {
     shelf_drag: Option<(u64, i32, i32)>,
     /// Prateleira em que o menu foi aberto.
     menu_shelf: Option<u64>,
+    /// A casinha (se o exe tem mapas e o pacote de gatos) e a janela dela.
+    house: Option<crate::casa::House>,
+    casa_hwnd: HWND,
+    /// O gato está dentro da casinha.
+    home: bool,
+    /// Tirando o gato da casinha com o mouse.
+    carry: bool,
+    casa_fb: Vec<u32>,
+    /// O último desenho mostrado (posição, quadro, lado), para não repintar à toa.
+    casa_last: Option<(i32, i32, &'static str, i32, bool, u32)>,
+    /// Controle de videogame e as teclas do quadro anterior (para pegar só
+    /// o aperto).
+    pad: pad::Pad,
+    keys_prev: [bool; 4],
+    keys_test: [bool; 2],
+    next_reload: Instant,
     quit: bool,
 }
 
@@ -426,6 +453,16 @@ impl App {
             next_shelf_id: 1,
             shelf_drag: None,
             menu_shelf: None,
+            house: None,
+            casa_hwnd: null_mut(),
+            home: false,
+            carry: false,
+            casa_fb: Vec::new(),
+            casa_last: None,
+            pad: pad::Pad::new(),
+            keys_prev: [false; 4],
+            keys_test: [false; 2],
+            next_reload: now,
             quit: false,
         };
         for (x, y) in app.config.shelves.clone() {
@@ -444,6 +481,7 @@ impl App {
             app.cat.energy = app.activity.level();
         }
         app.add_tray();
+        app.make_house();
         hook_window_events();
         app.poll_windows();
         if std::env::var_os("CAT_PANIAL_BALL").is_some() {
@@ -1062,6 +1100,26 @@ impl App {
             }
             b.step(elapsed, &self.world);
         }
+        if now >= self.next_reload {
+            // Exe de teste: mapa salvo no Tiled aparece na hora.
+            self.next_reload = now + Duration::from_secs(1);
+            if self.casa_visible() && self.house.as_mut().map_or(false, |h| h.reload_if_changed()) {
+                self.casa_last = None;
+                self.draw_house_now();
+            }
+        }
+        if self.home {
+            // O gato está na casinha: ele vive lá, e a janelinha do PC some.
+            let inp = self.player_input();
+            let walking = self.tick_house(elapsed, &inp);
+            self.sprite.show(false);
+            self.place_ball();
+            self.place_shelves();
+            let manual = self.house.as_ref().map_or(false, |h| h.manual);
+            self.calm = !walking && !manual && self.ball.is_none() && self.shelf_drag.is_none();
+            return;
+        }
+        self.draw_house();
         loop {
             let dt = elapsed.min(STEP_MAX);
             brain::step(&mut self.cat, dt, &self.world, self.ball.as_mut());
@@ -1253,7 +1311,25 @@ impl App {
                     unsafe { ReleaseCapture() };
                 }
             }
+            Ev::CasaDown(x, y) => self.house_down(x, y),
+            Ev::Up(h) if h == self.casa_hwnd && !h.is_null() => {
+                if self.carry {
+                    self.carry = false;
+                    self.pressed = None;
+                    unsafe { ReleaseCapture() };
+                    self.drop_cat();
+                }
+            }
+            Ev::Menu(h) if h == self.casa_hwnd && !h.is_null() => self.popup(true),
+            Ev::CasaClose => self.close_house(),
+            Ev::CasaControl => self.toggle_control(),
             Ev::Up(h) if h == self.sprite.hwnd => {
+                if self.cat.hold.is_some() {
+                    self.pressed = None;
+                    unsafe { ReleaseCapture() };
+                    self.drop_cat();
+                    return;
+                }
                 if self.cat.hold.is_some() {
                     brain::release(&mut self.cat);
                     self.follow_lock();
@@ -1266,7 +1342,14 @@ impl App {
             }
             Ev::Menu(h) if h == self.sprite.hwnd || self.is_ball(h) => self.popup(false),
             Ev::Tray => self.popup(true),
-            Ev::Call => self.call_cat(),
+            Ev::Call => {
+                // Abriram o exe de novo: abre a casinha (ou chama o gato).
+                if self.house.is_some() {
+                    self.open_house();
+                } else {
+                    self.call_cat();
+                }
+            }
             Ev::Displays => {
                 self.refresh_displays();
                 self.last_pose = None;
@@ -1275,6 +1358,263 @@ impl App {
             Ev::Quit => self.quit = true,
             _ => {}
         }
+    }
+
+    // --- A casinha ----------------------------------------------------------
+
+    fn make_house(&mut self) {
+        if !crate::casa::available() {
+            return;
+        }
+        let Some(h) = crate::casa::House::new() else {
+            return;
+        };
+        self.casa_hwnd = casinha::create(
+            self.hinst,
+            self.tray_icon,
+            h.room.data.w,
+            h.room.data.h,
+            self.dpi,
+        );
+        self.house = Some(h);
+        if self.casa_hwnd.is_null() {
+            self.house = None;
+            return;
+        }
+        // Abrindo o exe, o jogo é a casinha com o gato dentro. Abrindo junto
+        // com o computador (--pc), ele vai direto para a tela.
+        if !std::env::args().any(|a| a == "--pc") {
+            self.home = true;
+            self.open_house();
+        }
+    }
+
+    fn open_house(&mut self) {
+        if self.casa_hwnd.is_null() {
+            return;
+        }
+        self.casa_last = None;
+        self.draw_house_now();
+        unsafe {
+            if IsIconic(self.casa_hwnd) != 0 {
+                ShowWindow(self.casa_hwnd, SW_RESTORE);
+            } else {
+                ShowWindow(self.casa_hwnd, SW_SHOW);
+            }
+            SetForegroundWindow(self.casa_hwnd);
+        }
+    }
+
+    /// Fechar a casinha: com o gato fora, ele continua no PC. Com o gato
+    /// dentro, é fechar o jogo.
+    fn close_house(&mut self) {
+        if self.home {
+            self.quit = true;
+        } else {
+            unsafe { ShowWindow(self.casa_hwnd, SW_HIDE) };
+        }
+    }
+
+    fn casa_visible(&self) -> bool {
+        !self.casa_hwnd.is_null()
+            && unsafe { IsWindowVisible(self.casa_hwnd) != 0 && IsIconic(self.casa_hwnd) == 0 }
+    }
+
+    /// Anda o gato da casinha e redesenha. Devolve se ele está andando.
+    fn tick_house(&mut self, elapsed: f64, inp: &crate::casa::Input) -> bool {
+        let Some(h) = self.house.as_mut() else {
+            return false;
+        };
+        h.step(elapsed, inp);
+        let walking = h.cat.walking();
+        self.draw_house();
+        walking
+    }
+
+    fn draw_house(&mut self) {
+        if !self.casa_visible() {
+            return;
+        }
+        let Some(h) = self.house.as_ref() else { return };
+        let key = (
+            h.cat.x.round() as i32,
+            h.cat.y.round() as i32,
+            h.cat.frame(),
+            h.cat.face,
+            self.home,
+            h.hud.key(),
+        );
+        if self.casa_last == Some(key) {
+            return;
+        }
+        self.casa_last = Some(key);
+        self.draw_house_now();
+    }
+
+    fn draw_house_now(&mut self) {
+        let Some(h) = self.house.as_ref() else { return };
+        // Dentro de casa é sempre o gato simples (os desenhos são nossos, e
+        // dá para criar qualquer pose), na pelagem escolhida, com cada pixel
+        // dele valendo 2 pixels do mapa.
+        let pal = self.config.simple_pal();
+        let look = crate::casa::Look {
+            table: Table::simple(),
+            pal: &pal,
+            scale: HOUSE_SIMPLE_SCALE,
+        };
+        let (w_, h_) = (h.room.data.w, h.room.data.h);
+        if self.home {
+            crate::casa::render(&h.room, Some(&h.cat), &look, &mut self.casa_fb);
+            crate::casa::render_hud(&h.hud, w_, h_, &mut self.casa_fb);
+            let b = crate::casa::cat_box(&h.cat, &look);
+            casinha::show(self.casa_hwnd, &self.casa_fb, w_, h_, Some(b));
+        } else {
+            // Casinha vazia: o fundo e os móveis, sem o gato.
+            crate::casa::render(&h.room, None, &look, &mut self.casa_fb);
+            casinha::show(self.casa_hwnd, &self.casa_fb, w_, h_, None);
+        }
+    }
+
+    /// Clique na casinha: em cima do gato, tira ele de lá pela mão.
+    fn house_down(&mut self, x: i32, y: i32) {
+        if !self.home {
+            return;
+        }
+        if !casinha::over_cat(self.casa_hwnd, x, y) {
+            // Controlando: clicar no chão manda o gato ir até lá.
+            if let Some(h) = self.house.as_mut().filter(|h| h.manual) {
+                let (mx, my) = casinha::to_map(self.casa_hwnd, x, y);
+                h.cat.walk_to(&h.room, mx, my);
+            }
+            return;
+        }
+        let c = cursor_pos();
+        self.home = false;
+        self.carry = true;
+        self.casa_last = None;
+        // O gato do PC aparece na mão, pendurado pelo cangote.
+        let cat = &mut self.cat;
+        cat.x = c.0 as f64;
+        cat.y = c.1 as f64;
+        cat.vx = 0.0;
+        cat.vy = 0.0;
+        cat.surf_key = None;
+        cat.go_back = None;
+        cat.grabbed_from = None;
+        brain::grab(cat, By::Scruff);
+        cat.grabbed_from = None;
+        if let Some(h) = cat.hold.as_mut() {
+            h.x = c.0 as f64;
+            h.y = c.1 as f64;
+        }
+        self.last_pose = None;
+        self.calm = false;
+        unsafe { SetCapture(self.casa_hwnd) };
+        self.draw_house_now();
+    }
+
+    /// Soltou o gato que estava na mão: em cima da casinha, ele entra; fora,
+    /// fica no PC.
+    fn drop_cat(&mut self) {
+        let c = cursor_pos();
+        if let Some((mx, my)) = casinha::screen_point_inside(self.casa_hwnd, c.0, c.1) {
+            // Os pés ficam um pouco abaixo da mão (pego pelo cangote).
+            let k = casinha::zoom(self.casa_hwnd).max(0.1);
+            let feet = my + (10.0 * self.scale() as f64 / 2.0) / k;
+            self.go_home(mx, feet);
+        } else {
+            brain::release(&mut self.cat);
+            self.follow_lock();
+        }
+    }
+
+    fn go_home(&mut self, x: f64, y: f64) {
+        let Some(h) = self.house.as_mut() else { return };
+        self.cat.hold = None;
+        self.cat.go_back = None;
+        self.cat.grabbed_from = None;
+        h.put_cat(x, y);
+        self.home = true;
+        self.carry = false;
+        self.casa_last = None;
+        self.sprite.show(false);
+        self.draw_house_now();
+    }
+
+    /// Liga ou desliga o controle do gato na casinha.
+    fn toggle_control(&mut self) {
+        let Some(h) = self.house.as_mut() else { return };
+        let on = !h.manual;
+        h.set_manual(on);
+        casinha::set_control(self.casa_hwnd, on);
+        self.calm = false;
+    }
+
+    /// Teclado (com a casinha na frente) e controle de videogame.
+    fn player_input(&mut self) -> crate::casa::Input {
+        let mut inp = crate::casa::Input::default();
+        let focused =
+            !self.casa_hwnd.is_null() && unsafe { GetForegroundWindow() } == self.casa_hwnd;
+        if !focused || !self.home {
+            self.keys_prev = [true; 4];
+            return inp;
+        }
+        let down = |vk: u16| (unsafe { GetAsyncKeyState(vk as i32) } as u16) & 0x8000 != 0;
+        let any = |vks: &[u16]| vks.iter().any(|&v| down(v));
+        // Tab liga/desliga, Esc desliga, Ctrl é a ação (sentar, deitar,
+        // dormir), Espaço rola.
+        let now = [down(0x09), down(0x1B), down(0x11), down(0x20)];
+        let prev = self.keys_prev;
+        let hit = |i: usize| now[i] && !prev[i];
+        let (toggle, stop, action, roll) = (hit(0), hit(1), hit(2), hit(3));
+        self.keys_prev = now;
+        let manual = self.house.as_ref().map_or(false, |h| h.manual);
+        let p = self.pad.read();
+        if toggle || p.toggle || (stop && manual) {
+            self.toggle_control();
+            return inp;
+        }
+        if !manual {
+            return inp;
+        }
+        // Exe de teste: H tira uma vida, J devolve (para ver as setas).
+        #[cfg(feature = "mapas-ao-vivo")]
+        {
+            let hj = [down(0x48), down(0x4A)];
+            if let Some(h) = self.house.as_mut() {
+                if hj[0] && !self.keys_test[0] {
+                    h.hurt();
+                }
+                if hj[1] && !self.keys_test[1] {
+                    h.hud.heal();
+                }
+            }
+            self.keys_test = hj;
+        }
+        let mut dx: f64 = 0.0;
+        let mut dy: f64 = 0.0;
+        if any(&[0x41, 0x25]) {
+            dx -= 1.0;
+        }
+        if any(&[0x44, 0x27]) {
+            dx += 1.0;
+        }
+        if any(&[0x57, 0x26]) {
+            dy -= 1.0;
+        }
+        if any(&[0x53, 0x28]) {
+            dy += 1.0;
+        }
+        if dx == 0.0 && dy == 0.0 {
+            dx = p.dx;
+            dy = p.dy;
+        }
+        inp.dx = dx;
+        inp.dy = dy;
+        inp.run = down(0x10) || p.run;
+        inp.action = action || p.action;
+        inp.roll = roll || p.roll;
+        inp
     }
 
     fn call_cat(&mut self) {
@@ -1415,6 +1755,11 @@ impl App {
             if tray {
                 add(m, 0, "Cat Panial", false, false);
                 sep(m);
+                if self.house.is_some() {
+                    add(m, ID_CASA, "Abrir a casinha", false, true);
+                    add(m, ID_HOME, "Levar o gato para a casinha", false, !self.home);
+                    sep(m);
+                }
                 add(m, ID_BALL, ball_label, false, true);
                 add(m, ID_PLAY, "Brincar sozinho", false, true);
                 add(m, ID_SLEEP, "Dormir", false, true);
@@ -1524,7 +1869,20 @@ impl App {
             }
             ID_PLAY => brain::command(&mut self.cat, Command::Play),
             ID_SLEEP => brain::command(&mut self.cat, Command::Sleep),
-            ID_CALL => self.call_cat(),
+            ID_CALL => {
+                if self.home {
+                    self.home = false;
+                }
+                self.call_cat()
+            }
+            ID_CASA => self.open_house(),
+            ID_HOME => {
+                self.open_house();
+                if let Some(h) = self.house.as_ref() {
+                    let (x, y) = (h.room.data.w as f64 / 2.0, h.room.data.h as f64 - 10.0);
+                    self.go_home(x, y);
+                }
+            }
             ID_ENERGY => {
                 self.config.energy_auto = true;
                 self.cat.energy = self.activity.level();
@@ -1547,6 +1905,7 @@ impl App {
             }
             _ if (ID_COLOR..ID_COLOR + COLORS.len() as u32).contains(&id) => {
                 self.config.color = COLORS[(id - ID_COLOR) as usize].0.to_string();
+                self.casa_last = None;
                 self.save();
                 self.last_pose = None;
                 self.apply_scale();
@@ -1554,6 +1913,7 @@ impl App {
             }
             _ if (ID_SKIN..ID_SKIN + SKINS.len() as u32).contains(&id) => {
                 self.config.skin = SKINS[(id - ID_SKIN) as usize].0.to_string();
+                self.casa_last = None;
                 self.save();
                 self.last_pose = None;
                 self.apply_scale();
@@ -1681,7 +2041,8 @@ fn set_autostart(on: bool) {
             let Ok(exe) = std::env::current_exe() else {
                 return;
             };
-            let data = w(&format!("\"{}\"", exe.display()));
+            // Abrindo junto com o computador, o gato já vai para o PC.
+            let data = w(&format!("\"{}\" --pc", exe.display()));
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
                 key.as_ptr(),
