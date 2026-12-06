@@ -299,6 +299,9 @@ struct App {
     keys_test: [bool; 2],
     /// Clique esquerdo na casinha controlando: bater (ou atirar).
     click_attack: bool,
+    /// Quando e onde o gato do quarto foi pego (para saber se foi só um
+    /// clique de carinho).
+    casa_press: Option<(Instant, (i32, i32), crate::casa::Cat)>,
     next_reload: Instant,
     quit: bool,
 }
@@ -371,11 +374,7 @@ fn sprite_window(hinst: HINSTANCE, w_: i32, h_: i32) -> HWND {
 }
 
 fn config_path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|a| {
-        PathBuf::from(a)
-            .join("Prismo")
-            .join("prismo-config.json")
-    })
+    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Prismo").join("prismo-config.json"))
 }
 
 /// Onde a configuração ficava antes do projeto virar Prismo (nome antigo).
@@ -480,6 +479,7 @@ impl App {
             keys_prev: [false; 4],
             keys_test: [false; 2],
             click_attack: false,
+            casa_press: None,
             next_reload: now,
             quit: false,
         };
@@ -1037,6 +1037,60 @@ impl App {
         brain::command(&mut self.cat, Command::Ball);
     }
 
+    /// A bolinha (a do PC, ou uma nova) vai para a mão, no cursor.
+    fn ball_to_hand(&mut self) {
+        let c = cursor_pos();
+        let s = self.base_scale() as f64;
+        if self.ball.is_none() {
+            self.ball = Some(Ball::new(c.0 as f64, c.1 as f64, s));
+            self.ball_sprite = Some(Sprite::new(sprite_window(self.hinst, BW * 4, BW * 4)));
+        }
+        if let Some(b) = self.ball.as_mut() {
+            b.x = c.0 as f64;
+            b.y = c.1 as f64 + (BALL / 2.0) * s;
+            b.vx = 0.0;
+            b.vy = 0.0;
+            b.grab();
+        }
+        self.ball_pressed = true;
+        self.calm = false;
+        self.place_ball();
+        if let Some(sp) = self.ball_sprite.as_ref() {
+            unsafe { SetCapture(sp.hwnd) };
+        }
+    }
+
+    /// A bolinha do PC caiu (ou foi solta) em cima da casinha: entra no
+    /// quarto do Prismo, com o embalo que tinha.
+    fn ball_into_house(&mut self) -> bool {
+        let Some(b) = self.ball.as_ref() else {
+            return false;
+        };
+        if b.hold.is_some() || !matches!(b.st, crate::ball::BallSt::Air | crate::ball::BallSt::Held)
+        {
+            return false;
+        }
+        if self.house.is_none() || self.casa_hwnd.is_null() {
+            return false;
+        }
+        let s = self.base_scale() as f64;
+        let (sx, sy) = (b.x, b.y - (BALL / 2.0) * s);
+        let Some((mx, my)) =
+            casinha::screen_point_inside(self.casa_hwnd, sx.round() as i32, sy.round() as i32)
+        else {
+            return false;
+        };
+        let k = casinha::zoom(self.casa_hwnd).max(0.1);
+        let (vx, vy) = (b.vx / k, b.vy / k);
+        self.stop_ball();
+        if let Some(h) = self.house.as_mut() {
+            h.throw_ball_in(mx, my, vx, vy);
+        }
+        self.casa_last = None;
+        self.draw_house_now();
+        true
+    }
+
     fn stop_ball(&mut self) {
         if let Some(mut sp) = self.ball_sprite.take() {
             sp.destroy();
@@ -1117,6 +1171,12 @@ impl App {
                 h.y = cursor.1 as f64 + (BALL / 2.0) * s;
             }
             b.step(elapsed, &self.world);
+        }
+        // Jogada voando por cima da casinha: entra no quarto.
+        if self.ball.as_ref().map_or(false, |b| {
+            b.st == crate::ball::BallSt::Air && b.hold.is_none()
+        }) {
+            self.ball_into_house();
         }
         if now >= self.next_reload {
             // Exe de teste: mapa salvo no Tiled aparece na hora.
@@ -1327,6 +1387,8 @@ impl App {
                         b.release();
                     }
                     unsafe { ReleaseCapture() };
+                    // Solta em cima da casinha: a bolinha cai no quarto.
+                    self.ball_into_house();
                 }
             }
             Ev::CasaDown(x, y) => self.house_down(x, y),
@@ -1445,14 +1507,21 @@ impl App {
 
     /// Anda o gato da casinha e redesenha. Devolve se ele está andando.
     fn tick_house(&mut self, elapsed: f64, inp: &crate::casa::Input) -> bool {
+        // O gato do quarto sabe onde está o mouse (dentro da casinha), a
+        // energia e se o dono está vendo vídeo.
+        let mouse = self.mouse_in_house();
         let Some(h) = self.house.as_mut() else {
             return false;
         };
+        h.mouse = mouse;
+        h.energy = self.cat.energy;
+        h.quiet = self.world.aware.quiet;
         h.step(elapsed, inp);
         // Bolinha rolando ou o gato brincando também pedem o ritmo rápido.
         let walking = h.cat.walking()
             || h.chase
             || !h.cat.trans.is_empty()
+            || h.heart > 0.0
             || h.ball
                 .as_ref()
                 .map_or(false, |b| b.speed() > 0.0 || b.z > 0.0 || b.carried);
@@ -1476,6 +1545,7 @@ impl App {
         // Flechas voando e a mira mudam sem o gato mudar: sempre redesenha.
         let fx = !h.arrows.is_empty()
             || h.cat.aiming.is_some()
+            || h.heart > 0.0
             || h.ball.as_ref().map_or(false, |b| {
                 b.carried || b.speed() > 0.0 || b.z > 0.0 || b.vz != 0.0
             });
@@ -1522,6 +1592,18 @@ impl App {
             self.click_attack = true;
             return;
         }
+        // Em cima da bolinha do quarto: pega ela com a mão (dá pra jogar
+        // pra fora, no PC, ou de volta no quarto).
+        let (mx, my) = casinha::to_map(self.casa_hwnd, x, y);
+        if self.house.as_ref().map_or(false, |h| h.ball_at(mx, my)) {
+            if let Some(h) = self.house.as_mut() {
+                h.take_ball();
+            }
+            self.casa_last = None;
+            self.ball_to_hand();
+            self.draw_house_now();
+            return;
+        }
         if !casinha::over_cat(self.casa_hwnd, x, y) {
             // Com a bolinha no quarto, clicar no chão larga a bolinha ali.
             if let Some(h) = self.house.as_mut().filter(|h| h.ball.is_some()) {
@@ -1532,6 +1614,10 @@ impl App {
             return;
         }
         let c = cursor_pos();
+        self.casa_press = self
+            .house
+            .as_ref()
+            .map(|h| (Instant::now(), c, h.cat.clone()));
         self.home = false;
         self.carry = true;
         self.casa_last = None;
@@ -1558,8 +1644,37 @@ impl App {
 
     /// Soltou o gato que estava na mão: em cima da casinha, ele entra; fora,
     /// fica no PC.
+    /// O mouse dentro da casinha, no mapa (None se está fora ou se outra
+    /// janela está na frente).
+    fn mouse_in_house(&self) -> Option<(f64, f64)> {
+        if self.casa_hwnd.is_null() || !self.casa_visible() {
+            return None;
+        }
+        let c = cursor_pos();
+        casinha::screen_point_inside(self.casa_hwnd, c.0, c.1)
+    }
+
     fn drop_cat(&mut self) {
         let c = cursor_pos();
+        // Clique rápido no gato do quarto (sem arrastar): é carinho, ele
+        // fica onde estava.
+        if let Some((t, p, cat)) = self.casa_press.take() {
+            if t.elapsed().as_secs_f64() < 0.35 && (c.0 - p.0).abs() + (c.1 - p.1).abs() < 8 {
+                if let Some(h) = self.house.as_mut() {
+                    self.cat.hold = None;
+                    self.cat.go_back = None;
+                    self.cat.grabbed_from = None;
+                    h.cat = cat;
+                    h.pet();
+                    self.home = true;
+                    self.carry = false;
+                    self.casa_last = None;
+                    self.sprite.show(false);
+                    self.draw_house_now();
+                    return;
+                }
+            }
+        }
         if let Some((mx, my)) = casinha::screen_point_inside(self.casa_hwnd, c.0, c.1) {
             // Os pés ficam um pouco abaixo da mão (pego pelo cangote).
             let k = casinha::zoom(self.casa_hwnd).max(0.1);
@@ -1823,18 +1938,7 @@ impl App {
                 if self.house.is_some() {
                     add(m, ID_CASA, "Abrir a casinha", false, true);
                     add(m, ID_HOME, "Levar o gato para a casinha", false, !self.home);
-                    let has = self.house.as_ref().map_or(false, |h| h.ball.is_some());
-                    add(
-                        m,
-                        ID_CASA_BALL,
-                        if has {
-                            "Tirar a bolinha da casinha"
-                        } else {
-                            "Pôr a bolinha na casinha"
-                        },
-                        false,
-                        true,
-                    );
+                    add(m, ID_CASA_BALL, "Pôr uma bolinha na casinha", false, true);
                     sep(m);
                 }
                 add(m, ID_BALL, ball_label, false, true);
@@ -1895,6 +1999,9 @@ impl App {
                 add(m, ID_QUIT, "Sair", false, true);
             } else {
                 add(m, ID_BALL, ball_label, false, true);
+                if self.house.is_some() {
+                    add(m, ID_CASA_BALL, "Pôr uma bolinha na casinha", false, true);
+                }
                 sub(m, energy, "Energia");
                 if multi {
                     add(
@@ -1955,13 +2062,10 @@ impl App {
             ID_CASA => self.open_house(),
             ID_CASA_BALL => {
                 self.open_house();
+                // Uma bolinha nova cai no meio do quarto (a de antes some).
                 if let Some(h) = self.house.as_mut() {
-                    if h.ball.is_some() {
-                        h.take_ball();
-                    } else {
-                        let (x, y) = (h.room.data.w as f64 / 2.0, h.room.data.h as f64 * 0.7);
-                        h.drop_ball(x, y);
-                    }
+                    let (x, y) = (h.room.data.w as f64 / 2.0, h.room.data.h as f64 * 0.7);
+                    h.drop_ball(x, y);
                 }
                 self.casa_last = None;
             }
