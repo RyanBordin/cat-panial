@@ -710,3 +710,80 @@ fn oito() {
         }
     }
 }
+
+/// Com a bolinha no quarto o gato brinca sozinho: vai atrás, dá tapas e a
+/// bolinha rola; cansado, para de brincar.
+#[test]
+fn brinca_sozinho_com_a_bolinha_no_quarto() {
+    let Some(mut h) = House::new() else { return };
+    let (w, hh) = (h.room.data.w as f64, h.room.data.h as f64);
+    h.drop_ball(w * 0.5, hh * 0.7);
+    let mut hits = 0;
+    let mut was = 0.0;
+    let mut rolled = 0.0;
+    let (mut px, mut py) = (h.ball.as_ref().unwrap().x, h.ball.as_ref().unwrap().y);
+    for _ in 0..(60 * 20) {
+        h.step(0.05, &casa::Input::default());
+        let b = h.ball.as_ref().unwrap();
+        if b.speed() > was + 40.0 {
+            hits += 1;
+        }
+        was = b.speed();
+        rolled += (b.x - px).hypot(b.y - py);
+        px = b.x;
+        py = b.y;
+        assert!(
+            b.x > 0.0 && b.x < w && b.y > 0.0 && b.y <= hh,
+            "bolinha fora do quarto"
+        );
+    }
+    assert!(hits >= 3, "só {hits} tapas em 60 s");
+    assert!(rolled > 100.0, "a bolinha quase não rolou: {rolled}");
+}
+
+/// Prévia: o gato sozinho com a bolinha no quarto (CASA_BOLINHA=pasta).
+#[test]
+#[ignore]
+fn bolinha() {
+    let Ok(dir) = std::env::var("CASA_BOLINHA") else {
+        return;
+    };
+    let Some(mut h) = House::new() else { return };
+    let (w, hh) = (h.room.data.w, h.room.data.h);
+    h.play = 0.9;
+    h.drop_ball(w as f64 * 0.5, hh as f64 * 0.7);
+    let pal = [0xf08a2cu32; 3];
+    let look = casa::Look {
+        table: cat_panial::layout::Table::simple(),
+        pal: &pal,
+        scale: 2,
+    };
+    let mut buf = Vec::new();
+    let mut hits = 0;
+    let mut was = 0.0;
+    for n in 0..(30 * 40) {
+        if n == 30 * 22 {
+            h.drop_ball(w as f64 * 0.2, hh as f64 * 0.8);
+        }
+        h.step(1.0 / 30.0, &casa::Input::default());
+        let s = h.ball.as_ref().unwrap().speed();
+        if s > was + 40.0 {
+            hits += 1;
+        }
+        was = s;
+        if n % 2 == 0 {
+            casa::render(&h.room, Some(&h.cat), &look, &mut buf);
+            casa::render_fx(&h, &mut buf);
+            let mut s = format!("P6 {w} {hh} 255\n").into_bytes();
+            for p in &buf {
+                s.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
+            }
+            std::fs::write(format!("{dir}/f{:04}.ppm", n / 2), s).unwrap();
+        }
+    }
+    eprintln!(
+        "tapas: {hits}, vontade no fim: {:.2}, carregando: {}",
+        h.play,
+        h.ball.as_ref().unwrap().carried
+    );
+}

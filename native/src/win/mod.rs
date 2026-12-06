@@ -67,6 +67,7 @@ const ID_SLEEP: u32 = 3;
 const ID_CALL: u32 = 4;
 const ID_CASA: u32 = 5;
 const ID_HOME: u32 = 6;
+const ID_CASA_BALL: u32 = 7;
 /// Pixels do mapa por pixel da skin simples na casinha.
 const HOUSE_SIMPLE_SCALE: i32 = 2;
 const ID_ENERGY: u32 = 10; // + 0 (Automático) ou 1..5
@@ -1434,7 +1435,13 @@ impl App {
             return false;
         };
         h.step(elapsed, inp);
-        let walking = h.cat.walking();
+        // Bolinha rolando ou o gato brincando também pedem o ritmo rápido.
+        let walking = h.cat.walking()
+            || h.chase
+            || !h.cat.trans.is_empty()
+            || h.ball
+                .as_ref()
+                .map_or(false, |b| b.speed() > 0.0 || b.z > 0.0 || b.carried);
         self.draw_house();
         walking
     }
@@ -1453,7 +1460,11 @@ impl App {
             h.hud.key(),
         );
         // Flechas voando e a mira mudam sem o gato mudar: sempre redesenha.
-        let fx = !h.arrows.is_empty() || h.cat.aiming.is_some();
+        let fx = !h.arrows.is_empty()
+            || h.cat.aiming.is_some()
+            || h.ball.as_ref().map_or(false, |b| {
+                b.carried || b.speed() > 0.0 || b.z > 0.0 || b.vz != 0.0
+            });
         if self.casa_last == Some(key) && !fx {
             return;
         }
@@ -1482,6 +1493,7 @@ impl App {
         } else {
             // Casinha vazia: o fundo e os móveis, sem o gato.
             crate::casa::render(&h.room, None, &look, &mut self.casa_fb);
+            crate::casa::render_ball(h, &mut self.casa_fb);
             casinha::show(self.casa_hwnd, &self.casa_fb, w_, h_, None);
         }
     }
@@ -1497,10 +1509,11 @@ impl App {
             return;
         }
         if !casinha::over_cat(self.casa_hwnd, x, y) {
-            // Controlando: clicar no chão manda o gato ir até lá.
-            if let Some(h) = self.house.as_mut().filter(|h| h.manual) {
+            // Com a bolinha no quarto, clicar no chão larga a bolinha ali.
+            if let Some(h) = self.house.as_mut().filter(|h| h.ball.is_some()) {
                 let (mx, my) = casinha::to_map(self.casa_hwnd, x, y);
-                h.cat.walk_to(&h.room, mx, my);
+                h.drop_ball(mx, my + 4.0);
+                self.casa_last = None;
             }
             return;
         }
@@ -1796,6 +1809,18 @@ impl App {
                 if self.house.is_some() {
                     add(m, ID_CASA, "Abrir a casinha", false, true);
                     add(m, ID_HOME, "Levar o gato para a casinha", false, !self.home);
+                    let has = self.house.as_ref().map_or(false, |h| h.ball.is_some());
+                    add(
+                        m,
+                        ID_CASA_BALL,
+                        if has {
+                            "Tirar a bolinha da casinha"
+                        } else {
+                            "Pôr a bolinha na casinha"
+                        },
+                        false,
+                        true,
+                    );
                     sep(m);
                 }
                 add(m, ID_BALL, ball_label, false, true);
@@ -1914,6 +1939,18 @@ impl App {
                 self.call_cat()
             }
             ID_CASA => self.open_house(),
+            ID_CASA_BALL => {
+                self.open_house();
+                if let Some(h) = self.house.as_mut() {
+                    if h.ball.is_some() {
+                        h.take_ball();
+                    } else {
+                        let (x, y) = (h.room.data.w as f64 / 2.0, h.room.data.h as f64 * 0.7);
+                        h.drop_ball(x, y);
+                    }
+                }
+                self.casa_last = None;
+            }
             ID_HOME => {
                 self.open_house();
                 if let Some(h) = self.house.as_ref() {
