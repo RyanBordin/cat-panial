@@ -2,6 +2,7 @@
 //! A lógica (cérebro, bolinha, superfícies, quadros) não depende do sistema
 //! e é testada com `cargo test`; a parte do Windows fica em `win/`.
 
+pub mod activity;
 pub mod ball;
 pub mod brain;
 pub mod config;

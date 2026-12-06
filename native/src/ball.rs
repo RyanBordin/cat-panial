@@ -11,6 +11,8 @@ pub enum BallSt {
     Air,
     Roll,
     Held,
+    /// Na boca do gato.
+    Carried,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -34,6 +36,8 @@ pub struct Ball {
     pub key: Option<Key>,
     pub ox: f64,
     pub hold: Option<BallHold>,
+    /// Caindo porque o gato soltou da boca (não acorda ninguém).
+    pub gentle: bool,
 }
 
 impl Ball {
@@ -48,10 +52,12 @@ impl Ball {
             key: None,
             ox: 0.0,
             hold: None,
+            gentle: false,
         }
     }
 
     pub fn grab(&mut self) {
+        self.gentle = false;
         self.hold = Some(BallHold {
             x: self.x,
             y: self.y,
@@ -77,6 +83,9 @@ impl Ball {
         let g = TUNING.gravity * s;
         let bounds = world.bounds;
 
+        if self.st == BallSt::Carried {
+            return; // o gato leva
+        }
         if let Some(h) = self.hold.as_mut() {
             if let Some(px) = h.px {
                 h.vx = h.vx * 0.5 + ((h.x - px) / dt.max(1e-3)) * 0.5;
@@ -132,6 +141,7 @@ impl Ball {
                         self.vx *= 0.8;
                     } else {
                         self.vy = 0.0;
+                        self.gentle = false;
                         self.st = BallSt::Roll;
                         self.key = Some(l.key);
                         self.ox = l.ox;
