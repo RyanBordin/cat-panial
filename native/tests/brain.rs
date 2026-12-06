@@ -48,6 +48,7 @@ fn world(windows: &[Win], cursor: Option<(f64, f64)>) -> World {
         screens: vec![],
         home: None,
         cursor,
+        ..Default::default()
     }
 }
 fn bw(displays: &[Display], lock: Option<u64>, cursor: Option<(f64, f64)>) -> World {

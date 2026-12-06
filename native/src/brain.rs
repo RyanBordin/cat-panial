@@ -1,8 +1,10 @@
 // O "cérebro" do gato: física, decisões, pulos, escaladas e brincadeira.
 // Tradução direta de src/cat/brain.js, para o gato se comportar igual.
 
+use crate::activity::AWAY_AFTER_SECS;
 use crate::ball::{Ball, BallSt};
 use crate::layout::{js_round, Mode, Pose};
+use crate::mind::{weighted, Needs};
 use crate::rng::{chance, rnd, rnd_range};
 use crate::world::{Bounds, Key, Kind, Screen, Surface, World};
 
@@ -366,6 +368,16 @@ pub struct Cat {
     pub grabbed_from: Option<GoBack>,
     /// Foi jogado: corre de volta para onde estava.
     pub go_back: Option<GoBack>,
+    /// Necessidades: brincar, explorar, atenção e se limpar.
+    pub needs: Needs,
+    /// Relógio do gato (segundos desde que nasceu).
+    pub clock: f64,
+    /// Janela nova que ele quer ir ver, e até quando.
+    pub inspect: Option<(Key, f64)>,
+    /// Próxima olhada em volta (dono clicando ou digitando perto, vídeo).
+    pub look_at: f64,
+    /// Carente, indo ficar perto do mouse até esse horário.
+    pub seek_until: f64,
 }
 
 /// Um lugar para voltar: a superfície e a distância até a borda esquerda da
@@ -415,6 +427,11 @@ impl Cat {
             stay: false,
             grabbed_from: None,
             go_back: None,
+            needs: Needs::new(),
+            clock: 0.0,
+            inspect: None,
+            look_at: 0.0,
+            seek_until: 0.0,
         }
     }
 
@@ -1039,7 +1056,10 @@ fn route_to(cat: &mut Cat, cur: &Surface, world: &World, goal: Goal) -> bool {
 }
 
 /// Tapa na bolinha: ela sai rolando (ou voando, se for forte).
-fn bat_ball(cat: &Cat, b: Option<&mut Ball>, soft: bool) {
+fn bat_ball(cat: &mut Cat, b: Option<&mut Ball>, soft: bool) {
+    // Brincar de bolinha resolve a vontade de brincar e a carência.
+    Needs::ease(&mut cat.needs.play, 0.1);
+    Needs::ease(&mut cat.needs.attention, 0.1);
     let Some(b) = b else { return };
     if b.hold.is_some() || (b.x - cat.x).abs() > 16.0 * cat.scale {
         return;
@@ -1103,7 +1123,7 @@ fn highest(world: &World, s: f64) -> Option<Surface> {
     world
         .surfaces
         .iter()
-        .filter(|o| o.kind == Kind::Window && o.x2 - o.x1 >= 24.0 * s)
+        .filter(|o| o.kind == Kind::Window && o.x2 - o.x1 >= 24.0 * s && world.aware.ok(o.key))
         .min_by(|a, b| a.y.total_cmp(&b.y))
         .copied()
 }
@@ -1266,6 +1286,8 @@ fn tease(cat: &mut Cat, cur: &Surface, b: &Ball) {
     let dx = b.x - cat.x;
     let dir = if sign(dx) != 0.0 { sign(dx) } else { cat.face };
     cat.face = dir;
+    // O dono brincando com ele: carência resolvida.
+    Needs::ease(&mut cat.needs.attention, 0.05);
     if dx.abs() > 14.0 * s {
         cat.target = Some(Target::at(b.x - dir * 6.0 * s));
         cat.run = dx.abs() > 60.0 * s;
@@ -1321,7 +1343,6 @@ fn keep_ball_up(cat: &mut Cat, cur: &Surface, b: &Ball, dir: f64, strong: bool) 
 }
 
 fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
-    let r = rnd();
     if cat.go_back.is_some() && go_back_step(cat, cur, world) {
         return;
     }
@@ -1407,29 +1428,38 @@ fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
     if cat.play > 0 {
         return start_play_move(cat, cur, world);
     }
-    // Numa sequência de pulos ele emenda um no outro, de janela em janela.
     let e = cat.e();
-    // Sono: quanto mais cansado, maior a chance de deitar para dormir.
+    let aw = &world.aware;
+    let quiet = aw.quiet;
+    // Sono: quanto mais cansado, maior a chance de deitar para dormir. Gato
+    // gosta de dormir no alto: os calmos quase sempre sobem antes.
     if !spree && sleepy {
-        return lie_down(cat, true);
+        return go_to_sleep(cat, cur, world);
     }
-    // Às vezes só deita um pouco para descansar, sem dormir: de esfinge ou
-    // esparramado.
-    if !spree && chance(e.rest) {
-        if chance(SPRAWL) {
-            cat.target = None;
-            return cat.go(St::Sprawl, rnd_range(5.0, 12.0));
-        }
-        return lie_down(cat, false);
+    // Abriu uma janela nova: vai ver o que é.
+    if !spree && inspect_step(cat, cur, world) {
+        return;
     }
-    // E de vez em quando para e se limpa.
-    if !spree && chance(GROOM) {
-        cat.target = None;
-        return cat.go(St::Groom, rnd_range(2.5, 4.5));
+    // Carente, com o dono ali mas parado (lendo, pensando): vem ficar perto
+    // do mouse. Uma vez decidido, vai até lá.
+    let want_company = cat.clock < cat.seek_until
+        || (cat.needs.attention > 0.6 && chance(0.4) && {
+            cat.seek_until = cat.clock + 30.0;
+            true
+        });
+    if !spree
+        && !quiet
+        && aw.idle > SEEK_IDLE
+        && aw.idle < AWAY_AFTER_SECS
+        && want_company
+        && seek_cursor(cat, cur, world)
+    {
+        return;
     }
-    if !spree && r < e.play {
-        cat.play = rnd_range(3.0, 7.0).floor() as i32;
-        return start_play_move(cat, cur, world);
+    cat.seek_until = 0.0;
+    // Acabou de ser pego no colo (ou acordou): se limpa.
+    if !spree && cat.needs.groom > 0.8 && chance(0.6) {
+        return groom(cat);
     }
     // Solto, ele prefere ficar no monitor onde está o mouse.
     let h = world.home;
@@ -1451,29 +1481,321 @@ fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
             return;
         }
     }
-    if (spree || r < e.play + e.jump) && cat.climb {
-        let mut j = pick_jump(cat, cur, &world.surfaces, &world.bounds, &world.screens);
-        // No monitor do mouse, não pula para fora dele.
-        if let (Some(jj), Some(h)) = (j, h) {
-            if cat.x >= h.x1 && cat.x <= h.x2 && (jj.land.x < h.x1 || jj.land.x > h.x2) {
-                j = None;
+    // O resto é sorteado, mas com peso pelas necessidades: entediado ele
+    // explora, com vontade de brincar ele brinca, cansado ele descansa.
+    // Com o dono assistindo alguma coisa, fica quietinho.
+    #[derive(Clone, Copy)]
+    enum Do {
+        Rest,
+        Groom,
+        Play,
+        Explore,
+    }
+    let n = cat.needs;
+    let pick = if spree {
+        Some(Do::Explore)
+    } else {
+        weighted(&[
+            (
+                Do::Rest,
+                e.rest * (0.5 + 1.5 * cat.tired) * if quiet { 4.0 } else { 1.0 },
+            ),
+            (Do::Groom, GROOM * (0.3 + 2.0 * n.groom)),
+            (
+                Do::Play,
+                if quiet {
+                    0.0
+                } else {
+                    e.play * (0.3 + 1.7 * n.play)
+                },
+            ),
+            (
+                Do::Explore,
+                if cat.climb {
+                    e.jump * (0.4 + 1.2 * n.curiosity) * if quiet { 0.4 } else { 1.0 }
+                } else {
+                    0.0
+                },
+            ),
+        ])
+    };
+    match pick {
+        Some(Do::Rest) => {
+            // Só deita um pouco para descansar, sem dormir: de esfinge ou
+            // esparramado.
+            if chance(SPRAWL) {
+                cat.target = None;
+                return cat.go(St::Sprawl, rnd_range(5.0, 12.0));
+            }
+            return lie_down(cat, false);
+        }
+        Some(Do::Groom) => return groom(cat),
+        Some(Do::Play) => {
+            cat.play = rnd_range(3.0, 7.0).floor() as i32;
+            return start_play_move(cat, cur, world);
+        }
+        Some(Do::Explore) => {
+            // Numa sequência de pulos ele emenda um no outro, de janela em janela.
+            let mut j = smart_jump(cat, cur, world);
+            // No monitor do mouse, não pula para fora dele.
+            if let (Some(jj), Some(h)) = (j, h) {
+                if cat.x >= h.x1 && cat.x <= h.x2 && (jj.land.x < h.x1 || jj.land.x > h.x2) {
+                    j = None;
+                }
+            }
+            if let Some(j) = j {
+                cat.spree = if spree {
+                    cat.spree - 1
+                } else {
+                    rnd_range(0.0, e.spree).floor() as i32
+                };
+                Needs::ease(&mut cat.needs.curiosity, 0.12);
+                cat.target = Some(j.into());
+                cat.run = !quiet && (spree || (j.x - cat.x).abs() > 40.0 * cat.scale);
+                return cat.go(St::Rise, if spree { 0.08 } else { 0.16 });
             }
         }
-        if let Some(j) = j {
-            cat.spree = if spree {
-                cat.spree - 1
-            } else {
-                rnd_range(0.0, e.spree).floor() as i32
-            };
-            cat.target = Some(j.into());
-            cat.run = spree || (j.x - cat.x).abs() > 40.0 * cat.scale;
-            return cat.go(St::Rise, if spree { 0.08 } else { 0.16 });
-        }
+        None => {}
     }
     cat.spree = 0;
-    cat.target = Some(Target::at(random_spot(cat, cur)));
-    cat.run = chance(e.run);
+    cat.target = Some(Target::at(calm_spot(cat, cur, world)));
+    cat.run = !quiet && chance(e.run);
     cat.go(St::Rise, 0.16);
+}
+
+fn groom(cat: &mut Cat) {
+    cat.target = None;
+    cat.needs.groom = 0.0;
+    cat.go(St::Groom, rnd_range(2.5, 4.5));
+}
+
+/// Depois de quantos segundos parado o dono "está ali, mas quieto" e o gato
+/// carente pode vir ficar perto do mouse.
+const SEEK_IDLE: f64 = 3.0;
+/// Raio (em pixels do desenho) em volta de onde o dono clicou que o gato evita.
+const CLICK_ZONE: f64 = 45.0;
+/// Com sono, chance de subir pro lugar mais alto antes de dormir, do nível 1
+/// ao 5: os calmos quase sempre, os agitados às vezes (cochilam onde estão).
+const HIGH_SLEEP: [f64; 5] = [0.9, 0.85, 0.6, 0.45, 0.35];
+/// Chance de ir ver uma janela que acabou de abrir, do nível 1 ao 5.
+const INSPECT: [f64; 5] = [0.25, 0.45, 0.65, 0.8, 0.9];
+
+fn level(cat: &Cat) -> usize {
+    (cat.energy.clamp(1, 5) - 1) as usize
+}
+
+/// Com sono: às vezes sobe pro lugar mais alto (do monitor onde está) e só
+/// então dorme.
+fn go_to_sleep(cat: &mut Cat, cur: &Surface, world: &World) {
+    let s = cat.scale;
+    if chance(HIGH_SLEEP[level(cat)]) {
+        let inside = |x: f64| world.home.map_or(true, |h| x >= h.x1 && x <= h.x2);
+        let here = inside(cat.x);
+        let top = world
+            .surfaces
+            .iter()
+            .filter(|o| {
+                o.kind == Kind::Window
+                    && o.x2 - o.x1 >= 24.0 * s
+                    && world.aware.ok(o.key)
+                    && (!here || inside((o.x1 + o.x2) / 2.0))
+            })
+            .min_by(|a, b| a.y.total_cmp(&b.y))
+            .copied();
+        if let Some(top) = top {
+            if top.y < cur.y - 8.0 * s && top.key != cur.key {
+                return start_trip(cat, cur, world, None, false, Then::Sleep, Some(top.key));
+            }
+        }
+    }
+    lie_down(cat, true)
+}
+
+/// Um pulo ou escalada para um lugar bom: nada de janela tocando vídeo, da
+/// janela em que o dono digita, nem de perto de onde ele está clicando.
+fn smart_jump(cat: &Cat, cur: &Surface, world: &World) -> Option<Opt> {
+    let s = cat.scale;
+    let aw = &world.aware;
+    let opts: Vec<(Opt, f64)> =
+        jump_options(cat, cur, &world.surfaces, &world.bounds, &world.screens)
+            .into_iter()
+            .filter(|o| o.w > 0.0 && o.land.key.map_or(true, |k| aw.ok(k)))
+            .map(|o| {
+                let near = aw.click_dist(o.land.x, o.land.y) < CLICK_ZONE * s;
+                (o, if near { o.w * 0.1 } else { o.w })
+            })
+            .collect();
+    let total: f64 = opts.iter().map(|o| o.1).sum();
+    if opts.is_empty() || total <= 0.0 {
+        return None;
+    }
+    let mut r = rnd() * total;
+    for (o, w) in &opts {
+        r -= w;
+        if r <= 0.0 {
+            return Some(*o);
+        }
+    }
+    opts.last().map(|o| o.0)
+}
+
+/// Um lugar para passear na superfície atual, longe dos cliques do dono.
+fn calm_spot(cat: &Cat, cur: &Surface, world: &World) -> f64 {
+    let aw = &world.aware;
+    let mut best = random_spot(cat, cur);
+    if aw.clicks.is_empty() {
+        return best;
+    }
+    let mut far = aw.click_dist(best, cur.y);
+    for _ in 0..5 {
+        if far >= CLICK_ZONE * cat.scale {
+            break;
+        }
+        let x = random_spot(cat, cur);
+        let d = aw.click_dist(x, cur.y);
+        if d > far {
+            best = x;
+            far = d;
+        }
+    }
+    best
+}
+
+/// Abriu uma janela: o gato pode ficar curioso e ir ver. Dormindo, sendo
+/// carregado ou com o dono longe, nem liga.
+pub fn notice(cat: &mut Cat, key: Key) {
+    if cat.away || matches!(cat.st, St::Sleep | St::Loaf | St::Held) {
+        return;
+    }
+    let p = INSPECT[level(cat)] * (0.6 + 0.6 * cat.needs.curiosity).min(1.0);
+    if !chance(p) {
+        return;
+    }
+    Needs::bump(&mut cat.needs.curiosity, 0.2);
+    cat.inspect = Some((key, cat.clock + 30.0));
+    // Para o que está fazendo (sentado, se limpando) para ir logo.
+    if matches!(cat.st, St::Sit | St::Groom | St::Sprawl) && cat.dur - cat.t > 1.2 {
+        cat.dur = cat.t + rnd_range(0.3, 1.2);
+    }
+}
+
+/// Indo ver a janela nova. Devolve false se não tem nada para ver.
+fn inspect_step(cat: &mut Cat, cur: &Surface, world: &World) -> bool {
+    let Some((k, until)) = cat.inspect else {
+        return false;
+    };
+    if cat.clock > until || !world.aware.ok(k) {
+        cat.inspect = None;
+        return false;
+    }
+    if cur.key == k {
+        // Chegou: dá uma volta farejando em cima dela.
+        cat.inspect = None;
+        Needs::ease(&mut cat.needs.curiosity, 0.4);
+        cat.target = Some(Target::at(random_spot(cat, cur)));
+        cat.run = false;
+        cat.go(St::Rise, 0.1);
+        return true;
+    }
+    if go_toward(cat, cur, world, k) {
+        return true;
+    }
+    cat.inspect = None;
+    false
+}
+
+/// Carente: vai até a superfície logo abaixo do mouse e senta do lado.
+fn seek_cursor(cat: &mut Cat, cur: &Surface, world: &World) -> bool {
+    let Some((cx, cy)) = world.cursor else {
+        return false;
+    };
+    let s = cat.scale;
+    let below = world
+        .surfaces
+        .iter()
+        .filter(|o| {
+            cx >= o.x1
+                && cx <= o.x2
+                && o.y >= cy - 4.0 * s
+                && o.y - cy < 260.0 * s
+                && world.aware.ok(o.key)
+        })
+        .min_by(|a, b| a.y.total_cmp(&b.y))
+        .copied();
+    let Some(b) = below else {
+        return false;
+    };
+    if b.key == cur.key && (b.y - cur.y).abs() < 2.0 {
+        let side = if cat.x < cx { -1.0 } else { 1.0 };
+        let m = TUNING.edge_margin * s;
+        let tx = (cx + side * 12.0 * s).clamp(cur.x1 + m, cur.x2 - m);
+        if (tx - cat.x).abs() < 6.0 * s {
+            // Chegou: senta (ou deita) do lado, olhando pro mouse.
+            Needs::ease(&mut cat.needs.attention, 0.5);
+            cat.seek_until = 0.0;
+            if sign(cx - cat.x) != 0.0 {
+                cat.face = sign(cx - cat.x);
+            }
+            cat.target = None;
+            if chance(0.4) {
+                return {
+                    lie_down(cat, false);
+                    true
+                };
+            }
+            cat.go(St::Sit, rnd_range(6.0, 14.0));
+            return true;
+        }
+        cat.target = Some(Target::at(tx));
+        cat.run = false;
+        cat.go(St::Rise, 0.12);
+        return true;
+    }
+    go_toward(cat, cur, world, b.key)
+}
+
+/// De meio em meio segundo, parado, ele olha em volta: janela tocando vídeo
+/// embaixo dele, o dono digitando nela ou clicando do lado. Se incomoda, sai.
+fn look_around(cat: &mut Cat, cur: &Surface, world: &World) -> bool {
+    cat.look_at = cat.clock + 0.5;
+    if cat.trip.is_some() || cat.go_back.is_some() || cat.stay {
+        return false;
+    }
+    let s = cat.scale;
+    let aw = &world.aware;
+    let noisy = aw.noisy.contains(&cur.key);
+    if matches!(cat.st, St::Sleep | St::Loaf) {
+        // Dormindo, só o vídeo embaixo dele acorda (digitar e clicar não).
+        if noisy {
+            cat.go(St::Wake, 0.4);
+            return true;
+        }
+        return false;
+    }
+    let typing = aw.typing_in == Some(cur.key);
+    let clicks = aw.click_dist(cat.x, cat.y - 6.0 * s) < CLICK_ZONE * 0.7 * s;
+    if !(noisy || typing || clicks) {
+        return false;
+    }
+    cat.play = 0;
+    cat.spree = 0;
+    cat.seek_until = 0.0;
+    if noisy || typing || chance(0.5) {
+        if let Some(j) = smart_jump(cat, cur, world) {
+            cat.target = Some(j.into());
+            cat.run = false;
+            cat.go(St::Rise, 0.2);
+            return true;
+        }
+    }
+    let x = calm_spot(cat, cur, world);
+    if (x - cat.x).abs() < 4.0 * s {
+        return false;
+    }
+    cat.target = Some(Target::at(x));
+    cat.run = false;
+    cat.go(St::Rise, 0.2);
+    true
 }
 
 fn start_play_move(cat: &mut Cat, cur: &Surface, world: &World) {
@@ -1505,6 +1827,7 @@ fn pounce(cat: &mut Cat, cur: &Surface) {
     let m = TUNING.edge_margin * s;
     let x1 = (cat.x + cat.face * rnd_range(14.0, 24.0) * s).clamp(cur.x1 + m, cur.x2 - m);
     cat.play = (cat.play - 1).max(0);
+    Needs::ease(&mut cat.needs.play, 0.1);
     cat.launch(x1, cur.y, TUNING.hop_arc * s);
     cat.pouncing = true;
 }
@@ -1521,6 +1844,11 @@ pub fn grab(cat: &mut Cat, by: By) {
         _ => cat.go_back.or(cat.grabbed_from),
     };
     cat.go_back = None;
+    // Colo: matou a saudade, mas agora precisa se ajeitar.
+    cat.needs.attention = 0.0;
+    Needs::bump(&mut cat.needs.groom, 0.9);
+    cat.seek_until = 0.0;
+    cat.inspect = None;
     cat.hold = Some(Hold {
         by,
         x: cat.x,
@@ -1600,6 +1928,7 @@ fn go_back_step(cat: &mut Cat, cur: &Surface, world: &World) -> bool {
 
 /// Toque rápido no gato (sem arrastar).
 pub fn poke(cat: &mut Cat) {
+    Needs::ease(&mut cat.needs.attention, 0.3);
     if matches!(cat.st, St::Sleep | St::Loaf) {
         return cat.go(St::Wake, 0.3);
     }
@@ -1727,6 +2056,14 @@ fn step_inner(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>
     let s = cat.scale;
     let g = TUNING.gravity * s;
     cat.t += dt;
+    cat.clock += dt;
+    cat.needs.grow(
+        dt,
+        cat.energy,
+        cat.st == St::Sleep,
+        cat.away,
+        world.aware.quiet,
+    );
     if !matches!(cat.st, St::Sleep | St::Loaf) {
         // Acordado, vai cansando; correndo, pulando e escalando cansa mais.
         let busy = if cat.run || matches!(cat.st, St::Air | St::Climb | St::Ceiling | St::Crouch) {
@@ -1889,6 +2226,19 @@ fn step_inner(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>
     cat.y = cur.y;
     cat.x = cat.x.clamp(cur.x1, cur.x2);
     cat.on_window = cur.kind == Kind::Window;
+
+    // Parado, de vez em quando olha em volta: vídeo, teclado, cliques.
+    // (Brincando de bolinha com o dono, ele não liga.)
+    if cat.clock >= cat.look_at
+        && ball.is_none()
+        && matches!(
+            cat.st,
+            St::Sit | St::Groom | St::Sprawl | St::Loaf | St::Sleep | St::Stretch
+        )
+        && look_around(cat, &cur, world)
+    {
+        return;
+    }
 
     match cat.st {
         St::Sit => {
@@ -2153,6 +2503,8 @@ fn step_inner(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>
         St::Wake => {
             cat.frame = "loaf";
             if cat.t > cat.dur {
+                // Acordou: daqui a pouco se limpa.
+                Needs::bump(&mut cat.needs.groom, 0.35);
                 cat.go(St::Stretch, 1.0);
             }
         }
