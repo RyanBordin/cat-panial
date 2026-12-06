@@ -1,7 +1,7 @@
 {
   "name": "cat-panial",
   "productName": "Cat Panial",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Um gatinho pixel art que vive na sua tela: anda, corre, pula em cima das janelas, brinca, dorme e pode ser carregado pelo cangote com o mouse.",
   "main": "src/main.js",
   "type": "module",
@@ -15,6 +15,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.js",
+    "icons": "node scripts/make-icons.mjs",
     "dist": "electron-builder",
     "dist:win": "electron-builder --win",
     "dist:mac": "electron-builder --mac",
@@ -39,6 +40,7 @@
     },
     "icon": "build/icon.png",
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         "nsis",
         "portable"

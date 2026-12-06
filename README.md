@@ -1,48 +1,76 @@
-# 🐈 Cat Panial
+<p align="center">
+  <img src="build/icon.png" width="128" alt="Logo do Cat Panial: o gatinho laranja sentado, em pixel art" />
+</p>
 
-Um gatinho em pixel art que mora na sua tela. Ele anda e corre pela barra de
-tarefas, pula em cima das janelas abertas, brinca sozinho (e às vezes caça o
-ponteiro do mouse), se espreguiça, deita e dorme. Você pode pegar ele com o
-mouse: ele fica pendurado pelo cangote, ou pelo rabo se você pegar por trás,
-e quando você solta ele cai de pé. Dá até para arremessar.
+<h1 align="center">Cat Panial</h1>
 
-Ele não mexe em nada: não rouba o foco, não clica em nada e, no Windows, os
-cliques passam direto pelo espaço vazio em volta dele.
+<p align="center">
+  Um gatinho laranja em pixel art que mora na sua área de trabalho e te faz
+  companhia enquanto você usa o computador.
+</p>
+
+---
+
+O Cat Panial não é uma imagem passeando pela tela: é um bichinho com vontade
+própria. Ele cai do alto da tela e pousa na barra de tarefas, anda, corre,
+pula em cima das janelas abertas, escala as laterais delas, brinca sozinho,
+caça o ponteiro do mouse, senta para descansar, deita como um pãozinho e
+tira cochilos. Quando acorda, se espreguiça.
+
+Você também pode pegar ele com o mouse. Ele fica pendurado pelo cangote (ou
+pelo rabo, se você pegar por trás), balança as perninhas enquanto você mexe
+e, quando você solta, cai de pé. Dá até para arremessar.
+
+Ele não atrapalha: não rouba o foco de nenhum programa, não aparece na barra
+de programas abertos e, no Windows, os cliques passam direto pelo espaço
+vazio em volta dele. Só o próprio gatinho é clicável.
 
 ## Baixar e usar
 
-Vá em [Releases](../../releases) e baixe o instalador do seu sistema:
+Vá em [Releases](../../releases) e baixe o arquivo do seu sistema:
 
 - **Windows**: `Cat.Panial.Setup.x.x.x.exe` (instalador) ou a versão
-  `portable`.
-- **Linux**: `Cat.Panial-x.x.x.AppImage` (dê permissão de execução:
-  `chmod +x Cat*.AppImage`).
-- **macOS**: `Cat.Panial-x.x.x.dmg` (lá o gato fica só no chão, por enquanto).
+  `portable`, que roda sem instalar.
+- **Linux**: `Cat.Panial-x.x.x.AppImage`. Dê permissão de execução com
+  `chmod +x Cat*.AppImage` e abra.
+- **macOS**: `Cat.Panial-x.x.x.dmg` (no Mac ele ainda fica só no chão).
 
-## O que ele faz
+Depois de aberto, o gatinho sentado aparece na bandeja do sistema (ao lado do
+relógio). É por lá que você controla ele.
 
-- Cai do topo da tela e pousa no que encontrar pelo caminho: uma janela ou a
-  barra de tarefas.
-- Anda, corre, freia, senta, deita, dorme como um montinho e se espreguiça
-  quando acorda.
-- Pula para cima das janelas que estiverem ao alcance e pula de volta para
-  baixo pela beirada. Se você arrastar a janela, ele vai junto. Se a janela
-  fechar ou minimizar, ele cai.
-- Brinca: corre de um lado para o outro, rebola o bumbum e dá o bote. Às
-  vezes o alvo é o ponteiro do mouse.
-- **Clique rápido** nele: se estiver dormindo, acorda; se estiver acordado,
-  leva um susto e dá um pulinho.
-- **Clique e segure**: ele fica pendurado onde você pegou, balançando as
-  pernas conforme você mexe o mouse. Solte e ele cai de pé.
+## Como brincar com ele
 
-No ícone da bandeja do sistema você encontra: **Brincar**, **Dormir**,
-**Chamar o gato até o mouse**, **Cor** (laranja, preto, cinza, branco,
-creme), **Tamanho**, **Subir nas janelas**, **Esconder com app em tela
-cheia** (Windows), **Abrir junto com o computador** e **Sair**.
+| Você faz | Ele faz |
+| --- | --- |
+| Clique rápido com ele dormindo | Acorda |
+| Clique rápido com ele acordado | Leva um susto e dá um pulinho |
+| Clique e segure | Fica pendurado onde você pegou |
+| Arraste e solte | Cai de pé (ou sai voando, se você arremessar) |
+| Arrasta uma janela com ele em cima | Ele vai junto |
+| Fecha ou minimiza essa janela | Ele cai e pousa no que tiver embaixo |
+
+Sozinho ele alterna entre passear, correr, pular de janela em janela,
+escalar, brincar (corre, rebola o bumbum e dá o bote), sentar, deitar e
+dormir. Com mais de um monitor, ele passa de um para o outro.
+
+### Menu da bandeja
+
+- **Brincar** e **Dormir**: pede para ele fazer isso agora.
+- **Chamar o gato até o mouse**: ele cai do alto, bem onde está o ponteiro.
+  Útil se ele sumir atrás de alguma coisa.
+- **Cor**: laranja, preto, cinza, branco ou creme.
+- **Tamanho**: pequeno, médio, grande ou enorme.
+- **Subir nas janelas**: liga ou desliga os pulos em cima das janelas.
+- **Esconder com app em tela cheia** (Windows): some enquanto você assiste a
+  um vídeo ou joga em tela cheia.
+- **Abrir junto com o computador** (Windows e macOS).
+- **Sair**.
+
+Abrir o Cat Panial de novo com ele já aberto também chama o gato até o mouse.
 
 ## Rodando a partir do código-fonte
 
-Pré-requisitos: [Node.js](https://nodejs.org/) 18 ou mais recente.
+Pré-requisito: [Node.js](https://nodejs.org/) 18 ou mais recente.
 
 ```bash
 git clone https://github.com/RyanBordin/cat-panial.git
@@ -51,60 +79,77 @@ npm install
 npm start
 ```
 
-Testes do "cérebro" do gato (física, pulos, superfícies), sem abrir janela:
+Testes do "cérebro" do gato (física, pulos, escalada, superfícies), em Node
+puro, sem abrir janela:
 
 ```bash
 npm test
 ```
 
-## Gerando o executável você mesmo
+## Gerando o executável
 
 ```bash
-npm run dist:win     # Windows (.exe)
+npm run dist:win     # Windows (instalador .exe e portable)
 npm run dist:linux   # Linux (.AppImage)
-npm run dist:mac     # macOS (.dmg)
+npm run dist:mac     # macOS (.dmg), precisa rodar num Mac
 ```
 
-Os arquivos gerados ficam em `release/`.
+Os arquivos saem em `release/`.
 
 ## Estrutura do projeto
 
 ```
 src/
-  main.js          processo principal: janela do gato, loop de 60 quadros
-                   por segundo, mouse, bandeja do sistema
-  cat/frames.js    os quadros de pixel art, desenhados à mão como texto
-  cat/brain.js     o cérebro: estados, física, pulos, decisões (Node puro)
-  cat/layout.js    como um quadro vira pixels dentro da janelinha
-  world/surfaces.js transforma monitores e janelas em lugares para pisar
-  world/win32.js   lê as janelas abertas no Windows
-  world/x11.js     lê as janelas abertas no Linux (X11)
-  renderer.js      desenha o quadro atual e percebe o mouse em cima do gato
-  preload.cjs      ponte segura entre o processo principal e o renderer
-test/              testes do cérebro e das superfícies
+  main.js            processo principal: janela do gato, loop de 60 quadros
+                     por segundo, mouse e bandeja do sistema
+  cat/frames.js      os quadros de pixel art, desenhados à mão como texto
+  cat/brain.js       o cérebro: estados, física, pulos, escalada e decisões
+                     (Node puro, sem Electron)
+  cat/layout.js      como um quadro vira pixels dentro da janelinha do gato
+  world/surfaces.js  transforma monitores e janelas em lugares para pisar
+  world/win32.js     lê as janelas abertas no Windows (via koffi)
+  world/x11.js       lê as janelas abertas no Linux (X11)
+  renderer.js        desenha o quadro atual e percebe o mouse sobre o gato
+  preload.cjs        ponte segura entre o processo principal e o renderer
+  icons/             ícone da bandeja (gerado)
+build/               logo do app: icon.png e icon.ico (gerados)
+scripts/
+  make-icons.mjs     gera a logo e o ícone da bandeja a partir do quadro
+                     do gato sentado
+test/                testes do cérebro e das superfícies
 ```
 
-## Trocando a aparência do gato
+## A logo
 
-Os quadros ficam em [`src/cat/frames.js`](src/cat/frames.js), desenhados como
-texto: cada `#` é um pixel do gato e cada `.` é vazio. Dá para editar
+A logo é o próprio gatinho sentado, o mesmo quadro `sit_a` que ele usa na
+tela, em laranja e sem fundo. Ela é gerada pixel por pixel, sem borrar em
+nenhum tamanho, pelo script `scripts/make-icons.mjs`. Se você mudar o quadro
+do gato sentado em `src/cat/frames.js`, rode:
+
+```bash
+npm run icons
+```
+
+## Mudando a aparência do gato
+
+Os quadros ficam em [`src/cat/frames.js`](src/cat/frames.js), desenhados
+como texto: cada `#` é um pixel do gato e cada `.` é vazio. Dá para editar
 direto no arquivo e ver o resultado com `npm start`. As cores ficam na lista
-`COLORS` no topo de `src/main.js`.
+`COLORS`, no topo de [`src/main.js`](src/main.js). Mais detalhes em
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Limitações conhecidas
 
 - **Subir nas janelas** funciona no Windows e no Linux com X11. No Linux,
   instale o `wmctrl` (`sudo apt install wmctrl`); o `xprop` e o `xwininfo`
-  normalmente já vêm instalados. No **Wayland** os programas não podem ver
-  as janelas uns dos outros, então o gato fica só no chão. No macOS também,
+  normalmente já vêm instalados. No **Wayland** os programas não podem ver as
+  janelas uns dos outros, então ali o gato fica só no chão. No macOS também,
   por enquanto.
 - No Linux os cliques não atravessam o quadradinho em volta do gato (é uma
   limitação do Electron lá). No Windows e no macOS atravessam.
-- Transparência no Linux depende de um compositor ativo; sem ele o gato
-  aparece num quadradinho com fundo preto.
-- O gato fica no monitor onde está; ele não atravessa de um monitor para
-  outro sozinho (use **Chamar o gato até o mouse**).
+- No Linux, a transparência depende de um compositor ativo; sem ele o gato
+  aparece num quadradinho de fundo preto.
 
 ## Licença
 
-[MIT](LICENSE) — use, modifique e distribua como quiser.
+[MIT](LICENSE): use, modifique e distribua como quiser.

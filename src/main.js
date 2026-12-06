@@ -9,7 +9,9 @@ import { createWin32Lister } from './world/win32.js';
 import { createX11Lister } from './world/x11.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const iconPath = path.join(__dirname, '..', 'build', 'icon.png');
+// Dentro de src/ para ir junto no executável; tray@2x.png é usado sozinho em
+// telas com zoom de 200%.
+const trayIconPath = path.join(__dirname, 'icons', 'tray.png');
 const configPath = path.join(app.getPath('userData'), 'cat-panial-config.json');
 
 const TICK_MS = 1000 / 60;
@@ -364,7 +366,7 @@ function buildTrayMenu() {
 }
 
 function createTray() {
-  const icon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
+  const icon = nativeImage.createFromPath(trayIconPath);
   tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
   tray.setToolTip('Cat Panial');
   tray.setContextMenu(buildTrayMenu());

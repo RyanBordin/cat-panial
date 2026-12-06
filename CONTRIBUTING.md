@@ -30,6 +30,10 @@ direita e a última linha é o chão (o renderer espelha quando o gato vira).
 A janela do gato tem 24×20 pixels de desenho; mantenha os quadros dentro
 disso.
 
+Se mudar o quadro `sit_a` (o gato sentado), rode `npm run icons` para gerar
+de novo a logo (`build/icon.png`, `build/icon.ico`) e o ícone da bandeja
+(`src/icons/`). Não edite esses arquivos à mão: eles saem do quadro.
+
 ## Mexendo no comportamento do gato
 
 Tudo o que o gato decide e como ele se move mora em `src/cat/brain.js`, que
