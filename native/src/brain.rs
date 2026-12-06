@@ -185,6 +185,8 @@ pub enum St {
     Swat,
     Wake,
     Stretch,
+    /// Em pé nas patas de trás, tentando pegar a bolinha na mão do dono.
+    Beg,
 }
 
 impl St {
@@ -294,6 +296,23 @@ pub struct Ceil {
     pub laps: i32,
 }
 
+/// O que ele faz quando chega no alto, levando (ou não) a bolinha.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Then {
+    Sleep,
+    Play,
+}
+
+/// Uma ida até o lugar mais alto: buscar a bolinha (se `fetch`), levar na
+/// boca e, lá em cima, dormir ou brincar.
+#[derive(Clone, Copy, Debug)]
+pub struct Trip {
+    pub fetch: bool,
+    pub carrying: bool,
+    pub then: Then,
+    pub steps: i32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Cat {
     pub scale: f64,
@@ -323,6 +342,12 @@ pub struct Cat {
     pub sleep_from: f64,
     pub pouncing: bool,
     pub trap: bool,
+    /// Ida até o alto em andamento.
+    pub trip: Option<Trip>,
+    /// Pediu para soltar a bolinha da boca neste passo.
+    pub drop_ball: bool,
+    /// O dono está longe do computador (só no modo Automático).
+    pub away: bool,
 }
 
 impl Cat {
@@ -355,6 +380,9 @@ impl Cat {
             sleep_from: 0.0,
             pouncing: false,
             trap: false,
+            trip: None,
+            drop_ball: false,
+            away: false,
         }
     }
 
@@ -835,6 +863,10 @@ fn chase_ball(cat: &mut Cat, cur: &Surface, world: &World, b: &Ball) {
             // Níveis 1 e 2: vai até ela com calma, dá um tapinha ou se deita junto.
             if dist < 11.0 * s {
                 cat.face = dir;
+                if cur.kind == Kind::Window && would_fall(cat, cur, b, dir, false) && !chance(0.2) {
+                    // Em cima da janela, não bate se for derrubar.
+                    return cat.go(St::Sit, rnd_range(1.0, 3.0));
+                }
                 if chance(e.nap) {
                     let sleepy = cat.tired > 0.3;
                     return lie_down(cat, sleepy);
@@ -889,6 +921,9 @@ fn chase_ball(cat: &mut Cat, cur: &Surface, world: &World, b: &Ball) {
         }
         // Pertinho: tapa. Nos níveis mais altos, às vezes um tapa forte com bote.
         let strong = chance((e.bat_power - 0.8) * 0.6);
+        if keep_ball_up(cat, cur, b, dir, strong) {
+            return;
+        }
         cat.target = Some(if strong {
             Target {
                 x: cat.x,
@@ -1002,23 +1037,279 @@ fn lie_down(cat: &mut Cat, sleepy: bool) {
     );
 }
 
+/// Chance de levar a bolinha junto quando vai dormir: 90% no Automático com
+/// o dono parado, 60% nos outros casos.
+const CARRY_TO_SLEEP: f64 = 0.6;
+const CARRY_TO_SLEEP_AWAY: f64 = 0.9;
+/// Do nível 3 pra cima, a cada decisão brincando, chance de levar a bolinha
+/// lá pro alto para brincar em cima das janelas.
+const CARRY_TO_PLAY: f64 = 0.03;
+
+/// A superfície mais alta de todas (de todos os monitores, se estiver solto).
+fn highest(world: &World, s: f64) -> Option<Surface> {
+    world
+        .surfaces
+        .iter()
+        .filter(|o| o.kind == Kind::Window && o.x2 - o.x1 >= 24.0 * s)
+        .min_by(|a, b| a.y.total_cmp(&b.y))
+        .copied()
+}
+
+fn ball_free(b: Option<&Ball>) -> bool {
+    b.is_some_and(|b| b.hold.is_none() && b.key.is_some() && b.st != BallSt::Carried)
+}
+
+/// Primeiro pulo (ou escalada) do caminho mais curto até a superfície `goal`,
+/// passando por quantas janelas e chãos forem precisos.
+fn first_hop(cat: &Cat, cur: &Surface, world: &World, goal: Key) -> Option<Opt> {
+    let sf = &world.surfaces;
+    let start = sf.iter().position(|o| o == cur)?;
+    let n = sf.len();
+    let mut dist = vec![f64::INFINITY; n];
+    let mut pos = vec![0.0; n];
+    let mut first: Vec<Option<Opt>> = vec![None; n];
+    let mut done = vec![false; n];
+    dist[start] = 0.0;
+    pos[start] = cat.x;
+    loop {
+        let Some(u) = (0..n)
+            .filter(|&i| !done[i] && dist[i].is_finite())
+            .min_by(|&a, &b| dist[a].total_cmp(&dist[b]))
+        else {
+            return None;
+        };
+        done[u] = true;
+        if sf[u].key == goal && u != start {
+            return first[u];
+        }
+        let mut c = cat.clone();
+        c.x = pos[u];
+        c.y = sf[u].y;
+        for o in jump_options(&c, &sf[u], sf, &world.bounds, &[]) {
+            let Some(k) = o.land.key else { continue };
+            let Some(v) = sf.iter().position(|t| {
+                t.key == k
+                    && (t.y - o.land.y).abs() < 1.0
+                    && o.land.x >= t.x1 - 1.0
+                    && o.land.x <= t.x2 + 1.0
+            }) else {
+                continue;
+            };
+            let cost = dist[u] + 1.0 + (o.x - pos[u]).abs() / (300.0 * cat.scale);
+            if cost < dist[v] {
+                dist[v] = cost;
+                pos[v] = o.land.x;
+                first[v] = if u == start { Some(o) } else { first[u] };
+            }
+        }
+    }
+}
+
+/// Segue o caminho até `goal`. Devolve false se não tem como chegar.
+fn go_toward(cat: &mut Cat, cur: &Surface, world: &World, goal: Key) -> bool {
+    let Some(o) = first_hop(cat, cur, world, goal) else {
+        return false;
+    };
+    cat.target = Some(o.into());
+    cat.run = cat.e().chase_run;
+    cat.go(St::Rise, 0.08);
+    true
+}
+
+/// Começa uma ida até o alto.
+fn start_trip(
+    cat: &mut Cat,
+    cur: &Surface,
+    world: &World,
+    ball: Option<&Ball>,
+    fetch: bool,
+    then: Then,
+) {
+    cat.spree = 0;
+    cat.play = 0;
+    cat.trip = Some(Trip {
+        fetch: fetch && ball_free(ball),
+        carrying: false,
+        then,
+        steps: 0,
+    });
+    trip_step(cat, cur, world, ball);
+}
+
+/// Chegou (ou não dá para subir mais): solta a bolinha e dorme ou brinca.
+fn finish_trip(cat: &mut Cat) {
+    let Some(t) = cat.trip.take() else { return };
+    if t.carrying {
+        cat.drop_ball = true;
+    }
+    match t.then {
+        Then::Sleep => lie_down(cat, true),
+        Then::Play => cat.go(St::Sit, 0.6),
+    }
+}
+
+/// Um passo da ida até o alto: buscar a bolinha, depois subir.
+fn trip_step(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
+    let s = cat.scale;
+    let mut t = cat.trip.unwrap();
+    t.steps += 1;
+    cat.trip = Some(t);
+    if t.steps > 40 {
+        // Não achou caminho: fica onde está.
+        return finish_trip(cat);
+    }
+    if t.fetch && !t.carrying {
+        let Some(b) = ball.filter(|b| ball_free(Some(b))) else {
+            // A bolinha sumiu ou está na mão de alguém: vai sem ela.
+            cat.trip = Some(Trip { fetch: false, ..t });
+            return trip_step(cat, cur, world, ball);
+        };
+        if ball_on(Some(b), cur) {
+            let dx = b.x - cat.x;
+            if dx.abs() < 8.0 * s {
+                // Pega a bolinha na boca.
+                cat.face = if sign(dx) != 0.0 { sign(dx) } else { cat.face };
+                cat.trip = Some(Trip {
+                    carrying: true,
+                    ..t
+                });
+                return cat.go(St::Sit, 0.35);
+            }
+            cat.target = Some(Target::at(b.x - sign(dx) * 4.0 * s));
+            cat.run = dx.abs() > 60.0 * s && cat.e().run > 0.0;
+            return cat.go(St::Rise, 0.08);
+        }
+        if !go_toward(cat, cur, world, b.key.unwrap()) {
+            // Não dá para chegar na bolinha: vai sem ela.
+            cat.trip = Some(Trip { fetch: false, ..t });
+            return trip_step(cat, cur, world, ball);
+        }
+        return;
+    }
+    let Some(top) = highest(world, s) else {
+        return finish_trip(cat);
+    };
+    if cur.key == top.key || cur.y <= top.y + 2.0 {
+        return finish_trip(cat);
+    }
+    if !go_toward(cat, cur, world, top.key) {
+        finish_trip(cat);
+    }
+}
+
+/// Segurando a bolinha no ar: acompanha, fica em pé tentando pegar e, nos
+/// níveis 4 e 5, às vezes pula atrás dela.
+fn tease(cat: &mut Cat, cur: &Surface, b: &Ball) {
+    let s = cat.scale;
+    let dx = b.x - cat.x;
+    let dir = if sign(dx) != 0.0 { sign(dx) } else { cat.face };
+    cat.face = dir;
+    if dx.abs() > 14.0 * s {
+        cat.target = Some(Target::at(b.x - dir * 6.0 * s));
+        cat.run = dx.abs() > 60.0 * s;
+        return cat.go(St::Rise, 0.05);
+    }
+    let above = cat.y - b.y; // altura da bolinha (de baixo) acima dos pés
+    if above > 16.0 * s && above < 50.0 * s && chance(cat.e().wall * 0.055) {
+        let m = TUNING.edge_margin * s;
+        let x1 = (cat.x + dx * 0.6).clamp(cur.x1 + m, cur.x2 - m);
+        cat.launch(x1, cur.y, (above - 4.0 * s).clamp(6.0 * s, 46.0 * s));
+        return;
+    }
+    cat.go(St::Beg, rnd_range(0.5, 1.2));
+}
+
+/// Para onde a bolinha iria com o próximo tapa: ela cairia da beirada?
+fn would_fall(cat: &Cat, cur: &Surface, b: &Ball, dir: f64, strong: bool) -> bool {
+    let p = cat.e().bat_power;
+    // O tapa mais forte possível (ele é cuidadoso).
+    let (vx, vy) = if strong {
+        (340.0 * p, 300.0 * p)
+    } else {
+        (260.0 * p, 90.0 * p)
+    };
+    let air = 2.0 * vy / (TUNING.gravity * b.scale);
+    let travel = vx * (air + 1.0 / 2.5);
+    let land = b.x + dir * travel;
+    land < cur.x1 || land > cur.x2
+}
+
+/// Em cima de uma janela, antes de bater: se a bolinha fosse cair, 80% das
+/// vezes ele passa para o outro lado dela e bate para dentro. Devolve true
+/// se já decidiu o que fazer.
+fn keep_ball_up(cat: &mut Cat, cur: &Surface, b: &Ball, dir: f64, strong: bool) -> bool {
+    if cur.kind != Kind::Window || !would_fall(cat, cur, b, dir, strong) || chance(0.2) {
+        return false; // no chão joga livre; 20% das vezes ele "erra"
+    }
+    let s = cat.scale;
+    let side = (b.x + dir * rnd_range(7.0, 10.0) * s).clamp(cur.x1 + s, cur.x2 - s);
+    if (side - cat.x).abs() < 2.0 * s || sign(side - b.x) != dir {
+        // Sem espaço do outro lado: só fica de olho.
+        cat.face = dir;
+        cat.go(St::Sit, rnd_range(0.3, 0.7));
+        return true;
+    }
+    cat.target = Some(Target {
+        hop_to: Some(side),
+        arc: rnd_range(10.0, 14.0) * s,
+        ..Default::default()
+    });
+    cat.go(St::Crouch, rnd_range(0.25, 0.5));
+    true
+}
+
 fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
     let r = rnd();
+    if cat.trip.is_some() {
+        return trip_step(cat, cur, world, ball);
+    }
+    let spree = cat.spree > 0;
+    let sleepy = cat.tired >= 1.0 || (cat.tired > 0.55 && chance((cat.tired - 0.55) * 0.8));
+    // Dono parado (modo Automático): vai dormir no lugar mais alto, quase
+    // sempre levando a bolinha junto.
+    if cat.away {
+        return start_trip(
+            cat,
+            cur,
+            world,
+            ball,
+            chance(CARRY_TO_SLEEP_AWAY),
+            Then::Sleep,
+        );
+    }
     if let Some(b) = ball {
-        // Bolinha em jogo: vai atrás dela, ou fica olhando enquanto ela voa.
-        if b.hold.is_none() && b.key.is_some() {
+        if b.hold.is_some() {
+            // Bolinha na mão do dono: do nível 3 pra cima ele tenta pegar;
+            // os preguiçosos só olham.
+            if cat.e().hunt {
+                return tease(cat, cur, b);
+            }
+            return cat.go(St::Sit, 0.5);
+        }
+        if b.key.is_some() && b.st != BallSt::Carried {
+            if sleepy {
+                return start_trip(cat, cur, world, ball, chance(CARRY_TO_SLEEP), Then::Sleep);
+            }
+            let high = highest(world, cat.scale);
+            if cat.e().hunt
+                && high.is_some_and(|h| h.y < b.y - 24.0 * cat.scale)
+                && chance(CARRY_TO_PLAY)
+            {
+                return start_trip(cat, cur, world, ball, true, Then::Play);
+            }
+            // Bolinha em jogo: vai atrás dela.
             return chase_ball(cat, cur, world, b);
         }
+        // Voando: fica olhando.
         return cat.go(St::Sit, 0.3);
     }
     if cat.play > 0 {
         return start_play_move(cat, cur, world);
     }
     // Numa sequência de pulos ele emenda um no outro, de janela em janela.
-    let spree = cat.spree > 0;
     let e = cat.e();
     // Sono: quanto mais cansado, maior a chance de deitar para dormir.
-    if !spree && (cat.tired >= 1.0 || (cat.tired > 0.55 && chance((cat.tired - 0.55) * 0.8))) {
+    if !spree && sleepy {
         return lie_down(cat, true);
     }
     // Às vezes só deita um pouco para descansar, sem dormir.
@@ -1124,6 +1415,7 @@ pub fn grab(cat: &mut Cat, by: By) {
     cat.ceil = None;
     cat.play = 0;
     cat.spree = 0;
+    cat.trip = None;
     cat.go(St::Held, 1.0);
 }
 
@@ -1183,6 +1475,80 @@ pub fn command(cat: &mut Cat, what: Command) {
 /// Avança a simulação. A bolinha, quando existe, vem separada do mundo porque
 /// o gato mexe nela (tapas, botes).
 pub fn step(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>) {
+    step_inner(cat, dt, world, ball.as_deref_mut());
+    carry(cat, world, ball);
+}
+
+/// A bolinha na boca: pega, leva junto e solta.
+fn carry(cat: &mut Cat, world: &World, ball: Option<&mut Ball>) {
+    let s = cat.scale;
+    let Some(b) = ball else {
+        if cat.trip.is_some_and(|t| t.fetch) {
+            cat.trip = Some(Trip {
+                fetch: false,
+                carrying: false,
+                ..cat.trip.unwrap()
+            });
+        }
+        cat.drop_ball = false;
+        return;
+    };
+    let carrying = cat.trip.is_some_and(|t| t.carrying);
+    if carrying && b.st != BallSt::Carried {
+        if b.hold.is_some() || b.key.is_none() && b.st != BallSt::Roll {
+            // Pegaram a bolinha dele: desiste de levar.
+            cat.trip = Some(Trip {
+                fetch: false,
+                carrying: false,
+                ..cat.trip.unwrap()
+            });
+        } else {
+            b.st = BallSt::Carried;
+            b.key = None;
+            b.vx = 0.0;
+            b.vy = 0.0;
+        }
+    }
+    if b.st != BallSt::Carried {
+        cat.drop_ball = false;
+        return;
+    }
+    let dropping = cat.drop_ball || cat.st == St::Held || !cat.trip.is_some_and(|t| t.carrying);
+    // Na boca: na frente da cabeça (ou acima dela, escalando).
+    let (mx, my) = match cat.st {
+        St::Climb => (cat.x - cat.face * 3.0 * s, cat.y - 15.0 * s),
+        St::Ceiling => (cat.x + cat.face * 8.0 * s, cat.y + 8.0 * s),
+        _ => (cat.x + cat.face * 8.0 * s, cat.y - 3.0 * s),
+    };
+    b.x = mx;
+    b.y = my;
+    if dropping {
+        cat.drop_ball = false;
+        if let Some(sf) = cat
+            .surf_key
+            .and_then(|k| world.surfaces.iter().find(|o| o.key == k))
+        {
+            b.x = b.x.clamp(sf.x1 + 3.0 * s, sf.x2 - 3.0 * s);
+            b.y = sf.y - 1.0 * s;
+        }
+        b.st = BallSt::Air;
+        b.gentle = true;
+        b.vx = 0.0;
+        b.vy = 0.0;
+        b.key = None;
+    }
+}
+
+/// Modo Automático: o dono saiu de perto (ou voltou).
+pub fn set_away(cat: &mut Cat, away: bool) {
+    if cat.away && !away && cat.st == St::Sleep {
+        // Voltou: acorda daqui a pouco.
+        cat.dur = cat.dur.min(cat.t + rnd_range(2.0, 8.0));
+    }
+    cat.away = away;
+}
+
+fn step_inner(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>) {
     let s = cat.scale;
     let g = TUNING.gravity * s;
     cat.t += dt;
@@ -1355,20 +1721,42 @@ pub fn step(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>) 
             } else {
                 "sit_a"
             };
+            let mut now = cat.t > cat.dur;
             if let Some(b) = ball.as_deref() {
-                if b.hold.is_none() {
-                    // Fica de olho na bolinha.
-                    if (b.x - cat.x).abs() > 2.0 * s {
-                        cat.face = if b.x > cat.x { 1.0 } else { -1.0 };
-                    }
-                    if b.key.is_some() && !ball_on(Some(b), &cur) && cat.t > cat.e().react {
-                        decide(cat, &cur, world, Some(b));
-                        return;
-                    }
+                // Fica de olho na bolinha (também na mão do dono).
+                if b.st != BallSt::Carried && (b.x - cat.x).abs() > 2.0 * s {
+                    cat.face = if b.x > cat.x { 1.0 } else { -1.0 };
+                }
+                if b.hold.is_some() {
+                    // Do nível 3 pra cima ele não aguenta ficar só olhando.
+                    now |= cat.e().hunt && cat.t > 0.15;
+                } else if b.key.is_some() && !ball_on(Some(b), &cur) && cat.t > cat.e().react {
+                    now = true;
                 }
             }
-            if cat.t > cat.dur {
+            if now {
                 decide(cat, &cur, world, ball.as_deref());
+            }
+        }
+        St::Beg => {
+            let Some(b) = ball.as_deref().filter(|b| b.hold.is_some()) else {
+                // Soltaram a bolinha: volta a ser gato normal.
+                cat.go(St::Sit, 0.1);
+                return;
+            };
+            let dx = b.x - cat.x;
+            if dx.abs() > 2.0 * s {
+                cat.face = sign(dx);
+            }
+            // Bolinha ao alcance: tapinhas no ar.
+            let reach = cat.y - b.y < 40.0 * s;
+            cat.frame = if reach && (cat.t * 7.0).floor() as i64 % 2 == 1 {
+                "beg2"
+            } else {
+                "beg1"
+            };
+            if dx.abs() > 14.0 * s || cat.t > cat.dur {
+                decide(cat, &cur, world, Some(b));
             }
         }
         St::Rise => {
@@ -1395,6 +1783,12 @@ pub fn step(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>) 
                 cat.target = Some(tgt);
                 if (b.x - cat.x).abs() < 11.0 * s {
                     cat.face = if b.x >= cat.x { 1.0 } else { -1.0 };
+                    if cur.kind == Kind::Window {
+                        // Em cima da janela ele pensa antes de bater.
+                        cat.target = None;
+                        cat.go(St::Sit, 0.05);
+                        return;
+                    }
                     cat.target = Some(Target {
                         x: cat.x,
                         pounce: true,
@@ -1445,6 +1839,10 @@ pub fn step(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>) 
                     cat.go(St::Crouch, rnd_range(0.35, 0.6));
                 } else if tgt.pounce {
                     cat.go(St::Crouch, rnd_range(0.3, 0.55));
+                } else if cat.trip.is_some() || ball.as_deref().is_some_and(|b| b.hold.is_some()) {
+                    // Indo para o alto, ou atrás da bolinha na mão do dono.
+                    cat.target = None;
+                    cat.go(St::Sit, 0.12);
                 } else {
                     cat.target = None;
                     let run = cat.run;
@@ -1503,7 +1901,9 @@ pub fn step(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>) 
                 "run4"
             };
             if cat.t > cat.dur {
-                if ball
+                if cat.trip.is_some() || ball.as_deref().is_some_and(|b| b.hold.is_some()) {
+                    cat.go(St::Sit, 0.12);
+                } else if ball
                     .as_deref()
                     .map_or(false, |b| b.key.is_some() && b.hold.is_none())
                 {
@@ -1523,10 +1923,10 @@ pub fn step(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>) 
         }
         St::Loaf | St::Sleep => {
             // Bolinha voando ou na mão de alguém acorda o gato.
-            if ball
-                .as_deref()
-                .map_or(false, |b| b.hold.is_some() || b.st == BallSt::Air)
-            {
+            // (A que ele mesmo soltou da boca não conta.)
+            if ball.as_deref().map_or(false, |b| {
+                b.hold.is_some() || (b.st == BallSt::Air && !b.gentle)
+            }) {
                 cat.go(St::Wake, 0.25);
                 return;
             }
@@ -1538,7 +1938,8 @@ pub fn step(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>) 
                 };
                 // Dormindo, o cansaço vai embora até acordar descansado.
                 cat.tired = (cat.tired - (cat.sleep_from / cat.dur.max(1.0)) * dt).max(0.0);
-                if cat.t > cat.dur {
+                // Com o dono longe, continua dormindo.
+                if cat.t > cat.dur && !cat.away {
                     cat.go(St::Wake, 0.4);
                 }
                 return;

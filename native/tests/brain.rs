@@ -3,8 +3,8 @@
 
 use cat_panial::ball::{Ball, BallSt};
 use cat_panial::brain::*;
-use cat_panial::world::*;
 use cat_panial::rng::seed;
+use cat_panial::world::*;
 use std::collections::HashSet;
 
 const S: f64 = 4.0;
@@ -659,6 +659,7 @@ fn a_partir_do_nivel_3_caca_a_bolinha_dos_dois_lados() {
     let w = bw(&[display()], None, None);
     let mut cat = Cat::new(600.0, 1040.0, S);
     cat.energy = 3;
+    cat.tired = 0.0; // sem sono: com sono agora ele leva a bolinha e vai dormir
     run(&mut cat, &w, 1.0);
     let mut b = Ball::new(800.0, 1040.0, S);
     b.st = BallSt::Roll;

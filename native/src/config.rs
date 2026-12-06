@@ -9,6 +9,8 @@ pub struct Config {
     pub climb: bool,
     pub hide_fullscreen: bool,
     pub energy: u8,
+    /// Energia Automática: acompanha o uso do computador (padrão).
+    pub energy_auto: bool,
     pub lock_display: Option<u64>,
 }
 
@@ -20,6 +22,7 @@ impl Default for Config {
             climb: true,
             hide_fullscreen: true,
             energy: 5,
+            energy_auto: true,
             lock_display: None,
         }
     }
@@ -53,6 +56,7 @@ impl Config {
                 ("climb", Val::Bool(b)) => c.climb = b,
                 ("hideFullscreen", Val::Bool(b)) => c.hide_fullscreen = b,
                 ("energy", Val::Num(n)) if (1.0..=5.0).contains(&n) => c.energy = n as u8,
+                ("energyAuto", Val::Bool(b)) => c.energy_auto = b,
                 ("lockDisplay", Val::Num(n)) if n >= 0.0 => c.lock_display = Some(n as u64),
                 _ => {}
             }
@@ -62,12 +66,13 @@ impl Config {
 
     pub fn to_json(&self) -> String {
         format!(
-            "{{\n  \"color\": \"{}\",\n  \"scale\": {},\n  \"climb\": {},\n  \"hideFullscreen\": {},\n  \"energy\": {},\n  \"lockDisplay\": {}\n}}\n",
+            "{{\n  \"color\": \"{}\",\n  \"scale\": {},\n  \"climb\": {},\n  \"hideFullscreen\": {},\n  \"energy\": {},\n  \"energyAuto\": {},\n  \"lockDisplay\": {}\n}}\n",
             self.color,
             self.scale,
             self.climb,
             self.hide_fullscreen,
             self.energy,
+            self.energy_auto,
             self.lock_display.map_or("null".to_string(), |v| v.to_string())
         )
     }
@@ -153,6 +158,7 @@ mod tests {
                 climb: false,
                 hide_fullscreen: true,
                 energy: 2,
+                energy_auto: true,
                 lock_display: None
             }
         );
@@ -163,6 +169,7 @@ mod tests {
         let c = Config {
             lock_display: Some(123456789),
             energy: 3,
+            energy_auto: false,
             ..Default::default()
         };
         assert_eq!(Config::parse(&c.to_json()), c);

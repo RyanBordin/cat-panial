@@ -4,6 +4,7 @@
 mod gfx;
 mod sys;
 
+use crate::activity::{Activity, AWAY_AFTER_SECS};
 use crate::ball::{Ball, BALL};
 use crate::brain::{self, By, Cat, Command, St, ENERGY, TUNING};
 use crate::config::{Config, COLORS, SIZES};
@@ -17,11 +18,14 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::*;
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::HiDpi::{
     GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetLastInputInfo, ReleaseCapture, SetCapture, LASTINPUTINFO,
+};
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -43,7 +47,7 @@ const ID_BALL: u32 = 1;
 const ID_PLAY: u32 = 2;
 const ID_SLEEP: u32 = 3;
 const ID_CALL: u32 = 4;
-const ID_ENERGY: u32 = 10; // + 1..5
+const ID_ENERGY: u32 = 10; // + 0 (Automático) ou 1..5
 const ID_LOCK: u32 = 20;
 const ID_COLOR: u32 = 30; // + índice
 const ID_SIZE: u32 = 40; // + índice
@@ -145,6 +149,8 @@ struct App {
     next_top: Instant,
     next_displays: Instant,
     next_sleep_cmd: Instant,
+    next_activity: Instant,
+    activity: Activity,
     tray_icon: HICON,
     quit: bool,
 }
@@ -286,6 +292,8 @@ impl App {
             next_top: now,
             next_displays: now + Duration::from_secs(3),
             next_sleep_cmd: now + Duration::from_millis(1500),
+            next_activity: now,
+            activity: Activity::default(),
             tray_icon: null_mut(),
             quit: false,
         };
@@ -298,6 +306,9 @@ impl App {
         app.cat = Cat::new(x, y, s as f64);
         app.cat.climb = app.config.climb;
         app.cat.energy = app.config.energy;
+        if app.config.energy_auto {
+            app.cat.energy = app.activity.level();
+        }
         app.add_tray();
         app.poll_windows();
         if std::env::var_os("CAT_PANIAL_BALL").is_some() {
@@ -536,6 +547,10 @@ impl App {
             self.next_top = now + Duration::from_secs(1);
             self.keep_on_top();
         }
+        if now >= self.next_activity {
+            self.next_activity = now + Duration::from_secs(1);
+            self.sample_activity();
+        }
         if std::env::var_os("CAT_PANIAL_SLEEP").is_some() && now >= self.next_sleep_cmd {
             // Usado para medir o consumo com ele dormindo.
             self.next_sleep_cmd = now + Duration::from_secs(1);
@@ -591,6 +606,27 @@ impl App {
             && !near
             && !self.cat.st.busy()
             && now - self.last_move > CALM_AFTER;
+    }
+
+    /// Energia Automática: anota se o dono usou mouse ou teclado no último
+    /// segundo e meio e ajusta o nível. Parado há um tempo, ele "saiu".
+    fn sample_activity(&mut self) {
+        let mut lii = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        let idle = if unsafe { GetLastInputInfo(&mut lii) } != 0 {
+            unsafe { GetTickCount() }.wrapping_sub(lii.dwTime) as f64 / 1000.0
+        } else {
+            0.0
+        };
+        self.activity.push(idle < 1.5);
+        if self.config.energy_auto {
+            self.cat.energy = self.activity.level();
+            brain::set_away(&mut self.cat, idle >= AWAY_AFTER_SECS);
+        } else {
+            brain::set_away(&mut self.cat, false);
+        }
     }
 
     fn keep_on_top(&self) {
@@ -805,6 +841,19 @@ impl App {
             };
 
             let energy = CreatePopupMenu();
+            let now = self.activity.level();
+            add(
+                energy,
+                ID_ENERGY,
+                &format!(
+                    "Automático (agora: {} · {})",
+                    now,
+                    ENERGY[now as usize - 1].label
+                ),
+                false,
+                true,
+            );
+            sep(energy);
             for n in 1..=5u32 {
                 add(
                     energy,
@@ -814,12 +863,12 @@ impl App {
                     true,
                 );
             }
-            radio(
-                energy,
-                ID_ENERGY + 1,
-                ID_ENERGY + 5,
-                ID_ENERGY + self.config.energy as u32,
-            );
+            let on = if self.config.energy_auto {
+                ID_ENERGY
+            } else {
+                ID_ENERGY + self.config.energy as u32
+            };
+            radio(energy, ID_ENERGY, ID_ENERGY + 5, on);
             let colors = CreatePopupMenu();
             for (i, c) in COLORS.iter().enumerate() {
                 add(colors, ID_COLOR + i as u32, c.1, false, true);
@@ -942,9 +991,16 @@ impl App {
             ID_PLAY => brain::command(&mut self.cat, Command::Play),
             ID_SLEEP => brain::command(&mut self.cat, Command::Sleep),
             ID_CALL => self.call_cat(),
+            ID_ENERGY => {
+                self.config.energy_auto = true;
+                self.cat.energy = self.activity.level();
+                self.save();
+            }
             _ if (ID_ENERGY + 1..=ID_ENERGY + 5).contains(&id) => {
+                self.config.energy_auto = false;
                 self.config.energy = (id - ID_ENERGY) as u8;
                 self.cat.energy = self.config.energy;
+                brain::set_away(&mut self.cat, false);
                 self.save();
             }
             ID_LOCK => {

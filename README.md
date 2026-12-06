@@ -76,6 +76,20 @@ dormir. Com mais de um monitor, ele passa de um para o outro.
     e escalar cansa mais. Acordado antes da hora, ele volta a dormir mais cedo.
   - No 4 e no 5 ele também escala a lateral do monitor e anda de ponta-cabeça
     pelo teto, até se soltar e cair de pé.
+  - **Automático** (só na versão nativa, e é o padrão): o nível acompanha o
+    quanto você usa o mouse e o teclado nos últimos 3 minutos. Trabalhando,
+    ele fica elétrico; vendo um vídeo, fica calmo. Parado há um minuto e
+    meio, ele procura a janela mais alta de todos os monitores e dorme lá
+    (quase sempre levando a bolinha na boca), até você voltar.
+- Versão nativa, com a bolinha:
+  - Segurando a bolinha, ele acompanha com o olhar. Do 3 pra cima fica em
+    duas patas tentando pegar, vai atrás quando você leva ela para o lado, e
+    no 4 e no 5 pula para pegar.
+  - Em cima de uma janela ele cuida para ela não cair: se o tapa fosse
+    derrubar, 8 em cada 10 vezes ele passa para o outro lado e bate para
+    dentro. No chão joga livre.
+  - Às vezes leva a bolinha na boca para o alto: ao ir dormir (6 em cada 10
+    vezes) ou, do 3 pra cima, para brincar lá em cima.
 - **Travar neste monitor** (com mais de um monitor): ele fica só no monitor
   onde está. Se você arrastar ele para o outro, a trava vai junto. Solto, ele
   passeia pelos dois, mas prefere o monitor onde está o mouse.
