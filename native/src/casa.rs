@@ -1152,8 +1152,8 @@ impl House {
 
 // --- Setas (vida) --------------------------------------------------------
 //
-// As quatro setas do teclado no canto de baixo à esquerda, transparentes.
-// Cada seta é uma vida: acende quando o gato anda para aquele lado, e a que
+// As quatro teclas das setas (só os quadrados) no canto de baixo à esquerda,
+// transparentes. Cada tecla é uma vida: acende quando o gato anda para aquele lado, e a que
 // se perdeu (dano) fica apagada e não acende mais.
 
 /// Ordem das setas: cima, esquerda, baixo, direita.
@@ -1232,8 +1232,6 @@ const KEYCAP: [&str; 10] = [
     "#########",
     ".#######.",
 ];
-/// Seta para cima, 5x3, no meio da face da tecla.
-const ARROW: [&str; 3] = ["..#..", ".###.", "#####"];
 
 fn blend(dst: u32, src: u32, a: f64) -> u32 {
     let ch = |s: u32| {
@@ -1301,38 +1299,12 @@ pub fn render_hud(hud: &Hud, w: i32, h: i32, out: &mut [u32]) {
                 } else if edge {
                     (blend(WHITE, LIT, g), 0.5 + 0.45 * g)
                 } else if face {
-                    (blend(WHITE, LIT, g), 0.12 + 0.55 * g)
+                    (blend(WHITE, LIT, g), 0.15 + 0.6 * g)
                 } else {
                     (0, 0.0)
                 };
                 if a > 0.0 {
                     put(px, py, col, a);
-                }
-            }
-        }
-        // A seta, girada para o lado da tecla.
-        for (ay, r) in ARROW.iter().enumerate() {
-            for (ax, c) in r.bytes().enumerate() {
-                if c != b'#' {
-                    continue;
-                }
-                let (u, v) = (ax as i32 - 2, ay as i32 - 1);
-                let (dx, dy) = match k {
-                    UP => (u, v),
-                    DOWN => (u, -v),
-                    LEFT => (v, u),
-                    _ => (-v, u),
-                };
-                let (px, py) = (kx + 4 + dx, ky + 4 + dy);
-                if alive {
-                    put(
-                        px,
-                        py,
-                        if g > 0.0 { 0xffb43c } else { WHITE },
-                        0.55 + 0.45 * g,
-                    );
-                } else {
-                    put(px, py, DEAD, 0.5);
                 }
             }
         }
