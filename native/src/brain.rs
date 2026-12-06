@@ -301,6 +301,8 @@ pub struct Ceil {
 pub enum Then {
     Sleep,
     Play,
+    /// Fica de esfinge ao lado da bolinha, sem dormir.
+    Rest,
 }
 
 /// Uma ida até o lugar mais alto: buscar a bolinha (se `fetch`), levar na
@@ -348,6 +350,12 @@ pub struct Cat {
     pub drop_ball: bool,
     /// O dono está longe do computador (só no modo Automático).
     pub away: bool,
+    /// Apoiado em cima de uma janela (o rabo pode pender na frente dela).
+    pub on_window: bool,
+    /// Deitado com o rabo pendurado na frente da janela (às vezes).
+    pub tail_down: bool,
+    /// Fica de esfinge enquanto o dono estiver longe.
+    pub stay: bool,
 }
 
 impl Cat {
@@ -383,6 +391,9 @@ impl Cat {
             trip: None,
             drop_ball: false,
             away: false,
+            on_window: false,
+            tail_down: false,
+            stay: false,
         }
     }
 
@@ -391,6 +402,9 @@ impl Cat {
     }
 
     fn go(&mut self, st: St, dur: f64) {
+        if st != St::Loaf {
+            self.stay = false;
+        }
         self.st = st;
         self.t = 0.0;
         self.dur = dur;
@@ -1025,6 +1039,8 @@ fn bat_ball(cat: &Cat, b: Option<&mut Ball>, soft: bool) {
 /// Deita (enroladinho). Com sono, dorme em seguida; sem sono, só descansa.
 fn lie_down(cat: &mut Cat, sleepy: bool) {
     cat.to_sleep = sleepy;
+    cat.tail_down = chance(TAIL_DOWN);
+    cat.frame = "loaf";
     cat.target = None;
     cat.spree = 0;
     cat.go(
@@ -1044,6 +1060,11 @@ const CARRY_TO_SLEEP_AWAY: f64 = 0.9;
 /// Do nível 3 pra cima, a cada decisão brincando, chance de levar a bolinha
 /// lá pro alto para brincar em cima das janelas.
 const CARRY_TO_PLAY: f64 = 0.03;
+/// No Automático, quando o dono para: chance de, em vez de dormir, levar a
+/// bolinha lá pro alto e ficar de esfinge ao lado dela.
+const REST_AWAY: f64 = 0.4;
+/// Deitado em cima de uma janela: chance de deixar o rabo pendurado na frente.
+const TAIL_DOWN: f64 = 0.5;
 
 /// A superfície mais alta de todas (de todos os monitores, se estiver solto).
 fn highest(world: &World, s: f64) -> Option<Surface> {
@@ -1145,6 +1166,10 @@ fn finish_trip(cat: &mut Cat) {
     match t.then {
         Then::Sleep => lie_down(cat, true),
         Then::Play => cat.go(St::Sit, 0.6),
+        Then::Rest => {
+            lie_down(cat, false);
+            cat.stay = true;
+        }
     }
 }
 
@@ -1267,7 +1292,11 @@ fn decide(cat: &mut Cat, cur: &Surface, world: &World, ball: Option<&Ball>) {
     let sleepy = cat.tired >= 1.0 || (cat.tired > 0.55 && chance((cat.tired - 0.55) * 0.8));
     // Dono parado (modo Automático): vai dormir no lugar mais alto, quase
     // sempre levando a bolinha junto.
+    // Às vezes não dorme: leva a bolinha e fica de esfinge do lado dela.
     if cat.away {
+        if chance(REST_AWAY) {
+            return start_trip(cat, cur, world, ball, true, Then::Rest);
+        }
         return start_trip(
             cat,
             cur,
@@ -1545,6 +1574,11 @@ pub fn set_away(cat: &mut Cat, away: bool) {
         // Voltou: acorda daqui a pouco.
         cat.dur = cat.dur.min(cat.t + rnd_range(2.0, 8.0));
     }
+    if cat.away && !away && cat.stay {
+        // Estava de esfinge esperando: levanta daqui a pouco.
+        cat.stay = false;
+        cat.dur = cat.dur.min(cat.t + rnd_range(1.0, 4.0));
+    }
     cat.away = away;
 }
 
@@ -1713,6 +1747,7 @@ fn step_inner(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>
     }
     cat.y = cur.y;
     cat.x = cat.x.clamp(cur.x1, cur.x2);
+    cat.on_window = cur.kind == Kind::Window;
 
     match cat.st {
         St::Sit => {
@@ -1944,7 +1979,15 @@ fn step_inner(cat: &mut Cat, dt: f64, world: &World, mut ball: Option<&mut Ball>
                 }
                 return;
             }
-            cat.frame = "loaf";
+            // De esfinge, de vez em quando mexe a pontinha do rabo.
+            cat.frame = if (cat.t * 0.8).floor() as i64 % 6 == 5 {
+                "loaf2"
+            } else {
+                "loaf"
+            };
+            if cat.stay && cat.away {
+                return; // espera o dono voltar
+            }
             if cat.t > cat.dur {
                 if cat.to_sleep || cat.tired > 0.6 {
                     let e = cat.e();
@@ -1994,6 +2037,7 @@ pub fn pose(cat: &Cat) -> Pose {
                     Mode::Tail
                 },
                 shear: js_round(h.shear * 10.0) / 10.0,
+                zzz: -1,
             }
         }
         St::Climb => Pose {
@@ -2001,18 +2045,48 @@ pub fn pose(cat: &Cat) -> Pose {
             face,
             mode: Mode::Climb,
             shear: 0.0,
+            zzz: -1,
         },
         St::Ceiling => Pose {
             frame: cat.frame,
             face,
             mode: Mode::Ceiling,
             shear: 0.0,
+            zzz: -1,
         },
         _ => Pose {
-            frame: cat.frame,
+            frame: edge_frame(cat),
             face,
             mode: Mode::Stand,
             shear: 0.0,
+            zzz: if cat.st == St::Sleep {
+                (cat.t * 1.6).floor() as i32 % 4
+            } else {
+                -1
+            },
         },
+    }
+}
+
+/// Em cima de uma janela, sentado um tempinho ou deitado (às vezes), o rabo
+/// pende e dá uma voltinha na frente da borda dela.
+fn edge_frame(cat: &Cat) -> &'static str {
+    let down = cat.on_window
+        && match cat.st {
+            St::Sit => cat.dur >= 1.5 && cat.t > 0.5,
+            St::Loaf | St::Sleep | St::Wake => cat.tail_down,
+            _ => false,
+        };
+    if !down {
+        return cat.frame;
+    }
+    match cat.frame {
+        "sit_a" => "sit_a_edge",
+        "sit_b" => "sit_b_edge",
+        "loaf" => "loaf_edge",
+        "loaf2" => "loaf2_edge",
+        "sleep1" => "sleep1_edge",
+        "sleep2" => "sleep2_edge",
+        f => f,
     }
 }

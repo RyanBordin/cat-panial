@@ -8,7 +8,7 @@ use crate::activity::{Activity, AWAY_AFTER_SECS};
 use crate::ball::{Ball, BALL};
 use crate::brain::{self, By, Cat, Command, St, ENERGY, TUNING};
 use crate::config::{Config, COLORS, SIZES};
-use crate::layout::{anchor, js_round, pixels, Pose, CH, CW};
+use crate::layout::{anchor, js_round, pixels, zzz_pixels, Pose, CH, CW};
 use crate::world::{build_world, Display, Win, World};
 use gfx::{Px, Sprite};
 use std::cell::{Cell, RefCell};
@@ -447,6 +447,17 @@ impl App {
                         g[(ny * CW + nx) as usize] = Some(Px::Grip);
                     }
                 }
+            }
+        }
+        // O "zzz" dormindo, num tom mais claro da cor do gato.
+        let light = |c: u32, sh: u32| {
+            let v = (c >> sh) & 0xff;
+            (v + (255 - v) * 45 / 100) << sh
+        };
+        let soft = light(rgb, 16) | light(rgb, 8) | light(rgb, 0);
+        for (x, y) in zzz_pixels(p) {
+            if (0..CW).contains(&x) && (0..CH).contains(&y) {
+                g[(y * CW + x) as usize] = Some(Px::Color(soft));
             }
         }
         g
@@ -1055,6 +1066,7 @@ impl App {
                 face: 1,
                 mode: crate::layout::Mode::Stand,
                 shear: 0.0,
+                zzz: -1,
             };
             let px = pixels(&p);
             let (minx, maxx) = (

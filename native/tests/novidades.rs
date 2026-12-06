@@ -169,8 +169,13 @@ fn tall_world() -> World {
     )
 }
 
+/// Dormindo, ou de esfinge esperando o dono voltar.
+fn lying(cat: &Cat) -> bool {
+    cat.st == St::Sleep || cat.st == St::Loaf && cat.stay
+}
+
 #[test]
-fn com_o_dono_parado_ele_dorme_no_lugar_mais_alto() {
+fn com_o_dono_parado_ele_deita_no_lugar_mais_alto() {
     seed(8);
     let w = tall_world();
     let mut cat = Cat::new(500.0, 1040.0, S);
@@ -180,24 +185,24 @@ fn com_o_dono_parado_ele_dorme_no_lugar_mais_alto() {
     let mut slept_high = 0;
     for _ in 0..60 * 240 {
         step(&mut cat, DT, &w, None);
-        slept_high += (cat.st == St::Sleep && cat.surf_key == Some(Key::Win(3))) as i32;
+        slept_high += (lying(&cat) && cat.surf_key == Some(Key::Win(3))) as i32;
     }
     assert!(
         slept_high > 60 * 60,
-        "dormiu no alto só {}s",
+        "deitou no alto só {}s",
         slept_high / 60
     );
-    assert_eq!(cat.st, St::Sleep, "acordou com o dono longe");
-    // O dono voltou: ele acorda logo.
+    assert!(lying(&cat), "levantou com o dono longe");
+    // O dono voltou: ele levanta logo.
     set_away(&mut cat, false);
     for _ in 0..60 * 12 {
         step(&mut cat, DT, &w, None);
     }
-    assert_ne!(cat.st, St::Sleep);
+    assert!(!lying(&cat));
 }
 
 #[test]
-fn parado_ele_quase_sempre_leva_a_bolinha_junto_para_dormir() {
+fn parado_ele_quase_sempre_leva_a_bolinha_junto_pro_alto() {
     seed(9);
     let w = tall_world();
     let mut with_ball = 0;
@@ -214,7 +219,7 @@ fn parado_ele_quase_sempre_leva_a_bolinha_junto_para_dormir() {
             b.step(DT, &w);
             step(&mut cat, DT, &w, Some(&mut b));
         }
-        if cat.st == St::Sleep
+        if lying(&cat)
             && cat.surf_key == Some(Key::Win(3))
             && b.key == Some(Key::Win(3))
             && (b.x - cat.x).abs() < 20.0 * S
@@ -309,4 +314,89 @@ fn pegar_o_gato_faz_ele_soltar_a_bolinha() {
     b.step(DT, &w);
     step(&mut cat, DT, &w, Some(&mut b));
     assert_eq!(b.st, BallSt::Air);
+}
+
+#[test]
+fn parado_as_vezes_fica_de_esfinge_do_lado_da_bolinha_sem_dormir() {
+    seed(12);
+    let w = tall_world();
+    let (mut sphinx, mut sleep) = (0, 0);
+    for _ in 0..12 {
+        let mut cat = Cat::new(500.0, 1040.0, S);
+        cat.energy = 2;
+        on_ground(&mut cat, &w);
+        let mut b = Ball::new(900.0, 1040.0, S);
+        for _ in 0..30 {
+            b.step(DT, &w);
+        }
+        set_away(&mut cat, true);
+        let mut was_sphinx = false;
+        let mut slept_after = false;
+        for _ in 0..60 * 300 {
+            b.step(DT, &w);
+            step(&mut cat, DT, &w, Some(&mut b));
+            if cat.st == St::Loaf && cat.stay {
+                was_sphinx = true;
+                assert!(pose(&cat).frame.starts_with("loaf"));
+            }
+            slept_after |= was_sphinx && cat.st == St::Sleep;
+        }
+        if was_sphinx {
+            assert!(!slept_after, "dormiu em vez de ficar de esfinge");
+            assert!(cat.st == St::Loaf && cat.stay);
+            assert_eq!(cat.surf_key, Some(Key::Win(3)));
+            assert_eq!(b.key, Some(Key::Win(3)), "esfinge sem a bolinha do lado");
+            assert!((b.x - cat.x).abs() < 20.0 * S);
+            sphinx += 1;
+        } else if cat.st == St::Sleep {
+            sleep += 1;
+        }
+    }
+    assert!(
+        sphinx >= 2 && sleep >= 2,
+        "esfinge {sphinx}, dormindo {sleep}"
+    );
+}
+
+#[test]
+fn dormindo_tem_zzz_e_acordado_nao() {
+    seed(13);
+    let w = tall_world();
+    let mut cat = Cat::new(500.0, 1040.0, S);
+    on_ground(&mut cat, &w);
+    assert_eq!(pose(&cat).zzz, -1);
+    command(&mut cat, Command::Sleep);
+    let mut phases = std::collections::HashSet::new();
+    for _ in 0..60 * 20 {
+        step(&mut cat, DT, &w, None);
+        let p = pose(&cat);
+        if cat.st == St::Sleep {
+            phases.insert(p.zzz);
+        } else {
+            assert_eq!(p.zzz, -1);
+        }
+    }
+    assert!(phases.len() >= 4, "zzz parado: {phases:?}");
+}
+
+#[test]
+fn sentado_em_cima_da_janela_o_rabo_pende_na_frente() {
+    seed(14);
+    let w = tall_world();
+    let mut edge = 0;
+    for x in [2900.0, 500.0] {
+        let mut cat = Cat::new(x, 340.0, S);
+        cat.energy = 1;
+        for _ in 0..60 * 120 {
+            step(&mut cat, DT, &w, None);
+            let p = pose(&cat);
+            if p.frame.ends_with("_edge") {
+                // Só em cima de janela, parado.
+                assert!(cat.on_window, "rabo pendurado fora da janela");
+                assert!(matches!(cat.st, St::Sit | St::Loaf | St::Sleep | St::Wake));
+                edge += 1;
+            }
+        }
+    }
+    assert!(edge > 60, "o rabo quase não pendeu: {edge}");
 }

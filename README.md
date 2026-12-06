@@ -80,7 +80,8 @@ dormir. Com mais de um monitor, ele passa de um para o outro.
     quanto você usa o mouse e o teclado nos últimos 3 minutos. Trabalhando,
     ele fica elétrico; vendo um vídeo, fica calmo. Parado há um minuto e
     meio, ele procura a janela mais alta de todos os monitores e dorme lá
-    (quase sempre levando a bolinha na boca), até você voltar.
+    (quase sempre levando a bolinha na boca), até você voltar. Às vezes, em
+    vez de dormir, leva a bolinha e fica de esfinge do lado dela esperando.
 - Versão nativa, com a bolinha:
   - Segurando a bolinha, ele acompanha com o olhar. Do 3 pra cima fica em
     duas patas tentando pegar, vai atrás quando você leva ela para o lado, e
@@ -90,6 +91,11 @@ dormir. Com mais de um monitor, ele passa de um para o outro.
     dentro. No chão joga livre.
   - Às vezes leva a bolinha na boca para o alto: ao ir dormir (6 em cada 10
     vezes) ou, do 3 pra cima, para brincar lá em cima.
+- Versão nativa, detalhes: descansando sem dormir ele fica de esfinge
+  (pãozinho, mexendo a pontinha do rabo); dormindo aparece um "zzz"; sentado
+  em cima de uma janela (e às vezes deitado) o rabo pende e dá uma voltinha
+  na frente da borda dela. Já tem desenhos dele comendo e bebendo na
+  vasilha, ainda sem uso.
 - **Travar neste monitor** (com mais de um monitor): ele fica só no monitor
   onde está. Se você arrastar ele para o outro, a trava vai junto. Solto, ele
   passeia pelos dois, mas prefere o monitor onde está o mouse.
