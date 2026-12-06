@@ -1,16 +1,16 @@
 {
-  "name": "cat-panial",
-  "productName": "Cat Panial",
+  "name": "prismo",
+  "productName": "Prismo",
   "version": "2.0.0",
   "description": "Um gatinho pixel art que vive na sua tela: anda, corre, pula em cima das janelas, brinca, dorme e pode ser carregado pelo cangote com o mouse.",
   "main": "src/main.js",
   "type": "module",
-  "author": "cat-panial contributors",
+  "author": "prismo contributors",
   "license": "MIT",
   "private": true,
   "repository": {
     "type": "git",
-    "url": "https://github.com/RyanBordin/cat-panial.git"
+    "url": "https://github.com/RyanBordin/prismo.git"
   },
   "scripts": {
     "start": "electron .",
@@ -28,8 +28,8 @@
     "electron-builder": "^24.13.3"
   },
   "build": {
-    "appId": "com.catpanial.app",
-    "productName": "Cat Panial",
+    "appId": "com.prismo.app",
+    "productName": "Prismo",
     "files": [
       "src/**/*",
       "!node_modules/koffi/{src,vendor,doc}/**"

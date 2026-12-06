@@ -9,8 +9,8 @@ fn main() {
     println!("cargo:rerun-if-changed=app.rc");
     println!("cargo:rerun-if-changed=../build/icon.ico");
     println!("cargo:rerun-if-changed=pack_build.rs");
-    println!("cargo:rerun-if-env-changed=CAT_PANIAL_PACK");
-    let dir = std::env::var("CAT_PANIAL_PACK")
+    println!("cargo:rerun-if-env-changed=PRISMO_PACK");
+    let dir = std::env::var("PRISMO_PACK")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| std::path::PathBuf::from("../cats_clipart/cats"));
     println!("cargo:rerun-if-changed={}", dir.display());
@@ -19,8 +19,8 @@ fn main() {
 
     // A casinha: mapas do Tiled em pixelartpack/mapas (fora do Git).
     println!("cargo:rerun-if-changed=casa_build.rs");
-    println!("cargo:rerun-if-env-changed=CAT_PANIAL_MAPAS");
-    let mapas = std::env::var("CAT_PANIAL_MAPAS")
+    println!("cargo:rerun-if-env-changed=PRISMO_MAPAS");
+    let mapas = std::env::var("PRISMO_MAPAS")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|_| std::path::PathBuf::from("../pixelartpack/mapas"));
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("casa.rs");

@@ -1,4 +1,4 @@
-// Gera a logo do Cat Panial a partir do próprio quadro do gato sentado
+// Gera a logo do Prismo a partir do próprio quadro do gato sentado
 // (src/cat/frames.js), pixel por pixel, sem borrar em nenhum tamanho.
 //
 //   node scripts/make-icons.mjs

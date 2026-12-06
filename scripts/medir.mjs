@@ -3,7 +3,7 @@
 //
 //   npm run medir                         (30 s em cada cenário, versão Electron)
 //   npm run medir -- 60                   (60 s em cada cenário)
-//   npm run medir -- 30 caminho\do\cat-panial.exe   (mede a versão nativa)
+//   npm run medir -- 30 caminho\do\prismo.exe   (mede a versão nativa)
 //
 // Soma o processo principal e todos os filhos (janela, GPU, rede...).
 // CPU em % de UM núcleo (100% = um núcleo inteiro ocupado). Funciona no
@@ -113,4 +113,4 @@ async function scenario(label, env) {
 
 console.log(`Medindo ${exe ? path.basename(exe) : 'a versão Electron'}: ${secs} s em cada cenário (mais ${WARMUP} s para abrir)...`);
 await scenario('Gato ativo (energia do seu config)', {});
-await scenario('Gato dormindo', { CAT_PANIAL_SLEEP: '1' });
+await scenario('Gato dormindo', { PRISMO_SLEEP: '1' });

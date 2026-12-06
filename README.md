@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="build/icon.png" width="128" alt="Logo do Cat Panial: o gatinho laranja sentado, em pixel art" />
+  <img src="build/icon.png" width="128" alt="Logo do Prismo: o gatinho laranja sentado, em pixel art" />
 </p>
 
-<h1 align="center">Cat Panial</h1>
+<h1 align="center">Prismo</h1>
 
 <p align="center">
   Um gatinho laranja em pixel art que mora na sua área de trabalho e te faz
@@ -11,7 +11,7 @@
 
 ---
 
-O Cat Panial não é uma imagem passeando pela tela: é um bichinho com vontade
+O Prismo não é uma imagem passeando pela tela: é um bichinho com vontade
 própria. Ele cai do alto da tela e pousa na barra de tarefas, anda, corre,
 pula em cima das janelas abertas, escala as laterais delas, brinca sozinho,
 caça o ponteiro do mouse, senta para descansar, deita como um pãozinho e
@@ -27,7 +27,7 @@ vazio em volta dele. Só o próprio gatinho é clicável.
 
 ## Baixar e usar
 
-Vá em [Releases](../../releases) e baixe o `Cat-Panial-x.x.x.exe` (Windows
+Vá em [Releases](../../releases) e baixe o `Prismo-x.x.x.exe` (Windows
 10 e 11). É um arquivo só, de menos de 1 MB, que roda sem instalar: é só
 abrir. Para ele abrir junto com o computador, marque **Abrir com o Windows**
 no menu.
@@ -139,15 +139,15 @@ teclado ele só sabe *quando* você usou, nunca quais teclas.
 - **Abrir junto com o computador** (Windows e macOS).
 - **Sair**.
 
-Abrir o Cat Panial de novo com ele já aberto também chama o gato até o mouse.
+Abrir o Prismo de novo com ele já aberto também chama o gato até o mouse.
 
 ## Rodando a partir do código-fonte
 
 Pré-requisito: [Node.js](https://nodejs.org/) 18 ou mais recente.
 
 ```bash
-git clone https://github.com/RyanBordin/cat-panial.git
-cd cat-panial
+git clone https://github.com/RyanBordin/prismo.git
+cd prismo
 npm install
 npm start
 ```
@@ -190,7 +190,7 @@ configuração. Precisa do [Rust](https://rustup.rs/):
 ```bash
 cd native
 cargo test               # os testes do cérebro, em Rust
-cargo build --release    # gera native/target/release/cat-panial.exe
+cargo build --release    # gera native/target/release/prismo.exe
 ```
 
 ### Skins
@@ -199,7 +199,7 @@ No menu **Visual** dá para escolher entre a skin **Simples** (os quadros
 desenhados aqui no projeto) e a **Detalhada**, feita com um pacote de pixel
 art de gatos com licença de uso. Os desenhos do pacote **não ficam no
 repositório**: coloque a pasta dele em `cats_clipart/cats/` (ou aponte
-`CAT_PANIAL_PACK` para ela) antes do `cargo build`, e o `build.rs` monta os
+`PRISMO_PACK` para ela) antes do `cargo build`, e o `build.rs` monta os
 quadros de todas as animações dentro do exe. Sem a pasta, o exe sai só com a
 skin Simples. As cores (Laranja, Cinza, Preto, Branco, Tricolor, Amarelo,
 Roxo e Creme) existem nas duas skins.
@@ -207,7 +207,7 @@ Roxo e Creme) existem nas duas skins.
 Para comparar o consumo com a versão Electron:
 
 ```bash
-npm run medir -- 30 native/target/release/cat-panial.exe
+npm run medir -- 30 native/target/release/prismo.exe
 ```
 
 Por enquanto a versão nativa é só para Windows; no Linux continua a versão
@@ -256,7 +256,7 @@ Git (como `cats_clipart`). O `build.rs` lê os mapas e põe tudo dentro do exe:
 Exe de teste com mapas ao vivo: `cargo build --release --features mapas-ao-vivo`.
 Ele lê os mapas direto de `pixelartpack/mapas` (ao lado do exe ou até 3 pastas
 acima) e recarrega quando você salva no Tiled. O exe normal leva os mapas
-dentro dele. Outra pasta de mapas: `CAT_PANIAL_MAPAS=caminho`. Sem os mapas ou sem o
+dentro dele. Outra pasta de mapas: `PRISMO_MAPAS=caminho`. Sem os mapas ou sem o
 pacote de gatos, o exe funciona como antes, sem a casinha.
 
 ## Estrutura do projeto

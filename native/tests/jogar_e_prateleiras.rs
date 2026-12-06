@@ -1,8 +1,8 @@
 // Jogar o gato (ele volta correndo) e prateleiras.
 
-use cat_panial::brain::*;
-use cat_panial::rng::seed;
-use cat_panial::world::*;
+use prismo::brain::*;
+use prismo::rng::seed;
+use prismo::world::*;
 
 const S: f64 = 4.0;
 const DT: f64 = 1.0 / 60.0;
