@@ -45,7 +45,6 @@ function setOver(v) {
   if (v === over) return;
   over = v;
   document.body.classList.toggle('over', v);
-  window.catAPI.hover(v);
 }
 
 document.addEventListener('mousemove', (e) => {

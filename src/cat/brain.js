@@ -22,7 +22,11 @@ export const TUNING = {
   edgeMargin: 6, // distância mínima da beirada ao parar ou pousar
   headroom: 12, // espaço livre exigido acima de uma superfície
   maxThrow: 900, // velocidade máxima (DIP/s) ao ser arremessado
+  climbSpeed: 34, // subindo pela lateral de uma janela
+  minClimb: 40, // só escala se o topo estiver mais alto que isso
 };
+
+const CLIMB_H = 14; // altura do gato escalando, em pixels do desenho
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -48,6 +52,7 @@ export function createCat({ x, y, scale = 4 }) {
     play: 0, // botes restantes na brincadeira
     hold: null, // { by: 'scruff'|'tail', x, y, vx, vy, shear }
     climb: true,
+    wall: null, // escalando: { key, side, clingAt? }
   };
 }
 
@@ -89,6 +94,89 @@ function launch(cat, x1, y1, arcPx) {
   if (Math.abs(b.vx) > 1) cat.face = b.vx > 0 ? 1 : -1;
   cat.surfKey = null;
   go(cat, 'air');
+  return b;
+}
+
+/** Lateral da janela que o gato está escalando (ou vai escalar). */
+function wallOf(wall, surfaces) {
+  const s = surfaces.find((o) => o.key === wall.key && (wall.side > 0 ? o.cornerL : o.cornerR));
+  if (!s) return null;
+  return { s, x: wall.side > 0 ? s.wx1 : s.wx2 };
+}
+
+/**
+ * Escaladas possíveis: ir até o pé da lateral de uma janela mais alta e subir
+ * por ela até o topo. side = 1 é a lateral esquerda (o gato sobe olhando para
+ * a direita, com a janela à direita dele).
+ */
+function climbOptions(cat, cur, surfaces, bounds) {
+  const S = cat.scale;
+  const opts = [];
+  for (const s of surfaces) {
+    if (s.kind !== 'window' || s.key === cur.key) continue;
+    const up = cur.y - s.y;
+    if (up < TUNING.minClimb * S) continue;
+    if (s.y - TUNING.headroom * S < bounds.top) continue;
+    for (const side of [1, -1]) {
+      if (!(side > 0 ? s.cornerL : s.cornerR)) continue;
+      const e = side > 0 ? s.wx1 : s.wx2;
+      const foot = e - side * 5 * S;
+      if (foot < cur.x1 + 2 * S || foot > cur.x2 - 2 * S) continue;
+      if (foot < bounds.x1 + 6 * S || foot > bounds.x2 - 6 * S) continue;
+      // A janela não chega até o chão do gato: ele pula e se agarra na base.
+      const gap = Math.max(0, cur.y - s.wy2);
+      if (gap > TUNING.maxJumpUp * S * 0.8) continue;
+      opts.push({ x: foot, climb: { key: s.key, side, gap } });
+    }
+  }
+  return opts;
+}
+
+function startClimb(cat, c, world) {
+  const S = cat.scale;
+  const w = wallOf(c, world.surfaces);
+  if (!w) return go(cat, 'sit', 1);
+  cat.face = c.side;
+  cat.surfKey = null;
+  cat.dist = 0;
+  if (c.gap <= 2 * S) {
+    cat.wall = { key: c.key, side: c.side };
+    cat.x = w.x;
+    go(cat, 'climb');
+    return;
+  }
+  // Pulinho até a base da janela, e de lá agarra na lateral.
+  const y = w.s.wy2 + 2 * S;
+  const b = launch(cat, w.x, y, 5 * S);
+  cat.wall = { key: c.key, side: c.side, clingAt: b.t };
+}
+
+function climbStep(cat, dt, world) {
+  const S = cat.scale;
+  const w = wallOf(cat.wall, world.surfaces);
+  if (!w || Math.abs(w.x - cat.x) > 400) {
+    // A janela sumiu ou foi coberta: solta e cai.
+    const side = cat.wall.side;
+    cat.wall = null;
+    cat.vx = -side * 25 * S;
+    cat.vy = 0;
+    go(cat, 'air');
+    return;
+  }
+  cat.x = w.x;
+  // Sobe em arrancadas, como gato de verdade escalando.
+  const burst = 0.55 + 0.45 * Math.abs(Math.sin(cat.t * 5));
+  const mv = TUNING.climbSpeed * S * burst * dt;
+  cat.y -= mv;
+  cat.dist += mv / S;
+  cat.frame = ['climb1', 'climb2', 'climb3', 'climb4'][Math.floor(cat.dist / 2.4) % 4];
+  if (cat.y > w.s.wy2 + 4 * S) cat.y = w.s.wy2 + 4 * S; // a janela subiu
+  if (cat.y - CLIMB_H * S <= w.s.y) {
+    // Chegou no topo: impulso para cima e para dentro da janela.
+    const side = cat.wall.side;
+    cat.wall = null;
+    launch(cat, w.x + side * 9 * S, w.s.y, 3 * S);
+  }
 }
 
 /** Escolhe um pulo possível a partir da superfície atual, ou null. */
@@ -124,6 +212,7 @@ export function pickJump(cat, cur, surfaces, bounds) {
     }
     opts.push({ x: tx, jump: { x: lx, y: s.y, key: s.key, arc: TUNING.jumpArc * S } });
   }
+  if (cat.climb !== false) opts.push(...climbOptions(cat, cur, surfaces, bounds));
   if (!opts.length) return null;
   return opts[Math.floor(Math.random() * opts.length)];
 }
@@ -142,7 +231,7 @@ function decide(cat, cur, world) {
     cat.play = Math.floor(rnd(3, 7));
     return startPlayMove(cat, cur, world);
   }
-  if (r < 0.5 && cat.climb) {
+  if (r < 0.62 && cat.climb) {
     const j = pickJump(cat, cur, world.surfaces, world.bounds);
     if (j) {
       cat.target = j;
@@ -182,6 +271,7 @@ export function grab(cat, by) {
   cat.hold = { by, x: cat.x, y: cat.y, vx: 0, vy: 0, shear: 0, px: null, py: null };
   cat.surfKey = null;
   cat.target = null;
+  cat.wall = null;
   cat.play = 0;
   go(cat, 'held');
 }
@@ -201,13 +291,13 @@ export function release(cat) {
 /** Toque rápido no gato (sem arrastar). */
 export function poke(cat) {
   if (cat.st === 'sleep' || cat.st === 'loaf') return go(cat, 'wake', 0.3);
-  if (cat.st === 'air' || cat.st === 'held') return;
+  if (cat.st === 'air' || cat.st === 'held' || cat.st === 'climb') return;
   // Susto: pulinho no lugar.
   launch(cat, cat.x, cat.y, 5 * cat.scale);
 }
 
 export function command(cat, what) {
-  if (cat.st === 'held' || cat.st === 'air') return;
+  if (cat.st === 'held' || cat.st === 'air' || cat.st === 'climb') return;
   if (what === 'play') {
     cat.play = Math.floor(rnd(4, 8));
     go(cat, 'sit', 0);
@@ -257,6 +347,21 @@ export function step(cat, dt, world) {
     }
     if (Math.abs(cat.vx) > 5) cat.face = cat.vx > 0 ? 1 : -1;
     cat.frame = cat.vy < 0 ? 'leap' : 'fall';
+    if (cat.wall && cat.wall.clingAt !== undefined && cat.t >= cat.wall.clingAt) {
+      // Agarrou na lateral da janela.
+      const w = wallOf(cat.wall, world.surfaces);
+      if (w) {
+        delete cat.wall.clingAt;
+        cat.x = w.x;
+        cat.face = cat.wall.side;
+        cat.vx = 0;
+        cat.vy = 0;
+        cat.dist = 0;
+        go(cat, 'climb');
+        return;
+      }
+      cat.wall = null;
+    }
     if (cat.vy > 0) {
       // Pousa na primeira superfície que cruzou de cima para baixo.
       let land = null;
@@ -269,6 +374,7 @@ export function step(cat, dt, world) {
         land = { key: 'floor', x1: world.bounds.x1, x2: world.bounds.x2, y: world.bounds.bottom };
       }
       if (land) {
+        cat.wall = null;
         cat.y = land.y;
         cat.surfKey = land.key;
         cat.surfX1 = land.ox ?? land.x1;
@@ -282,6 +388,12 @@ export function step(cat, dt, world) {
         }
       }
     }
+    return;
+  }
+
+  if (cat.st === 'climb') {
+    if (!cat.wall) go(cat, 'air');
+    else climbStep(cat, dt, world);
     return;
   }
 
@@ -332,7 +444,14 @@ export function step(cat, dt, world) {
         ? ['run1', 'run2', 'run3', 'run4'][Math.floor(cat.dist / 3.4) % 4]
         : ['walk1', 'walk2', 'walk3', 'walk4'][Math.floor(cat.dist / 2.2) % 4];
       if (Math.abs(tx - cat.x) < 0.5) {
-        if (tgt.jump) {
+        if (tgt.climb) {
+          cat.target = null;
+          cat.face = tgt.climb.side;
+          if (tgt.climb.gap > 2 * S) {
+            cat.target = tgt;
+            go(cat, 'crouch', rnd(0.3, 0.5));
+          } else startClimb(cat, tgt.climb, world);
+        } else if (tgt.jump) {
           cat.face = tgt.jump.x >= cat.x ? 1 : -1;
           go(cat, 'crouch', rnd(0.35, 0.6));
         } else if (tgt.pounce) {
@@ -354,7 +473,8 @@ export function step(cat, dt, world) {
       if (cat.t > cat.dur) {
         const tgt = cat.target;
         cat.target = null;
-        if (tgt && tgt.jump) launch(cat, tgt.jump.x, tgt.jump.y, tgt.jump.arc);
+        if (tgt && tgt.climb) startClimb(cat, tgt.climb, world);
+        else if (tgt && tgt.jump) launch(cat, tgt.jump.x, tgt.jump.y, tgt.jump.arc);
         else pounce(cat, cur);
       }
       break;
@@ -391,5 +511,6 @@ export function pose(cat) {
   if (cat.st === 'held') {
     return { frame: 'hang', face: cat.face, mode: cat.hold.by, shear: Math.round(cat.hold.shear * 10) / 10 };
   }
+  if (cat.st === 'climb') return { frame: cat.frame, face: cat.face, mode: 'climb', shear: 0 };
   return { frame: cat.frame, face: cat.face, mode: 'stand', shear: 0 };
 }
