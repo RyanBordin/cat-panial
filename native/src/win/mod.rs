@@ -288,11 +288,12 @@ struct App {
     carry: bool,
     casa_fb: Vec<u32>,
     /// O último desenho mostrado (posição, quadro, lado), para não repintar à toa.
-    casa_last: Option<(i32, i32, &'static str, i32, bool)>,
+    casa_last: Option<(i32, i32, &'static str, i32, bool, u32)>,
     /// Controle de videogame e as teclas do quadro anterior (para pegar só
     /// o aperto).
     pad: pad::Pad,
     keys_prev: [bool; 3],
+    keys_test: [bool; 2],
     next_reload: Instant,
     quit: bool,
 }
@@ -460,6 +461,7 @@ impl App {
             casa_last: None,
             pad: pad::Pad::new(),
             keys_prev: [false; 3],
+            keys_test: [false; 2],
             next_reload: now,
             quit: false,
         };
@@ -1440,6 +1442,7 @@ impl App {
             h.cat.frame(),
             h.cat.face,
             self.home,
+            h.hud.key(),
         );
         if self.casa_last == Some(key) {
             return;
@@ -1462,6 +1465,7 @@ impl App {
         let (w_, h_) = (h.room.data.w, h.room.data.h);
         if self.home {
             crate::casa::render(&h.room, Some(&h.cat), &look, &mut self.casa_fb);
+            crate::casa::render_hud(&h.hud, w_, h_, &mut self.casa_fb);
             let b = crate::casa::cat_box(&h.cat, &look);
             casinha::show(self.casa_hwnd, &self.casa_fb, w_, h_, Some(b));
         } else {
@@ -1571,6 +1575,20 @@ impl App {
         }
         if !manual {
             return inp;
+        }
+        // Exe de teste: H tira uma vida, J devolve (para ver as setas).
+        #[cfg(feature = "mapas-ao-vivo")]
+        {
+            let hj = [down(0x48), down(0x4A)];
+            if let Some(h) = self.house.as_mut() {
+                if hj[0] && !self.keys_test[0] {
+                    h.hud.hurt();
+                }
+                if hj[1] && !self.keys_test[1] {
+                    h.hud.heal();
+                }
+            }
+            self.keys_test = hj;
         }
         let mut dx: f64 = 0.0;
         let mut dy: f64 = 0.0;

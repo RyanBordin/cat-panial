@@ -1015,6 +1015,8 @@ pub struct House {
     pub watch: Option<ao_vivo::Watch>,
     /// O jogador está controlando o gato.
     pub manual: bool,
+    /// As setas do canto (vida e brilho).
+    pub hud: Hud,
 }
 
 impl House {
@@ -1027,6 +1029,7 @@ impl House {
                 room,
                 cat,
                 manual: false,
+                hud: Hud::default(),
                 watch: Some(w),
             });
         }
@@ -1037,6 +1040,7 @@ impl House {
             room,
             cat,
             manual: false,
+            hud: Hud::default(),
             #[cfg(feature = "mapas-ao-vivo")]
             watch: None,
         })
@@ -1080,6 +1084,7 @@ impl House {
 
     pub fn step(&mut self, mut dt: f64, inp: &Input) {
         let mut inp = *inp;
+        self.hud.step(&inp, dt);
         while dt > 1e-6 {
             let d = dt.min(0.05);
             if self.manual {
@@ -1142,5 +1147,194 @@ impl House {
             rnd_range(1.0, 2.5)
         };
         self.cat = c;
+    }
+}
+
+// --- Setas (vida) --------------------------------------------------------
+//
+// As quatro setas do teclado no canto de baixo à esquerda, transparentes.
+// Cada seta é uma vida: acende quando o gato anda para aquele lado, e a que
+// se perdeu (dano) fica apagada e não acende mais.
+
+/// Ordem das setas: cima, esquerda, baixo, direita.
+pub const UP: usize = 0;
+pub const LEFT: usize = 1;
+pub const DOWN: usize = 2;
+pub const RIGHT: usize = 3;
+pub const MAX_LIVES: u8 = 4;
+/// Qual seta apaga a cada dano (a de cima é a última que sobra).
+const LOSS_ORDER: [usize; 4] = [RIGHT, DOWN, LEFT, UP];
+
+#[derive(Clone, Debug)]
+pub struct Hud {
+    pub lives: u8,
+    /// Brilho de cada seta, de 0 a 1.
+    pub glow: [f64; 4],
+}
+
+impl Default for Hud {
+    fn default() -> Self {
+        Hud {
+            lives: MAX_LIVES,
+            glow: [0.0; 4],
+        }
+    }
+}
+
+impl Hud {
+    pub fn alive(&self, key: usize) -> bool {
+        let lost = (MAX_LIVES - self.lives) as usize;
+        !LOSS_ORDER[..lost].contains(&key)
+    }
+
+    pub fn hurt(&mut self) {
+        self.lives = self.lives.saturating_sub(1);
+    }
+
+    pub fn heal(&mut self) {
+        self.lives = (self.lives + 1).min(MAX_LIVES);
+    }
+
+    /// Acende na hora a seta apertada e apaga devagar a que soltou.
+    pub fn step(&mut self, inp: &Input, dt: f64) {
+        let on = [inp.dy < -0.3, inp.dx < -0.3, inp.dy > 0.3, inp.dx > 0.3];
+        for k in 0..4 {
+            let alive = self.alive(k);
+            let g = &mut self.glow[k];
+            if on[k] && alive {
+                *g = (*g + dt / 0.05).min(1.0);
+            } else {
+                *g = (*g - dt / 0.3).max(0.0);
+            }
+        }
+    }
+
+    /// Resumo do que está na tela (para só redesenhar quando muda).
+    pub fn key(&self) -> u32 {
+        let mut k = self.lives as u32;
+        for g in self.glow {
+            k = k * 16 + (g * 15.0).round() as u32;
+        }
+        k
+    }
+}
+
+/// Tecla: 9x10, com a face de cima e a borda de baixo (o "degrau" da tecla).
+const KEYCAP: [&str; 10] = [
+    ".#######.",
+    "#.......#",
+    "#.......#",
+    "#.......#",
+    "#.......#",
+    "#.......#",
+    "#.......#",
+    "#.......#",
+    "#########",
+    ".#######.",
+];
+/// Seta para cima, 5x3, no meio da face da tecla.
+const ARROW: [&str; 3] = ["..#..", ".###.", "#####"];
+
+fn blend(dst: u32, src: u32, a: f64) -> u32 {
+    let ch = |s: u32| {
+        let d = (dst >> s) & 0xff;
+        let c = (src >> s) & 0xff;
+        ((d as f64 + (c as f64 - d as f64) * a).round() as u32).min(255) << s
+    };
+    ch(16) | ch(8) | ch(0)
+}
+
+/// Desenha as setas por cima da cena (em pixels do mapa).
+pub fn render_hud(hud: &Hud, w: i32, h: i32, out: &mut [u32]) {
+    const KW: i32 = 9;
+    const KH: i32 = 10;
+    const GAP: i32 = 1;
+    const MARGIN: i32 = 4;
+    let x0 = MARGIN;
+    let y0 = h - MARGIN - 2 * KH - GAP;
+    let at = [
+        (x0 + KW + GAP, y0),
+        (x0, y0 + KH + GAP),
+        (x0 + KW + GAP, y0 + KH + GAP),
+        (x0 + 2 * (KW + GAP), y0 + KH + GAP),
+    ];
+    let mut put = |x: i32, y: i32, c: u32, a: f64| {
+        if x >= 0 && y >= 0 && x < w && y < h {
+            let i = (y * w + x) as usize;
+            out[i] = blend(out[i], c, a);
+        }
+    };
+    const WHITE: u32 = 0xffffff;
+    const LIT: u32 = 0xfff2c2;
+    const DEAD: u32 = 0x1a1622;
+    for k in 0..4 {
+        let (kx, ky) = at[k];
+        let alive = hud.alive(k);
+        let g = if alive { hud.glow[k] } else { 0.0 };
+        // Brilho em volta da tecla acesa.
+        if g > 0.0 {
+            for y in -1..=KH {
+                for x in -1..=KW {
+                    let inside = (0..KW).contains(&x) && (0..KH).contains(&y);
+                    if !inside {
+                        put(kx + x, ky + y, LIT, 0.25 * g);
+                    }
+                }
+            }
+        }
+        for (y, r) in KEYCAP.iter().enumerate() {
+            for (x, c) in r.bytes().enumerate() {
+                let (px, py) = (kx + x as i32, ky + y as i32);
+                let edge = c == b'#';
+                let face = !edge && x > 0 && x < 8 && y > 0 && y < 8;
+                let (col, a) = if !alive {
+                    (
+                        DEAD,
+                        if edge {
+                            0.45
+                        } else if face {
+                            0.2
+                        } else {
+                            0.0
+                        },
+                    )
+                } else if edge {
+                    (blend(WHITE, LIT, g), 0.5 + 0.45 * g)
+                } else if face {
+                    (blend(WHITE, LIT, g), 0.12 + 0.55 * g)
+                } else {
+                    (0, 0.0)
+                };
+                if a > 0.0 {
+                    put(px, py, col, a);
+                }
+            }
+        }
+        // A seta, girada para o lado da tecla.
+        for (ay, r) in ARROW.iter().enumerate() {
+            for (ax, c) in r.bytes().enumerate() {
+                if c != b'#' {
+                    continue;
+                }
+                let (u, v) = (ax as i32 - 2, ay as i32 - 1);
+                let (dx, dy) = match k {
+                    UP => (u, v),
+                    DOWN => (u, -v),
+                    LEFT => (v, u),
+                    _ => (-v, u),
+                };
+                let (px, py) = (kx + 4 + dx, ky + 4 + dy);
+                if alive {
+                    put(
+                        px,
+                        py,
+                        if g > 0.0 { 0xffb43c } else { WHITE },
+                        0.55 + 0.45 * g,
+                    );
+                } else {
+                    put(px, py, DEAD, 0.5);
+                }
+            }
+        }
     }
 }

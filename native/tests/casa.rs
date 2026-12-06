@@ -165,14 +165,24 @@ fn filme() {
         (1.0, i(0.0, 0.0, false, false)),
         (0.8, i(0.0, 1.0, false, false)),
         (1.0, i(0.0, 0.0, false, false)),
+        // Dano: a seta da direita apaga e não acende mais.
+        (0.01, i(0.0, 0.0, false, false)),
+        (0.8, i(1.0, 0.0, false, false)),
+        (0.6, i(-1.0, 0.0, false, false)),
+        (0.6, i(0.0, -1.0, false, false)),
+        (0.8, i(0.0, 0.0, false, false)),
     ];
-    for (secs, inp) in script {
+    for (k, (secs, inp)) in script.into_iter().enumerate() {
+        if k == 10 {
+            h.hud.hurt();
+        }
         let mut t = 0.0;
         while t < secs {
             h.step(1.0 / 30.0, &inp);
             t += 1.0 / 30.0;
             casa::render(&h.room, Some(&h.cat), &look, &mut buf);
             let (w, hh) = (h.room.data.w, h.room.data.h);
+            casa::render_hud(&h.hud, w, hh, &mut buf);
             let mut s = format!("P6 {w} {hh} 255\n").into_bytes();
             for p in &buf {
                 s.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
@@ -234,4 +244,30 @@ fn mapa_ao_vivo() {
     assert!(h.reload_if_changed());
     assert!(h.room.objs.iter().any(|o| o.data.name == "vaso"));
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// As setas do canto: acendem com o movimento, e a vida perdida não acende.
+#[test]
+fn setas_acendem_e_a_vida_perdida_apaga() {
+    let mut hud = casa::Hud::default();
+    let right = casa::Input {
+        dx: 1.0,
+        ..Default::default()
+    };
+    hud.step(&right, 0.1);
+    assert_eq!(hud.glow[casa::RIGHT], 1.0);
+    assert_eq!(hud.glow[casa::LEFT], 0.0);
+    hud.step(&casa::Input::default(), 1.0);
+    assert_eq!(hud.glow[casa::RIGHT], 0.0);
+    hud.hurt();
+    assert_eq!(hud.lives, 3);
+    assert!(!hud.alive(casa::RIGHT));
+    hud.step(&right, 0.1);
+    assert_eq!(hud.glow[casa::RIGHT], 0.0);
+    for _ in 0..9 {
+        hud.hurt();
+    }
+    assert_eq!(hud.lives, 0);
+    hud.heal();
+    assert!(hud.alive(casa::UP));
 }
