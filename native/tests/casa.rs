@@ -91,6 +91,7 @@ fn jogador_controla_o_gato() {
                 dy: -0.5,
                 run: true,
                 action: false,
+                roll: false,
             },
         );
         assert!(
@@ -152,6 +153,7 @@ fn filme() {
         dy,
         run,
         action,
+        roll: false,
     };
     // (segundos, comando)
     let script: Vec<(f64, casa::Input)> = vec![
@@ -171,13 +173,23 @@ fn filme() {
         (0.6, i(-1.0, 0.0, false, false)),
         (0.6, i(0.0, -1.0, false, false)),
         (0.8, i(0.0, 0.0, false, false)),
+        // Rolada para a direita andando, outra para cima, e uma parado.
+        (0.3, i(1.0, 0.0, false, false)),
+        (0.6, i(1.0, 0.0, false, false)),
+        (0.6, i(0.0, -1.0, false, false)),
+        (0.4, i(0.0, 0.0, false, false)),
+        (0.8, i(0.0, 0.0, false, false)),
     ];
-    for (k, (secs, inp)) in script.into_iter().enumerate() {
+    for (k, (secs, mut inp)) in script.into_iter().enumerate() {
         if k == 10 {
             h.hud.hurt();
         }
+        let roll = matches!(k, 16 | 17 | 18);
         let mut t = 0.0;
+        let mut first = true;
         while t < secs {
+            inp.roll = roll && first;
+            first = false;
             h.step(1.0 / 30.0, &inp);
             t += 1.0 / 30.0;
             casa::render(&h.room, Some(&h.cat), &look, &mut buf);
@@ -270,4 +282,45 @@ fn setas_acendem_e_a_vida_perdida_apaga() {
     assert_eq!(hud.lives, 0);
     hud.heal();
     assert!(hud.alive(casa::UP));
+}
+
+/// Rolada: vai rápido para o lado mandado, é invencível no começo, e depois
+/// volta ao normal.
+#[test]
+fn rolada_e_rapida_e_invencivel_no_comeco() {
+    let Some(mut h) = House::new() else { return };
+    h.set_manual(true);
+    // Um lugar com espaço livre à direita.
+    let (x0, y0) = (h.cat.x, h.cat.y);
+    let roll = casa::Input {
+        dx: 1.0,
+        roll: true,
+        ..Default::default()
+    };
+    h.step(0.02, &roll);
+    assert!(h.cat.rolling());
+    assert!(h.cat.invulnerable());
+    assert!(!h.hurt(), "machucou rolando");
+    assert_eq!(h.hud.lives, casa::MAX_LIVES);
+    for _ in 0..10 {
+        h.step(
+            0.02,
+            &casa::Input {
+                dx: 1.0,
+                ..Default::default()
+            },
+        );
+    }
+    let rolled = (h.cat.x - x0).hypot(h.cat.y - y0);
+    for _ in 0..20 {
+        h.step(0.02, &casa::Input::default());
+    }
+    assert!(!h.cat.rolling());
+    assert!(h.hurt());
+    assert_eq!(h.hud.lives, casa::MAX_LIVES - 1);
+    // Ou bateu em algo, ou foi longe e rápido (mais que correndo).
+    assert!(
+        rolled > 30.0 || !h.room.open_at(h.cat.x as i32 + 6, h.cat.y as i32),
+        "rolou só {rolled}"
+    );
 }

@@ -44,6 +44,7 @@ pub struct PadInput {
     pub run: bool,
     /// Botões apertados agora (só no quadro em que desceram).
     pub action: bool,
+    pub roll: bool,
     pub toggle: bool,
 }
 
@@ -142,8 +143,9 @@ impl Pad {
         PadInput {
             dx,
             dy,
-            run: b & (BTN_B | BTN_X) != 0 || g.right_trigger > 60,
+            run: b & BTN_X != 0 || g.right_trigger > 60,
             action: pressed & BTN_A != 0,
+            roll: pressed & BTN_B != 0,
             toggle: pressed & START != 0,
         }
     }

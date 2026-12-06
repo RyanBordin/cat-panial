@@ -472,6 +472,10 @@ pub struct Cat {
     pub trans: Vec<(&'static str, f64)>,
     /// Corre neste trajeto (no modo livre).
     pub hurry: bool,
+    /// Rolada: tempo que falta, direção, e a pausa antes da próxima.
+    pub roll: f64,
+    pub roll_dir: (f64, f64),
+    pub roll_cool: f64,
 }
 
 /// Comandos do jogador num quadro: direção (-1 a 1 em cada eixo), correr, e
@@ -482,6 +486,8 @@ pub struct Input {
     pub dy: f64,
     pub run: bool,
     pub action: bool,
+    /// Rolar (só no quadro em que foi apertado).
+    pub roll: bool,
 }
 
 /// Velocidades (pixels do mapa por segundo) e quanto acelera e freia.
@@ -508,6 +514,15 @@ const SLEEP_IN: [&str; 7] = [
     "r_sleep2", "r_sleep3", "r_sleep4", "r_sleep5", "r_sleep6", "r_sleep7", "r_sleep8",
 ];
 const SLEEP_LOOP: [&str; 4] = ["r_sleep9", "r_sleep10", "r_sleep11", "r_sleep10"];
+/// Rolada (estilo Dark Souls): rápida, perde velocidade no fim, e nos
+/// primeiros instantes nada machuca o gato.
+const ROLL_TIME: f64 = 0.38;
+const ROLL_SPEED: f64 = 210.0;
+const ROLL_IFRAMES: f64 = 0.30;
+const ROLL_COOL: f64 = 0.12;
+const ROLL: [&str; 8] = [
+    "r_roll1", "r_roll2", "r_roll3", "r_roll4", "r_roll5", "r_roll6", "r_roll7", "r_roll8",
+];
 /// Sentado parado (primeiro quadro da folha).
 const SIT: &str = "r_walk1";
 
@@ -537,6 +552,9 @@ impl Cat {
             stride: 0.0,
             trans: Vec::new(),
             hurry: false,
+            roll: 0.0,
+            roll_dir: (1.0, 0.0),
+            roll_cool: 0.0,
         }
     }
 
@@ -626,6 +644,11 @@ impl Cat {
         if ux.abs() > 0.3 && ux.signum() as i32 != self.face {
             self.face = ux.signum() as i32;
         }
+        self.slide(room, dt);
+    }
+
+    /// Anda com a velocidade atual, sem atravessar nada.
+    fn slide(&mut self, room: &Room, dt: f64) {
         let (nx, ny) = (self.x + self.vx * dt, self.y + self.vy * dt);
         let (x0, y0) = (self.x, self.y);
         if room.open_at(nx.round() as i32, self.y.round() as i32) {
@@ -736,6 +759,30 @@ impl Cat {
     pub fn step_player(&mut self, room: &Room, inp: &Input, dt: f64) {
         self.clock += dt;
         let mag = inp.dx.hypot(inp.dy);
+        self.roll_cool = (self.roll_cool - dt).max(0.0);
+        if self.roll > 0.0 {
+            self.step_roll(room, dt);
+            return;
+        }
+        if inp.roll && self.roll_cool <= 0.0 {
+            // Rola para onde está mandando, ou para a frente.
+            self.roll_dir = if mag > 0.2 {
+                (inp.dx / mag, inp.dy / mag)
+            } else {
+                (self.face as f64, 0.0)
+            };
+            if self.roll_dir.0.abs() > 0.3 {
+                self.face = self.roll_dir.0.signum() as i32;
+            }
+            self.leave_bed(room);
+            self.path.clear();
+            self.trans.clear();
+            self.act = Act::Idle;
+            self.still = 0.0;
+            self.roll = ROLL_TIME;
+            self.step_roll(room, dt);
+            return;
+        }
         if inp.action {
             self.still = 0.0;
             if resting(self.act) && !self.walking() {
@@ -804,6 +851,30 @@ impl Cat {
             Act::Loaf if self.still > 70.0 => self.set_act(Act::Sleep),
             _ => {}
         }
+    }
+
+    fn step_roll(&mut self, room: &Room, dt: f64) {
+        self.roll = (self.roll - dt).max(0.0);
+        let p = 1.0 - self.roll / ROLL_TIME;
+        let v = ROLL_SPEED * (1.0 - 0.6 * p * p);
+        self.vx = self.roll_dir.0 * v;
+        self.vy = self.roll_dir.1 * v;
+        self.slide(room, dt);
+        if self.roll <= 0.0 {
+            // Sai da rolada já andando (o embalo continua).
+            self.roll_cool = ROLL_COOL;
+            self.vx = self.roll_dir.0 * PLAYER_WALK;
+            self.vy = self.roll_dir.1 * PLAYER_WALK;
+        }
+    }
+
+    pub fn rolling(&self) -> bool {
+        self.roll > 0.0
+    }
+
+    /// Nada machuca o gato no começo da rolada.
+    pub fn invulnerable(&self) -> bool {
+        self.roll > 0.0 && ROLL_TIME - self.roll < ROLL_IFRAMES
     }
 
     /// Escolhe a próxima coisa a fazer (modo livre).
@@ -889,6 +960,10 @@ impl Cat {
 
     /// Nome do quadro para agora.
     pub fn frame(&self) -> &'static str {
+        if self.roll > 0.0 {
+            let p = 1.0 - self.roll / ROLL_TIME;
+            return ROLL[((p * 8.0) as usize).min(7)];
+        }
         if let Some(t) = self.trans.first() {
             return t.0;
         }
@@ -1085,16 +1160,29 @@ impl House {
     pub fn step(&mut self, mut dt: f64, inp: &Input) {
         let mut inp = *inp;
         self.hud.step(&inp, dt);
+        if !self.manual {
+            self.cat.roll = 0.0;
+        }
         while dt > 1e-6 {
             let d = dt.min(0.05);
             if self.manual {
                 self.cat.step_player(&self.room, &inp, d);
                 inp.action = false;
+                inp.roll = false;
             } else {
                 self.cat.step(&self.room, d);
             }
             dt -= d;
         }
+    }
+
+    /// Dano: tira uma vida, menos no meio da rolada. Devolve se machucou.
+    pub fn hurt(&mut self) -> bool {
+        if self.cat.invulnerable() {
+            return false;
+        }
+        self.hud.hurt();
+        true
     }
 
     /// Liga ou desliga o controle. Soltando, ele volta a viver sozinho.

@@ -228,9 +228,10 @@ casa ele não sai sozinho.
 - **Origem dos quadros da casinha:** os `r_*` foram tirados da folha de sprites de um jogo gratuito do itch.io (s_cat, s_cat_run e s_cat_sleep) que o Ryan indicou como livre. **Antes da Steam:** guardar aqui o link da página e o texto da licença; se a licença não permitir uso comercial, trocar por quadros próprios.
 - **Controlar o gato:** botão "Controlar o gato" no alto da casinha (ou Tab;
   Esc para soltar). Anda com WASD ou setas (Shift corre), clicando no chão ele
-  vai até lá, e Espaço/E/Enter deita, levanta ou dorme na caminha (perto
-  dela). Controle de videogame (Xbox/XInput): analógico ou direcional anda,
-  B/X/gatilho direito corre, A é a ação e Start liga e desliga o controle.
+  vai até lá, e Ctrl deita, levanta ou dorme na caminha (perto
+  dela). Espaço rola, estilo Dark Souls: nada machuca o gato no começo da
+  rolada. Controle de videogame (Xbox/XInput): analógico ou direcional anda,
+  X/gatilho direito corre, B rola, A é a ação e Start liga e desliga o controle.
 - Fechar a casinha com o gato dentro fecha o jogo. Abrindo junto com o
   Windows (`--pc`), o gato vai direto para a tela.
 

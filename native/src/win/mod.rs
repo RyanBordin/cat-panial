@@ -292,7 +292,7 @@ struct App {
     /// Controle de videogame e as teclas do quadro anterior (para pegar só
     /// o aperto).
     pad: pad::Pad,
-    keys_prev: [bool; 3],
+    keys_prev: [bool; 4],
     keys_test: [bool; 2],
     next_reload: Instant,
     quit: bool,
@@ -460,7 +460,7 @@ impl App {
             casa_fb: Vec::new(),
             casa_last: None,
             pad: pad::Pad::new(),
-            keys_prev: [false; 3],
+            keys_prev: [false; 4],
             keys_test: [false; 2],
             next_reload: now,
             quit: false,
@@ -1556,16 +1556,17 @@ impl App {
         let focused =
             !self.casa_hwnd.is_null() && unsafe { GetForegroundWindow() } == self.casa_hwnd;
         if !focused || !self.home {
-            self.keys_prev = [true; 3];
+            self.keys_prev = [true; 4];
             return inp;
         }
         let down = |vk: u16| (unsafe { GetAsyncKeyState(vk as i32) } as u16) & 0x8000 != 0;
         let any = |vks: &[u16]| vks.iter().any(|&v| down(v));
-        // Tab liga/desliga, Esc desliga, Espaço/E/Enter é a ação.
-        let now = [down(0x09), down(0x1B), any(&[0x20, 0x45, 0x0D])];
+        // Tab liga/desliga, Esc desliga, Ctrl é a ação (sentar, deitar,
+        // dormir), Espaço rola.
+        let now = [down(0x09), down(0x1B), down(0x11), down(0x20)];
         let prev = self.keys_prev;
         let hit = |i: usize| now[i] && !prev[i];
-        let (toggle, stop, action) = (hit(0), hit(1), hit(2));
+        let (toggle, stop, action, roll) = (hit(0), hit(1), hit(2), hit(3));
         self.keys_prev = now;
         let manual = self.house.as_ref().map_or(false, |h| h.manual);
         let p = self.pad.read();
@@ -1582,7 +1583,7 @@ impl App {
             let hj = [down(0x48), down(0x4A)];
             if let Some(h) = self.house.as_mut() {
                 if hj[0] && !self.keys_test[0] {
-                    h.hud.hurt();
+                    h.hurt();
                 }
                 if hj[1] && !self.keys_test[1] {
                     h.hud.heal();
@@ -1612,6 +1613,7 @@ impl App {
         inp.dy = dy;
         inp.run = down(0x10) || p.run;
         inp.action = action || p.action;
+        inp.roll = roll || p.roll;
         inp
     }
 
