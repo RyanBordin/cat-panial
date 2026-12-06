@@ -981,7 +981,7 @@ pub const FRAMES: &[(&str, &[&str])] = &[
     ),
     // Casinha: combate (desenho nosso). Fora o '#', as letras são as armas,
     // pintadas por casa.rs: s lâmina, h cabo, g dourado, e rastro do golpe,
-    // o borda do escudo, i escudo, b arco, t corda, a flecha, p ponta.
+    // o pontas do escudo (visto de lado), i escudo, b arco, t corda, a flecha, p ponta.
     (
         "r_atk1",
         &[
@@ -1034,13 +1034,14 @@ pub const FRAMES: &[(&str, &[&str])] = &[
     (
         "r_guard",
         &[
-            ".................#..#.ooo........",
-            ".................####oiiio.......",
-            ".........#.......####iiiiio......",
-            "..........#....######iigiio......",
-            "...........##########iiiiio......",
-            "...........##########oiiio.......",
-            "...........#.#....#.#.ooo........",
+            ".....................o...........",
+            ".................#..#i...........",
+            ".................####i...........",
+            ".........#.......####ig..........",
+            "..........#....######ig..........",
+            "...........##########i...........",
+            "...........##########i...........",
+            "...........#.#....#.#o...........",
         ],
     ),
     (
