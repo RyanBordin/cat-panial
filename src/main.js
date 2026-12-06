@@ -9,13 +9,26 @@ import { buildWorld } from './world/surfaces.js';
 import { createWin32Lister } from './world/win32.js';
 import { createX11Lister } from './world/x11.js';
 
+// Sem aceleração de vídeo: o gato é um desenho de 24x20 pixels, e desenhar
+// isso sem a placa de vídeo é de graça. Assim o processo da GPU não carrega o
+// driver de vídeo, o que economiza memória. CAT_PANIAL_GPU=1 liga de volta.
+if (!process.env.CAT_PANIAL_GPU) app.disableHardwareAcceleration();
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Dentro de src/ para ir junto no executável; tray@2x.png é usado sozinho em
 // telas com zoom de 200%.
 const trayIconPath = path.join(__dirname, 'icons', 'tray.png');
 const configPath = path.join(app.getPath('userData'), 'cat-panial-config.json');
 
+// Ritmo do loop: 60 quadros por segundo quando ele se mexe; parado (sentado,
+// deitado, dormindo) e sem o mouse por perto, 8 bastam e a CPU descansa.
 const TICK_MS = 1000 / 60;
+const CALM_TICK_MS = 125;
+const CALM_AFTER_MS = 400; // parado há esse tempo: entra no ritmo calmo
+const STEP_MAX = 0.05; // maior passo da simulação, em segundos
+// Leitura das janelas abertas: mais espaçada com o gato parado.
+const POLL_MS = process.platform === 'win32' ? 250 : 800;
+const CALM_POLL_MS = process.platform === 'win32' ? 500 : 1500;
 const COLORS = [
   { id: 'laranja', label: 'Laranja', color: '#e8893f' },
   { id: 'preto', label: 'Preto', color: '#2a2c4e' },
@@ -116,15 +129,38 @@ function displayAt(x, y) {
   );
 }
 
-function worldFor(c) {
+// O mundo só muda quando mudam as janelas, os monitores, a trava, o tamanho
+// ou o monitor onde está o mouse. Fora isso, reaproveita o da vez anterior
+// em vez de remontar tudo 60 vezes por segundo.
+const worldCache = new WeakMap(); // gato ou bolinha -> { inputs, world }
+
+function cursorDisplayId(cursor) {
+  if (displays.length < 2) return null;
+  const d = displays.find(
+    (o) => cursor.x >= o.bounds.x && cursor.x < o.bounds.x + o.bounds.width && cursor.y >= o.bounds.y && cursor.y < o.bounds.y + o.bounds.height,
+  );
+  return d ? d.id : null;
+}
+
+function worldFor(c, cursor) {
   const S = c.scale;
   const lockId = displays.some((d) => d.id === config.lockDisplay) ? config.lockDisplay : null;
-  return buildWorld(displays, config.climb ? windowRects : [], {
+  const rects = config.climb ? windowRects : [];
+  const home = lockId == null ? cursorDisplayId(cursor) : null;
+  const inputs = [displays, rects, lockId, S, home];
+  const hit = worldCache.get(c);
+  if (hit && hit.inputs.every((v, i) => v === inputs[i])) {
+    hit.world.cursor = cursor;
+    return hit.world;
+  }
+  const world = buildWorld(displays, rects, {
     lockId,
-    cursor: screen.getCursorScreenPoint(),
+    cursor,
     minWidth: 2 * TUNING.edgeMargin * S + 4 * S,
     headroom: TUNING.headroom * S,
   });
+  worldCache.set(c, { inputs, world });
+  return world;
 }
 
 // --- Janela do gato ----------------------------------------------------------
@@ -171,6 +207,7 @@ const windowOptions = (w, h) => ({
     nodeIntegration: false,
     sandbox: true,
     backgroundThrottling: false,
+    spellcheck: false,
   },
 });
 
@@ -200,10 +237,10 @@ function createWindow() {
 // aqui, a cada quadro, porque o gato se mexe embaixo de um mouse parado e aí
 // a página não recebe evento nenhum para saber.
 function cursorOverCat(cursor) {
-  if (!win || !win.isVisible()) return false;
-  // Usa o tamanho real da janela: entre monitores com escalas diferentes
-  // (100%, 125%, 150%...) o Windows pode mudar o tamanho dela.
-  const b = win.getBounds();
+  if (!win || !winVisible) return false;
+  const b = winBounds;
+  // Longe da janela: nem precisa olhar os pixels.
+  if (cursor.x < b.x - b.width || cursor.x > b.x + 2 * b.width || cursor.y < b.y - b.height || cursor.y > b.y + 2 * b.height) return false;
   const lx = Math.floor(((cursor.x - b.x) / b.width) * CW);
   const ly = Math.floor(((cursor.y - b.y) / b.height) * CH);
   if (lx < -1 || ly < -1 || lx > CW || ly > CH) return false;
@@ -360,7 +397,13 @@ function popupMenu(owner) {
   });
 }
 
-function placeWindow() {
+// Onde a janela do gato está e se está à vista, guardados aqui para não
+// perguntar ao sistema a cada quadro.
+let winBounds = { x: 0, y: 0, width: 1, height: 1 };
+let winVisible = false;
+let boundsCheckedAt = 0;
+
+function placeWindow(now) {
   if (!win || win.isDestroyed()) return;
   const S = config.scale;
   const p = pose(cat);
@@ -370,26 +413,42 @@ function placeWindow() {
   const key = `${x},${y}`;
   if (key !== lastPos) {
     lastPos = key;
+    lastMoveAt = now;
     // setBounds em vez de setPosition: com monitores de escalas diferentes,
     // setPosition deixa o Windows mudar o tamanho da janela.
     win.setBounds({ x, y, width: CW * S, height: CH * S });
+    winBounds = win.getBounds();
+    boundsCheckedAt = now;
+  } else if (now - boundsCheckedAt > 1000) {
+    // Entre monitores com escalas diferentes (100%, 125%...) o Windows pode
+    // mudar o tamanho da janela sozinho: confere de vez em quando.
+    winBounds = win.getBounds();
+    boundsCheckedAt = now;
   }
-  const pk = JSON.stringify(p);
+  const pk = `${p.frame}|${p.face}|${p.mode}|${p.shear}`;
   if (pk !== lastPose) {
     lastPose = pk;
     win.webContents.send('pose', p);
   }
   const hide = config.hideFullscreen && foregroundFullscreen && cat.st !== 'held';
-  if (hide && win.isVisible()) win.hide();
-  else if (!hide && !win.isVisible()) win.showInactive();
+  if (hide && winVisible) win.hide();
+  else if (!hide && !winVisible) win.showInactive();
+  winVisible = win.isVisible();
 }
 
 // --- Loop --------------------------------------------------------------------
 
 let lastTick = Date.now();
+let lastMoveAt = Date.now();
+let calm = false;
+
+const BUSY_STATES = new Set(['air', 'held', 'climb', 'ceiling']);
+
 function tick() {
   const now = Date.now();
-  const dt = Math.min(0.05, (now - lastTick) / 1000);
+  // No ritmo calmo passa mais tempo entre um quadro e outro; a simulação
+  // anda em passos pequenos do mesmo jeito, para nada mudar no comportamento.
+  let elapsed = Math.min(calm ? 0.5 : STEP_MAX, (now - lastTick) / 1000);
   lastTick = now;
 
   const cursor = screen.getCursorScreenPoint();
@@ -402,24 +461,50 @@ function tick() {
     cat.hold.x = cursor.x;
     cat.hold.y = cursor.y;
   }
-  const world = worldFor(cat);
+  const world = worldFor(cat, cursor);
+  world.ball = ball;
   if (ball) {
     if (ball.hold) {
       ball.hold.x = cursor.x;
       ball.hold.y = cursor.y + (BALL / 2) * config.scale;
     }
-    stepBall(ball, dt, worldFor(ball));
-    world.ball = ball;
+    stepBall(ball, elapsed, worldFor(ball, cursor));
   }
   // Com o menu aberto o gato espera, para o menu ficar do lado dele.
-  if (!menuOpen) step(cat, dt, world);
-  placeWindow();
+  if (!menuOpen) {
+    do {
+      const dt = Math.min(STEP_MAX, elapsed);
+      step(cat, dt, world);
+      elapsed -= dt;
+    } while (elapsed > 1e-4);
+  }
+  placeWindow(now);
   placeBall(cursor);
-  if (!pressed && !cat.hold && !menuOpen) setIgnoreMouse(!cursorOverCat(cursor));
+  const over = cursorOverCat(cursor);
+  if (!pressed && !cat.hold && !menuOpen) setIgnoreMouse(!over);
+
+  // Pode ir para o ritmo calmo? Só parado, sem bolinha, sem ninguém
+  // segurando e sem o mouse perto (para pegar o gato responder na hora).
+  const b = winBounds;
+  const mouseNear = cursor.x > b.x - b.width && cursor.x < b.x + 2 * b.width && cursor.y > b.y - b.height && cursor.y < b.y + 2 * b.height;
+  calm = !ball && !pressed && !cat.hold && !mouseNear && !BUSY_STATES.has(cat.st) && now - lastMoveAt > CALM_AFTER_MS;
+
   if (process.env.CAT_PANIAL_DEBUG && now - (tick.lastLog || 0) > 1000) {
     tick.lastLog = now;
-    console.log('DEBUG', cat.st, cat.surfKey, Math.round(cat.x), Math.round(cat.y), world.surfaces.length, ball ? `ball ${ball.key} ${Math.round(ball.x)},${Math.round(ball.y)}` : '');
+    console.log('DEBUG', cat.st, calm ? 'calmo' : '', cat.surfKey, Math.round(cat.x), Math.round(cat.y), world.surfaces.length, ball ? `ball ${ball.key} ${Math.round(ball.x)},${Math.round(ball.y)}` : '');
   }
+}
+
+// setTimeout em vez de setInterval, para o intervalo mudar com o ritmo.
+function loop() {
+  const t0 = Date.now();
+  try {
+    tick();
+  } catch (err) {
+    console.error('Erro no quadro do gato:', err);
+  }
+  const wait = (calm ? CALM_TICK_MS : TICK_MS) - (Date.now() - t0);
+  setTimeout(loop, Math.max(1, wait));
 }
 
 // --- IPC ---------------------------------------------------------------------
@@ -571,18 +656,17 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     createTray();
     await pollWindows();
-    const pollMs = process.platform === 'win32' ? 250 : 800;
-    let polling = false;
-    setInterval(async () => {
-      if (polling) return;
-      polling = true;
+    const poll = async () => {
       await pollWindows();
-      polling = false;
-    }, pollMs);
-    setInterval(tick, TICK_MS);
+      setTimeout(poll, calm ? CALM_POLL_MS : POLL_MS);
+    };
+    setTimeout(poll, POLL_MS);
+    loop();
     setInterval(keepOnTop, 1000);
 
     if (process.env.CAT_PANIAL_BALL) setTimeout(startBall, 1500);
+    // Usado para medir o consumo com ele dormindo: manda dormir sempre que acordar.
+    if (process.env.CAT_PANIAL_SLEEP) setInterval(() => cat.st !== 'sleep' && cat.st !== 'loaf' && command(cat, 'sleep'), 1000);
     if (process.env.CAT_PANIAL_SMOKE) {
       // Usado em teste automatizado: roda alguns segundos e sai.
       setTimeout(() => {
