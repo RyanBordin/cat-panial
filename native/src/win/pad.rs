@@ -36,6 +36,7 @@ const BTN_B: u16 = 0x2000;
 const BTN_X: u16 = 0x4000;
 const BTN_Y: u16 = 0x8000;
 const BTN_RB: u16 = 0x0200;
+const BTN_LB: u16 = 0x0100;
 const DEADZONE: f64 = 7849.0;
 
 /// O que o controle mandou neste quadro.
@@ -51,6 +52,8 @@ pub struct PadInput {
     /// Combate: X bate (ou atira mirando), B segura o escudo, gatilho
     /// esquerdo mira (o analógico direito aponta).
     pub attack: bool,
+    /// Segurando o botão de bater (o arqueiro carrega a flecha).
+    pub attack_held: bool,
     pub guard: bool,
     pub aim: bool,
     pub aim_dir: Option<(f64, f64)>,
@@ -160,8 +163,10 @@ impl Pad {
             roll: pressed & BTN_A != 0,
             toggle: pressed & START != 0,
             attack: pressed & BTN_X != 0,
+            attack_held: b & BTN_X != 0,
             guard: b & BTN_B != 0,
-            aim: g.left_trigger > 60,
+            // LT ou LB: a habilidade da classe (o laranja mira o arco).
+            aim: g.left_trigger > 60 || b & BTN_LB != 0,
             aim_dir: (ax.hypot(ay) > 0.3).then_some((ax, ay)),
         }
     }

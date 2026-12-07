@@ -171,17 +171,10 @@ pub enum Action {
     City,
 }
 
-/// As classes de cada pelagem (na ordem de COLORS).
-pub const CLASSES: [&str; 8] = [
-    "Guerreiro",
-    "Mago",
-    "Assassino",
-    "Curandeiro",
-    "Arqueiro",
-    "Relâmpago",
-    "Bruxo",
-    "Tanque",
-];
+/// A classe da pelagem `i` do menu (na ordem de COLORS).
+pub fn classe_da(i: usize) -> crate::classes::Classe {
+    crate::classes::Classe::da_cor(COLORS[i % COLORS.len()].0)
+}
 
 // --- As telas ------------------------------------------------------------
 
@@ -247,17 +240,18 @@ fn on_off(b: bool) -> String {
     if b { "Sim" } else { "Não" }.to_string()
 }
 
-const CONTROLS: [(&str, &str); 10] = [
+const CONTROLS: [(&str, &str); 11] = [
     ("Andar", "WASD ou setas"),
     ("Correr", "Shift (segurar)"),
     ("Rolar", "Espaço (só o laranja)"),
     ("Ação", "Ctrl ou E (sentar, falar)"),
-    ("Espada", "Clique esquerdo"),
-    ("Escudo", "Botão direito"),
-    ("Arco", "F (mira no mouse)"),
+    ("Arma principal", "Clique esquerdo"),
+    ("Defesa", "Botão direito (segurar)"),
+    ("Habilidade", "F (o laranja mira o arco)"),
     ("Controlar", "Tab"),
     ("Menu", "Esc"),
     ("Controle", "A rola, Y ação, X bate"),
+    ("", "B defende, LB habilidade"),
 ];
 
 pub struct Ui {
@@ -368,7 +362,18 @@ impl Ui {
                     "Pelagem",
                     COLORS[s.color % COLORS.len()].1.into(),
                 ),
-                opt(Id::Info, "Classe", CLASSES[s.color % CLASSES.len()].into()),
+                opt(Id::Info, "Classe", classe_da(s.color).nome().into()),
+                opt(
+                    Id::Info,
+                    "Clique esquerdo",
+                    classe_da(s.color).botoes()[0].into(),
+                ),
+                opt(
+                    Id::Info,
+                    "Botão direito",
+                    classe_da(s.color).botoes()[1].into(),
+                ),
+                opt(Id::Info, "F", classe_da(s.color).botoes()[2].into()),
                 item(Id::Back, "Voltar"),
             ],
             Some(Screen::Config) => vec![
@@ -682,7 +687,7 @@ impl Ui {
             for (dx, dy, col) in one.pixels("sit_a", 1) {
                 c.fill(fx + dx * k, fy + dy * k, k, k, col, 1.0);
             }
-            let cls = CLASSES[s.color % CLASSES.len()];
+            let cls = classe_da(s.color).nome();
             let tw = text_w(cls, 1);
             c.text_shadow(fx - tw / 2, fy + 14, cls, DIM, 1);
         }

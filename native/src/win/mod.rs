@@ -1595,6 +1595,8 @@ impl App {
         h.mouse = mouse;
         h.energy = self.cat.energy;
         h.quiet = self.world.aware.quiet;
+        // A pelagem escolhida decide a classe (armas e habilidades).
+        h.set_classe(crate::classes::Classe::da_cor(&self.config.color));
         // Menu do Esc e editor: o quarto fica parado.
         let elapsed = if self.ui.paused() { 0.0 } else { elapsed };
         h.step(elapsed, inp);
@@ -2112,9 +2114,10 @@ impl App {
         inp.run = down(0x10) || p.run;
         inp.action = action || p.action;
         inp.roll = roll || p.roll;
-        // Combate: clique esquerdo bate, direito segura o escudo, F mira o
-        // arco para o mouse (e o clique atira).
+        // Combate: clique esquerdo = arma principal, direito = secundária
+        // (defesa), F = habilidade da classe (o laranja mira o arco).
         inp.attack = std::mem::take(&mut self.click_attack) || p.attack;
+        inp.attack_held = down(0x01) || p.attack_held;
         inp.guard = down(0x02) || p.guard;
         inp.aim = down(0x46) || p.aim;
         inp.aim_dir = p.aim_dir;
