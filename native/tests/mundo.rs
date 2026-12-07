@@ -155,8 +155,8 @@ fn cada_monstro_tira_um_tanto() {
     }
     assert_eq!(h.hud.lives, casa::MAX_LIVES);
     assert!(h.hud.cracked, "gosma tira meia seta");
-    // Ogro: duas setas.
-    let mut h = face_mob(Kind::Ogro);
+    // Golem: duas setas.
+    let mut h = face_mob(Kind::Golem);
     h.mobs[0].hit(h.cat.x - 30.0, h.cat.y, 0.0); // acorda
     h.mobs[0].inv = 0.0;
     h.mobs[0].state = prismo::monstros::State::Dash;
@@ -169,7 +169,7 @@ fn cada_monstro_tira_um_tanto() {
             break;
         }
     }
-    assert_eq!(h.hud.lives, casa::MAX_LIVES - 2, "ogro tira duas setas");
+    assert_eq!(h.hud.lives, casa::MAX_LIVES - 2, "golem tira duas setas");
     // Depois de apanhar, um tempinho sem apanhar de novo.
     assert!(h.hit_cool > 0.0);
 }
@@ -179,7 +179,7 @@ fn escudo_e_rolada_protegem() {
     if !has_world() {
         return;
     }
-    let mut h = face_mob(Kind::Goblin);
+    let mut h = face_mob(Kind::Javali);
     for _ in 0..30 {
         let inp = casa::Input {
             guard: true,
@@ -246,7 +246,7 @@ fn monstros_cada_um_do_seu_jeito() {
     assert!(h.go_to("floresta", "de_jardim"));
     // Ninguém atravessa árvore nem barranco, com ou sem o gato por perto.
     let kinds: Vec<Kind> = h.mobs.iter().map(|m| m.kind).collect();
-    assert!(kinds.contains(&Kind::Gosma) && kinds.contains(&Kind::Ogro));
+    assert!(kinds.contains(&Kind::Gosma) && kinds.contains(&Kind::Javali));
     h.hit_cool = 1e9;
     for k in 0..1800 {
         // o gato vai para perto de cada monstro, um de cada vez
