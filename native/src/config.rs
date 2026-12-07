@@ -16,6 +16,19 @@ pub struct Config {
     pub skin: String,
     /// Prateleiras: canto de cima à esquerda de cada uma, em pixels da tela.
     pub shelves: Vec<(i32, i32)>,
+    /// O nome do gato (aparece no menu).
+    pub name: String,
+    /// A casinha abre em tela cheia.
+    pub house_full: bool,
+}
+
+/// Um nome que cabe no arquivo e na fonte: sem aspas nem barra, até 14
+/// letras.
+pub fn clean_name(s: &str) -> String {
+    s.chars()
+        .filter(|c| !matches!(c, '"' | '\\') && !c.is_control())
+        .take(14)
+        .collect()
 }
 
 impl Default for Config {
@@ -30,6 +43,8 @@ impl Default for Config {
             lock_display: None,
             skin: "detalhada".into(),
             shelves: Vec::new(),
+            name: "Prismo".into(),
+            house_full: false,
         }
     }
 }
@@ -83,6 +98,10 @@ impl Config {
                 ("lockDisplay", Val::Num(n)) if n >= 0.0 => c.lock_display = Some(n as u64),
                 ("skin", Val::Str(s)) if SKINS.iter().any(|k| k.0 == s) => c.skin = s,
                 ("shelves", Val::Str(s)) => c.shelves = parse_points(&s),
+                ("name", Val::Str(s)) if !clean_name(&s).trim().is_empty() => {
+                    c.name = clean_name(&s)
+                }
+                ("houseFull", Val::Bool(b)) => c.house_full = b,
                 _ => {}
             }
         }
@@ -91,7 +110,7 @@ impl Config {
 
     pub fn to_json(&self) -> String {
         format!(
-            "{{\n  \"color\": \"{}\",\n  \"scale\": {},\n  \"climb\": {},\n  \"hideFullscreen\": {},\n  \"energy\": {},\n  \"energyAuto\": {},\n  \"lockDisplay\": {},\n  \"skin\": \"{}\",\n  \"shelves\": \"{}\"\n}}\n",
+            "{{\n  \"color\": \"{}\",\n  \"scale\": {},\n  \"climb\": {},\n  \"hideFullscreen\": {},\n  \"energy\": {},\n  \"energyAuto\": {},\n  \"lockDisplay\": {},\n  \"skin\": \"{}\",\n  \"shelves\": \"{}\",\n  \"name\": \"{}\",\n  \"houseFull\": {}\n}}\n",
             self.color,
             self.scale,
             self.climb,
@@ -104,7 +123,9 @@ impl Config {
                 .iter()
                 .map(|(x, y)| format!("{x},{y}"))
                 .collect::<Vec<_>>()
-                .join(";")
+                .join(";"),
+            clean_name(&self.name),
+            self.house_full
         )
     }
 }
@@ -204,6 +225,8 @@ mod tests {
                 lock_display: None,
                 skin: "detalhada".into(),
                 shelves: Vec::new(),
+                name: "Prismo".into(),
+                house_full: false,
             }
         );
     }
@@ -217,6 +240,8 @@ mod tests {
             skin: "simples".into(),
             color: "tricolor".into(),
             shelves: vec![(100, 800), (-1500, 320)],
+            name: "Prisma Gatão".into(),
+            house_full: true,
             ..Default::default()
         };
         assert_eq!(Config::parse(&c.to_json()), c);

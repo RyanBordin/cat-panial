@@ -158,7 +158,7 @@ pub mod ao_vivo {
 }
 
 /// Pixel opaco: 0xFF_RRGGBB. Transparente: 0.
-fn unpack(data: &[u8], pal: &[u32], n: usize) -> Vec<u32> {
+pub fn unpack(data: &[u8], pal: &[u32], n: usize) -> Vec<u32> {
     let mut out = Vec::with_capacity(n);
     for ch in data.chunks_exact(3) {
         let run = ch[0] as usize + 1;
@@ -173,13 +173,175 @@ fn unpack(data: &[u8], pal: &[u32], n: usize) -> Vec<u32> {
 /// Lado de cada célula da grade de caminhos, em pixels do mapa.
 pub const CELL: i32 = 4;
 
+/// Um móvel do editor (recorte de uma folha comprada).
+pub struct PieceData {
+    /// "folha:x:y", estável entre versões (é o que vai no arquivo salvo).
+    pub key: &'static str,
+    /// Categoria: B camas, S sofás, M mesas, A armários, C cozinha e
+    /// banheiro, P plantas, D enfeites, T tapetes, W parede.
+    pub cat: u8,
+    pub w: i32,
+    pub h: i32,
+    pub start: usize,
+    pub len: usize,
+}
+
+include!(concat!(env!("OUT_DIR"), "/moveis.rs"));
+
+/// As categorias do editor, na ordem da barra.
+pub const CATEGORIES: [(u8, &str); 9] = [
+    (b'B', "Camas"),
+    (b'S', "Sofás"),
+    (b'M', "Mesas"),
+    (b'A', "Armários"),
+    (b'C', "Cozinha"),
+    (b'P', "Plantas"),
+    (b'D', "Enfeites"),
+    (b'T', "Tapetes"),
+    (b'W', "Parede"),
+];
+
+/// Pixels de um móvel do editor (0xFF_RRGGBB ou 0).
+pub fn piece_pixels(i: usize) -> Vec<u32> {
+    let p = &PIECES[i];
+    let data = &PIECE_PX[p.start..p.start + p.len];
+    let n = (p.w * p.h) as usize;
+    let mut out = Vec::with_capacity(n);
+    for ch in data.chunks_exact(3) {
+        let run = ch[0] as usize + 1;
+        let k = u16::from_le_bytes([ch[1], ch[2]]) as usize;
+        let v = if k == 0 || k * 3 + 2 >= PIECE_PAL.len() {
+            0
+        } else {
+            0xff00_0000
+                | (PIECE_PAL[k * 3] as u32) << 16
+                | (PIECE_PAL[k * 3 + 1] as u32) << 8
+                | PIECE_PAL[k * 3 + 2] as u32
+        };
+        out.extend(std::iter::repeat(v).take(run));
+    }
+    out.resize(n, 0);
+    out
+}
+
+pub fn piece_by_key(key: &str) -> Option<usize> {
+    PIECES.iter().position(|p| p.key == key)
+}
+
+/// De onde vem um móvel do quarto: do mapa (índice do objeto) ou do editor.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Src {
+    Map(usize),
+    Piece(usize),
+}
+
+/// Um móvel no quarto, como o editor guarda: o que é, onde e se está
+/// espelhado.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Placed {
+    pub src: Src,
+    pub x: i32,
+    pub y: i32,
+    pub flip: bool,
+}
+
+/// A arrumação do quarto (a ordem é a ordem em que foram postos).
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Layout(pub Vec<Placed>);
+
+impl Layout {
+    /// Os móveis do mapa, onde o mapa põe.
+    pub fn default_for(data: &RoomData) -> Layout {
+        Layout(
+            data.objects
+                .iter()
+                .enumerate()
+                .map(|(i, o)| Placed {
+                    src: Src::Map(i),
+                    x: o.x,
+                    y: o.y,
+                    flip: false,
+                })
+                .collect(),
+        )
+    }
+
+    /// Texto do arquivo salvo: uma linha por móvel.
+    pub fn to_text(&self) -> String {
+        let mut s = String::from("prismo-quarto 1\n");
+        for p in &self.0 {
+            let f = p.flip as u8;
+            match p.src {
+                Src::Map(i) => s.push_str(&format!("m {i} {} {} {f}\n", p.x, p.y)),
+                Src::Piece(i) => s.push_str(&format!("p {} {} {} {f}\n", PIECES[i].key, p.x, p.y)),
+            }
+        }
+        s
+    }
+
+    /// Lê o arquivo salvo. Móveis que não existem mais ficam de fora.
+    pub fn from_text(text: &str, data: &RoomData) -> Option<Layout> {
+        let mut lines = text.lines();
+        if !lines.next()?.starts_with("prismo-quarto") {
+            return None;
+        }
+        let mut out = Vec::new();
+        for l in lines {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f.len() < 5 {
+                continue;
+            }
+            let (Ok(x), Ok(y)) = (f[2].parse::<i32>(), f[3].parse::<i32>()) else {
+                continue;
+            };
+            let src = match f[0] {
+                "m" => match f[1].parse::<usize>() {
+                    Ok(i) if i < data.objects.len() => Src::Map(i),
+                    _ => continue,
+                },
+                "p" => match piece_by_key(f[1]) {
+                    Some(i) => Src::Piece(i),
+                    None => continue,
+                },
+                _ => continue,
+            };
+            out.push(Placed {
+                src,
+                x,
+                y,
+                flip: f[4] == "1",
+            });
+        }
+        Some(Layout(out))
+    }
+}
+
 pub struct Obj {
-    pub data: &'static ObjData,
+    pub src: Src,
+    pub name: &'static str,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub flip: bool,
     pub px: Vec<u32>,
     /// Retângulo do chão que ele ocupa (x0, y0, x1, y1), se ocupa.
     pub foot: Option<(i32, i32, i32, i32)>,
     /// Linha usada para saber quem fica na frente.
     pub depth: i32,
+    /// Tapetes e coisas de parede: ficam no fundo, embaixo de tudo.
+    pub flat: bool,
+}
+
+impl Obj {
+    /// O ponto (do mapa) cai num pixel desenhado do móvel?
+    pub fn hit(&self, x: i32, y: i32) -> bool {
+        x >= self.x
+            && y >= self.y
+            && x < self.x + self.w
+            && y < self.y + self.h
+            && self.px[((y - self.y) * self.w + x - self.x) as usize] != 0
+    }
 }
 
 pub struct Room {
@@ -195,51 +357,145 @@ fn is_bed(name: &str) -> bool {
     name.starts_with("caminha")
 }
 
+fn make_obj(data: &'static RoomData, p: &Placed) -> Obj {
+    let (name, kind, w, h, map_foot, mut px, cat) = match p.src {
+        Src::Map(i) => {
+            let o = &data.objects[i];
+            let px = unpack(o.px, data.pal, (o.w * o.h) as usize);
+            (o.name, o.kind, o.w, o.h, o.foot, px, 0u8)
+        }
+        Src::Piece(i) => {
+            let d = &PIECES[i];
+            let name = if d.cat == b'B' { "caminha" } else { "movel" };
+            (name, "chao", d.w, d.h, -1, piece_pixels(i), d.cat)
+        }
+    };
+    if p.flip {
+        for row in px.chunks_mut(w.max(1) as usize) {
+            row.reverse();
+        }
+    }
+    let (x, y) = (p.x, p.y);
+    let bed = is_bed(name);
+    let flat = cat == b'T' || cat == b'W';
+    // Enfeite pequeno: não ocupa o chão (pode ir em cima da mesa).
+    let small = matches!(cat, b'D' | b'P') && w.max(h) <= 20;
+    let foot = if bed || flat || small || kind == "livre" {
+        None
+    } else {
+        let f = if map_foot >= 0 {
+            map_foot
+        } else {
+            ((h as f64 * 0.42).round() as i32).clamp(6, h)
+        };
+        (f > 0).then_some((x + 1, y + h - f, x + w - 1, y + h))
+    };
+    // A caminha fica embaixo do gato quando ele deita nela.
+    let depth = if flat {
+        i32::MIN / 2
+    } else if bed {
+        y + 2
+    } else {
+        y + h
+    };
+    Obj {
+        src: p.src,
+        name,
+        x,
+        y,
+        w,
+        h,
+        flip: p.flip,
+        px,
+        foot,
+        depth,
+        flat,
+    }
+}
+
 impl Room {
     pub fn new(data: &'static RoomData) -> Room {
+        Room::with_layout(data, &Layout::default_for(data))
+    }
+
+    pub fn with_layout(data: &'static RoomData, layout: &Layout) -> Room {
         let bg = unpack(data.bg, data.pal, (data.w * data.h) as usize);
-        let objs: Vec<Obj> = data
-            .objects
-            .iter()
-            .map(|o| {
-                let px = unpack(o.px, data.pal, (o.w * o.h) as usize);
-                let bed = is_bed(o.name);
-                let foot = if bed || o.kind == "livre" {
-                    None
-                } else {
-                    let f = if o.foot >= 0 {
-                        o.foot
-                    } else {
-                        ((o.h as f64 * 0.42).round() as i32).clamp(6, o.h)
-                    };
-                    (f > 0).then_some((o.x + 1, o.y + o.h - f, o.x + o.w - 1, o.y + o.h))
-                };
-                // A caminha fica embaixo do gato quando ele deita nela.
-                let depth = if bed { o.y + 2 } else { o.y + o.h };
-                Obj {
-                    data: o,
-                    px,
-                    foot,
-                    depth,
-                }
-            })
-            .collect();
         let (gw, gh) = (data.w / CELL, data.h / CELL);
         let mut room = Room {
             data,
             bg,
-            objs,
+            objs: Vec::new(),
             gw,
             gh,
-            free: vec![false; (gw * gh) as usize],
+            free: Vec::new(),
         };
-        for cy in 0..gh {
-            for cx in 0..gw {
-                let (x, y) = (cx * CELL + CELL / 2, cy * CELL + CELL / 2);
-                room.free[(cy * gw + cx) as usize] = room.open_at(x, y);
+        room.set_layout(layout);
+        room
+    }
+
+    /// Arruma o quarto de novo (o editor chama a cada mudança).
+    pub fn set_layout(&mut self, layout: &Layout) {
+        let n = self.data.objects.len();
+        self.objs = layout
+            .0
+            .iter()
+            .filter(|p| match p.src {
+                Src::Map(i) => i < n,
+                Src::Piece(i) => i < PIECES.len(),
+            })
+            .map(|p| make_obj(self.data, p))
+            .collect();
+        // Enfeite sem pé em cima de um móvel: fica na frente dele.
+        let feet: Vec<(i32, i32, i32, i32, i32)> = self
+            .objs
+            .iter()
+            .filter(|o| o.foot.is_some())
+            .map(|o| (o.x, o.y, o.x + o.w, o.y + o.h, o.depth))
+            .collect();
+        for o in self.objs.iter_mut() {
+            if o.foot.is_some() || o.flat || is_bed(o.name) {
+                continue;
+            }
+            for &(x0, y0, x1, y1, d) in &feet {
+                let over = o.x < x1 && o.x + o.w > x0 && o.y < y1 && o.y + o.h > y0;
+                if over && o.depth <= d {
+                    o.depth = d + 1;
+                }
             }
         }
-        room
+        self.free = vec![false; (self.gw * self.gh) as usize];
+        for cy in 0..self.gh {
+            for cx in 0..self.gw {
+                let (x, y) = (cx * CELL + CELL / 2, cy * CELL + CELL / 2);
+                self.free[(cy * self.gw + cx) as usize] = self.open_at(x, y);
+            }
+        }
+    }
+
+    /// A arrumação de agora.
+    pub fn layout(&self) -> Layout {
+        Layout(
+            self.objs
+                .iter()
+                .map(|o| Placed {
+                    src: o.src,
+                    x: o.x,
+                    y: o.y,
+                    flip: o.flip,
+                })
+                .collect(),
+        )
+    }
+
+    /// O móvel desenhado por cima no ponto (índice em `objs`).
+    pub fn obj_at(&self, x: i32, y: i32) -> Option<usize> {
+        let mut best: Option<(i32, usize)> = None;
+        for (i, o) in self.objs.iter().enumerate() {
+            if o.hit(x, y) && best.map_or(true, |(d, _)| o.depth >= d) {
+                best = Some((o.depth, i));
+            }
+        }
+        best.map(|b| b.1)
     }
 
     fn solid_tile(&self, x: i32, y: i32) -> bool {
@@ -270,8 +526,7 @@ impl Room {
         let (x, y) = (x.round() as i32, y.round() as i32);
         self.solid_tile(x, y)
             || self.objs.iter().any(|o| {
-                let d = o.data;
-                o.foot.is_some() && x >= d.x && x < d.x + d.w && y >= d.y && y < d.y + d.h + 2
+                o.foot.is_some() && x >= o.x && x < o.x + o.w && y >= o.y && y < o.y + o.h + 2
             })
     }
 
@@ -432,10 +687,10 @@ impl Room {
 
     /// Onde o gato deita na caminha: o meio dela, um pouco abaixo.
     pub fn bed_spot(&self) -> Option<(f64, f64)> {
-        self.objs.iter().find(|o| is_bed(o.data.name)).map(|o| {
-            let d = o.data;
-            (d.x as f64 + d.w as f64 / 2.0, (d.y + d.h) as f64 - 3.0)
-        })
+        self.objs
+            .iter()
+            .find(|o| is_bed(o.name))
+            .map(|o| (o.x as f64 + o.w as f64 / 2.0, (o.y + o.h) as f64 - 3.0))
     }
 
     /// Pontos ao lado dos móveis, onde o gato gosta de ficar.
@@ -1452,12 +1707,11 @@ pub fn render(room: &Room, cat: Option<&Cat>, look: &Look, out: &mut Vec<u32>) {
             draw_cat(out);
             cat_drawn = true;
         }
-        let d = o.data;
-        for y in 0..d.h {
-            for x in 0..d.w {
-                let p = o.px[(y * d.w + x) as usize];
+        for y in 0..o.h {
+            for x in 0..o.w {
+                let p = o.px[(y * o.w + x) as usize];
                 if p != 0 {
-                    put(out, d.x + x, d.y + y, p & 0xff_ffff);
+                    put(out, o.x + x, o.y + y, p & 0xff_ffff);
                 }
             }
         }
@@ -1643,7 +1897,33 @@ impl House {
                 return false;
             };
             self.watch = Some(w);
-            self.room = Room::new(data);
+            let layout = self.room.layout();
+            self.room = Room::with_layout(data, &layout);
+            self.settle_cat();
+            return true;
+        }
+        #[allow(unreachable_code)]
+        false
+    }
+
+    /// Arruma o quarto do jeito dado (editor ou arquivo salvo). O gato e a
+    /// bolinha saem de dentro dos móveis.
+    pub fn set_layout(&mut self, layout: &Layout) {
+        self.room.set_layout(layout);
+        self.settle_cat();
+        if let Some(b) = self.ball.as_mut() {
+            if !b.carried {
+                let (x, y) = self.room.free_for_ball(b.x, b.y);
+                b.x = x;
+                b.y = y;
+            }
+        }
+    }
+
+    /// Depois de mudar o quarto: o gato para e, se ficou dentro de um
+    /// móvel, vai para o chão livre mais perto.
+    fn settle_cat(&mut self) {
+        {
             let c = &mut self.cat;
             c.path.clear();
             c.vx = 0.0;
@@ -1659,12 +1939,17 @@ impl House {
                 if let Some((x, y)) = self.room.bed_spot() {
                     c.x = x;
                     c.y = y;
+                } else {
+                    // Tiraram a caminha de baixo dele.
+                    c.to_bed = false;
+                    if let Some(cell) = self.room.nearest_free(c.x, c.y) {
+                        let (x, y) = Room::center(cell);
+                        c.x = x;
+                        c.y = y;
+                    }
                 }
             }
-            return true;
         }
-        #[allow(unreachable_code)]
-        false
     }
 
     pub fn step(&mut self, mut dt: f64, inp: &Input) {

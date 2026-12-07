@@ -21,12 +21,79 @@ struct Screen {
     h: i32,
     /// Onde o gato está, em pixels do mapa (x0, y0, x1, y1), para a mãozinha.
     cat: Option<(i32, i32, i32, i32)>,
+    /// Tamanho do mapa (a janela mantém essa proporção, mesmo com os menus
+    /// mostrando outra tela).
+    aw: i32,
+    ah: i32,
+    /// Tela cheia: onde a janela estava e a barra de cima guardada.
+    saved: Option<(RECT, HMENU)>,
 }
 
 thread_local! {
     static SCREEN: RefCell<Screen> = const {
-        RefCell::new(Screen { px: Vec::new(), w: 0, h: 0, cat: None })
+        RefCell::new(Screen { px: Vec::new(), w: 0, h: 0, cat: None, aw: 0, ah: 0, saved: None })
     };
+}
+
+/// Liga ou desliga a tela cheia da casinha (sem bordas, o monitor todo).
+pub fn set_full(hwnd: HWND, on: bool) {
+    if hwnd.is_null() {
+        return;
+    }
+    let was = SCREEN.with(|s| s.borrow().saved.is_some());
+    if was == on {
+        return;
+    }
+    unsafe {
+        if on {
+            let mut r: RECT = zeroed();
+            GetWindowRect(hwnd, &mut r);
+            let menu = GetMenu(hwnd);
+            SCREEN.with(|s| s.borrow_mut().saved = Some((r, menu)));
+            SetMenu(hwnd, null_mut());
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            SetWindowLongW(
+                hwnd,
+                GWL_STYLE,
+                ((style & !WS_OVERLAPPEDWINDOW) | WS_POPUP) as i32,
+            );
+            let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut mi: MONITORINFO = zeroed();
+            mi.cbSize = size_of::<MONITORINFO>() as u32;
+            GetMonitorInfoW(mon, &mut mi);
+            let m = mi.rcMonitor;
+            SetWindowPos(
+                hwnd,
+                HWND_TOP,
+                m.left,
+                m.top,
+                m.right - m.left,
+                m.bottom - m.top,
+                SWP_FRAMECHANGED | SWP_NOOWNERZORDER,
+            );
+        } else {
+            let Some((r, menu)) = SCREEN.with(|s| s.borrow_mut().saved.take()) else {
+                return;
+            };
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            SetWindowLongW(
+                hwnd,
+                GWL_STYLE,
+                ((style & !WS_POPUP) | WS_OVERLAPPEDWINDOW) as i32,
+            );
+            SetMenu(hwnd, menu);
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_NOZORDER,
+            );
+        }
+        InvalidateRect(hwnd, null(), 1);
+    }
 }
 
 /// Ampliação e deslocamento do mapa dentro da área da janela: o desenho
@@ -180,6 +247,11 @@ pub fn create(hinst: HINSTANCE, icon: HICON, map_w: i32, map_h: i32, dpi: f64) -
             bottom: map_h * k,
         };
         AdjustWindowRectEx(&mut r, style, 1, 0);
+        SCREEN.with(|s| {
+            let mut s = s.borrow_mut();
+            s.aw = map_w;
+            s.ah = map_h;
+        });
         let (ww, wh) = (r.right - r.left, r.bottom - r.top);
         let title = w("Casinha do gato");
         let hwnd = CreateWindowExW(
@@ -300,6 +372,12 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_LBUTTONDOWN => push(Ev::CasaDown(x, y)),
         WM_LBUTTONUP | WM_CAPTURECHANGED => push(Ev::Up(hwnd)),
         WM_RBUTTONUP => push(Ev::Menu(hwnd)),
+        WM_MOUSEWHEEL => push(Ev::CasaWheel(((wp >> 16) & 0xffff) as i16 as i32)),
+        WM_CHAR => {
+            if let Some(c) = char::from_u32(wp as u32) {
+                push(Ev::CasaChar(c));
+            }
+        }
         WM_CLOSE => push(Ev::CasaClose),
         WM_COMMAND if (wp & 0xffff) as u32 == ID_CONTROL => push(Ev::CasaControl),
         WM_SETCURSOR if (lp & 0xffff) as u32 == HTCLIENT => {
@@ -319,7 +397,11 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let r = &mut *(lp as *mut RECT);
             let (mw, mh) = SCREEN.with(|s| {
                 let s = s.borrow();
-                (s.w, s.h)
+                if s.aw > 0 {
+                    (s.aw, s.ah)
+                } else {
+                    (s.w, s.h)
+                }
             });
             if mw > 0 && mh > 0 {
                 let (ex, ey) = frame_extra(hwnd);
