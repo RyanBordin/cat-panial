@@ -2776,6 +2776,7 @@ pub struct House {
     /// O quarto (o primeiro mapa) e se existe o corredor que sai dele.
     home_name: &'static str,
     has_corridor: bool,
+    has_backyard: bool,
     /// Efeitos das habilidades no mundo.
     pub fx: Efeitos,
     /// Onde a aventura parou da última vez que o gato voltou para o quarto
@@ -2867,6 +2868,10 @@ impl Save {
 pub const CITY: &str = "rivera";
 /// O corredor que sai do quarto pela esquerda.
 pub const CORRIDOR: &str = "corredor";
+/// O quintal dos fundos, que sai do quarto pela direita.
+pub const BACKYARD: &str = "quintal";
+/// Para lá da grade da caverna (ainda trancada: falta a chave de Rivera).
+pub const DEEP_CAVE: &str = "caverna_funda";
 /// Quanto tempo o gato fica sem apanhar depois de um golpe.
 pub const HIT_COOL: f64 = 1.1;
 
@@ -3007,6 +3012,7 @@ impl House {
             door_cool: 0.0,
             home_name: data.name,
             has_corridor: Self::map_exists(CORRIDOR),
+            has_backyard: Self::map_exists(BACKYARD),
             fx: Efeitos::default(),
             save: None,
             room,
@@ -3259,6 +3265,11 @@ impl House {
             // pela esquerda, no meio do chão.
             if self.room.data.name == self.home_name && point == "de_corredor" {
                 Some((12.0, self.room.data.h as f64 * 0.62))
+            } else if self.room.data.name == self.home_name && point == "de_quintal" {
+                Some((
+                    self.room.data.w as f64 - 12.0,
+                    self.room.data.h as f64 * 0.62,
+                ))
             } else {
                 self.room.point("entrada")
             }
@@ -3303,6 +3314,20 @@ impl House {
                 h: self.room.data.h,
             });
         }
+        // E outra na da direita, para o quintal dos fundos.
+        if self.room.data.name == self.home_name
+            && self.has_backyard
+            && !v.iter().any(|d| d.dest == BACKYARD)
+        {
+            v.push(DoorData {
+                dest: BACKYARD,
+                arrive: "de_sala",
+                x: self.room.data.w - 9,
+                y: 0,
+                w: 9,
+                h: self.room.data.h,
+            });
+        }
         v
     }
 
@@ -3322,6 +3347,14 @@ impl House {
             return;
         };
         if !self.go_to(d.dest, d.arrive) {
+            if d.dest == DEEP_CAVE {
+                self.notice = Some((
+                    "Uma grade de ferro, trancada. Precisa de uma chave.".to_string(),
+                    3.0,
+                ));
+                self.door_cool = 2.5;
+                return;
+            }
             let place = match d.dest {
                 "praia" => "a praia",
                 "pantano" => "o pântano",
@@ -3575,6 +3608,31 @@ impl House {
             || !self.sparks.is_empty()
             || self.notice.is_some()
             || self.hit_cool > 0.0
+            || self.dark()
+    }
+
+    /// Mapa escuro (a caverna): só clareia em volta do gato e das luzes.
+    pub fn dark(&self) -> bool {
+        self.room.data.name.starts_with("caverna")
+    }
+
+    /// As luzes do mapa escuro: (x, y, raio). O gato leva uma (tremendo um
+    /// pouquinho, como olho acostumando) e os pontos `luz_<raio>` do mapa
+    /// (a boca da caverna, cristais, cogumelos) têm a sua.
+    pub fn lights(&self) -> Vec<(f64, f64, f64)> {
+        let t = self.fx_clock;
+        let mut v = vec![(
+            self.cat.x,
+            self.cat.y - 6.0,
+            CAT_LIGHT + (t * 2.3).sin() * 1.5 + (t * 5.1).sin() * 0.8,
+        )];
+        for &(n, x, y) in self.room.data.points {
+            if let Some(r) = n.strip_prefix("luz_").and_then(|r| r.parse::<f64>().ok()) {
+                let pulse = 1.0 + 0.05 * (t * 1.7 + x as f64 * 0.13).sin();
+                v.push((x as f64, y as f64, r * pulse));
+            }
+        }
+        v
     }
 
     /// Exe de teste: se o mapa mudou no disco, lê de novo, e o gato fica
@@ -4630,6 +4688,62 @@ impl Hud {
     }
 }
 
+/// Raio da luz em volta do gato num mapa escuro (pixels do mapa).
+pub const CAT_LIGHT: f64 = 64.0;
+
+/// Quanto de luz chega em (x, y): 1 perto de uma luz, 0 no escuro.
+pub fn light_at(lights: &[(f64, f64, f64)], x: f64, y: f64) -> f64 {
+    let mut best: f64 = 0.0;
+    for &(lx, ly, r) in lights {
+        let d = (x - lx).hypot((y - ly) * 1.15) / r;
+        let l = if d < 0.5 {
+            1.0
+        } else {
+            (1.0 - (d - 0.5) / 0.5).max(0.0)
+        };
+        best = best.max(l);
+    }
+    best
+}
+
+/// O escuro da caverna, em degraus pontilhados (pixel art, nada de
+/// degradê liso): bem perto da luz se vê tudo, longe quase nada.
+pub fn render_dark(house: &House, out: &mut [u32]) {
+    if !house.dark() {
+        return;
+    }
+    const BAYER: [[f64; 4]; 4] = [
+        [0.0, 8.0, 2.0, 10.0],
+        [12.0, 4.0, 14.0, 6.0],
+        [3.0, 11.0, 1.0, 9.0],
+        [15.0, 7.0, 13.0, 5.0],
+    ];
+    const STEPS: f64 = 4.0;
+    let (vx, vy, w, h) = house.view();
+    let (vxf, vyf) = (vx as f64, vy as f64);
+    let lights: Vec<_> = house
+        .lights()
+        .into_iter()
+        .filter(|&(x, y, r)| {
+            x + r > vxf && x - r < vxf + w as f64 && y + r > vyf && y - r < vyf + h as f64
+        })
+        .collect();
+    for y in 0..h {
+        for x in 0..w {
+            let (mx, my) = (vx + x, vy + y);
+            let l = light_at(&lights, mx as f64, my as f64);
+            if l >= 1.0 {
+                continue;
+            }
+            let b = (BAYER[(my & 3) as usize][(mx & 3) as usize] + 0.5) / 16.0;
+            let q = ((l * STEPS + b - 0.5).round() / STEPS).clamp(0.0, 1.0);
+            let a = (1.0 - q) * 0.94;
+            let i = (y * w + x) as usize;
+            out[i] = blend(out[i], 0x06050b, a);
+        }
+    }
+}
+
 /// Tecla: 9x10, com a face de cima e a borda de baixo (o "degrau" da tecla).
 const KEYCAP: [&str; 10] = [
     ".#######.",
@@ -4890,6 +5004,7 @@ pub fn render_fx(house: &House, out: &mut [u32]) {
     if sx != 0 || sy != 0 {
         shift(out, w, h, sx, sy);
     }
+    render_dark(house, out);
     // Ao trocar de mapa a tela vem do escuro.
     if house.fade > 0.0 {
         let a = (house.fade / 0.45).min(1.0) * 0.9;

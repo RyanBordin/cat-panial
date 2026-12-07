@@ -279,11 +279,18 @@ pacote de gatos, o exe funciona como antes, sem a casinha.
 
 ## Fora de casa: o mundo do Prismo
 
-Controlando o gato, a saída pela esquerda do quarto leva para o mundo. Os
+Controlando o gato, a saída pela esquerda do quarto leva para o mundo, e a da
+direita leva aos fundos de casa. Os
 mapas são grandes, com câmera que segue o gato, e foram gerados por script no
 estilo que o jogo pede: formas orgânicas, desníveis, barrancos e muita
 vegetação (geradores em `tools/mundo` e `tools/rivera`).
 
+- **Quintal dos fundos (saída da direita):** varal, lenha, horta largada,
+  laguinho e mata em volta. No morro de pedra, meio escondida no mato, fica a
+  boca de uma **caverna**: lá dentro é pedra e escuro (só clareia em volta do
+  gato, dos cristais e dos cogumelos) e, no fundo, uma grade de ferro trancada
+  que só abre com uma chave (vai ser achada em Rivera). Gerador:
+  `tools/mundo/fundos.py`.
 - **Corredor de molduras:** o caminho do quarto para fora. As molduras vão
   guardar conquistas secretas.
 - **Jardim cercado:** flores, laguinho, horta e o portão para a floresta.
