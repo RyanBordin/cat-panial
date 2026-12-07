@@ -14,7 +14,7 @@
 # Esboço: pixelartpack/rivera-esboco/rivera-esboco.md
 # Uso: python gen.py [pasta de saída]     (padrão: pixelartpack/mapas)
 # Prévia: python render.py <saida>/rivera.tmx previa.png 0.25
-import math, os, random, sys
+import math, os, random, sys, zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..', 'mundo'))
@@ -442,7 +442,7 @@ def draw_cave(kind):
     rocks = [piece_img(n) for n in ('pedra', 'pedra2', 'pedra_musgo', 'pedregulho', 'pedra3')]
     Wc, Hc = ar.size[0] + 64, ar.size[1] + 14
     im = Image.new('RGBA', (Wc, Hc))
-    rr = random.Random(hash(kind) & 0xffff)
+    rr = random.Random(fixed_hash(kind) & 0xffff)
     for i in range(7):
         r = rr.choice(rocks)
         x = rr.choice([0, 8, Wc - r.size[0], Wc - r.size[0] - 8, rr.randrange(0, Wc - r.size[0])])
@@ -635,6 +635,11 @@ class Map:
         open(os.path.join(OUT, 'rivera.tmx'), 'w').write(text.replace('NEXTOBJ', str(oid[0])))
         print(f'rivera: {MW}x{MH} blocos, {len(uniq)} diferentes, {len(self.objs)} objetos, {len(self.points)} pontos')
 
+def fixed_hash(s):
+    """hash() do Python muda a cada execução (PYTHONHASHSEED): este não,
+    então o mesmo gerador sempre dá a mesma Rivera."""
+    return zlib.crc32(str(s).encode())
+
 # --- Ferramentas de desenho rápidas (só olham a caixa de cada coisa) ----------
 def blob(cx, cy, rx, ry, rough=0.2, seed=0):
     m = np.zeros((H, W), bool)
@@ -801,7 +806,7 @@ def main():
     t.height[:] = 1
     dmask = {}
     for k, ((cx, cy), (rx, ry), lvl) in sorted(DIST.items(), key=lambda kv: kv[1][2]):
-        b = blob(cx, cy, rx, ry, 0.22, seed=hash(k) & 0xfff) & city
+        b = blob(cx, cy, rx, ry, 0.22, seed=fixed_hash(k) & 0xfff) & city
         dmask[k] = b
         t.height[b] = lvl
     # a colina sobe até a borda de cima; as oficinas e os lírios também
@@ -859,7 +864,7 @@ def main():
                 x0, x1 = xs.min() - 40, xs.max() + 40
                 n = max(3, int((x1 - x0) / 220))
                 pts = [(x0 + (x1 - x0) * i / n, y + rng.randrange(-16, 17)) for i in range(n + 1)]
-                msk = route(pts, wdt, wobble=5, seed=hash(k) % 97 + j) & reg
+                msk = route(pts, wdt, wobble=5, seed=fixed_hash(k) % 97 + j) & reg
                 lab, nl = ndimage.label(msk)
                 if nl:
                     sizes = ndimage.sum(np.ones_like(lab), lab, range(1, nl + 1))
@@ -1527,7 +1532,7 @@ def main():
             print('faltam peças:', miss)
         lst = [n for n in lst if n in P or n in EXTRA]
         where = D(dname) & free_lot
-        pts = t.poisson(where, r, tries=20000, seed=hash(dname) & 0xffff)
+        pts = t.poisson(where, r, tries=20000, seed=fixed_hash(dname) & 0xffff)
         for x, y in pts:
             n = rng.choice(lst)
             w, h = size(n)
@@ -1569,7 +1574,7 @@ def main():
            'centro': ['npc_garcom', 'gato_secreto']}
     for dname, lst in POP.items():
         where = D(dname) & walk & city & ~t.water & ~t.face
-        pts = t.poisson(where, 90, tries=6000, seed=hash(dname) & 0xff)
+        pts = t.poisson(where, 90, tries=6000, seed=fixed_hash(dname) & 0xff)
         rng.shuffle(pts)
         for n, (x, y) in zip(lst, pts):
             m.points.append((n, x, y))
