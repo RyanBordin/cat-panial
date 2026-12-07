@@ -701,7 +701,7 @@ fn acerto_tem_peso() {
     h.put_cat(w * 0.45, hh * 0.6);
     let (cx, cy) = (h.cat.x, h.cat.y);
     let mut m = prismo::monstros::Mob::new(prismo::monstros::Kind::Esqueleto, cx + 20.0, cy);
-    m.hp = 10;
+    m.hp = 30.0;
     h.mobs.push(m);
     let atk = casa::Input {
         attack: true,
@@ -717,7 +717,7 @@ fn acerto_tem_peso() {
         sparks |= !h.sparks.is_empty();
     }
     assert!(froze && sparks, "acerto sem peso");
-    assert!(h.mobs[0].hp == 9, "hp {}", h.mobs[0].hp);
+    assert!(h.mobs[0].hp == 27.0, "hp {}", h.mobs[0].hp);
     // Um monstro bem longe (fora da lâmina) não apanha (o ogro dormindo,
     // que não sai do lugar).
     let mut h2 = House::new().unwrap();
@@ -725,13 +725,13 @@ fn acerto_tem_peso() {
     h2.put_cat(w * 0.45, hh * 0.6);
     let (cx, cy) = (h2.cat.x, h2.cat.y);
     let mut m = prismo::monstros::Mob::new(prismo::monstros::Kind::Ogro, cx + 60.0, cy);
-    m.hp = 10;
+    m.hp = 30.0;
     h2.mobs.push(m);
     h2.step(0.01, &atk);
     for _ in 0..40 {
         h2.step(0.01, &casa::Input::default());
     }
-    assert_eq!(h2.mobs[0].hp, 10, "pegou longe demais");
+    assert_eq!(h2.mobs[0].hp, 30.0, "pegou longe demais");
 }
 
 /// Prévia: andando e correndo nas 8 direções (CASA_OITO=pasta).
@@ -975,7 +975,7 @@ fn combo_filme() {
     for round in 0..2 {
         let (cx, cy) = (h.cat.x, h.cat.y);
         let mut m = prismo::monstros::Mob::new(prismo::monstros::Kind::Zumbi, cx + 26.0, cy);
-        m.hp = 30;
+        m.hp = 90.0;
         h.mobs.clear();
         h.mobs.push(m);
         for k in 0..70 {
