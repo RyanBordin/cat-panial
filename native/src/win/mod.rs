@@ -309,7 +309,7 @@ struct App {
     /// "Abrir com o Windows" (ler o registro a cada quadro é caro).
     autostart_on: bool,
     /// O último desenho mostrado (posição, quadro, lado), para não repintar à toa.
-    casa_last: Option<(i32, i32, &'static str, i32, bool, u32)>,
+    casa_last: Option<(i32, i32, &'static str, i32, bool, u32, (i32, i32))>,
     /// Controle de videogame e as teclas do quadro anterior (para pegar só
     /// o aperto).
     pad: pad::Pad,
@@ -1115,6 +1115,7 @@ impl App {
         let (sx, sy) = (b.x, b.y - (BALL / 2.0) * s);
         let Some((mx, my)) =
             casinha::screen_point_inside(self.casa_hwnd, sx.round() as i32, sy.round() as i32)
+                .map(|p| self.to_world(p))
         else {
             return false;
         };
@@ -1599,6 +1600,7 @@ impl App {
         h.step(elapsed, inp);
         // Bolinha rolando ou o gato brincando também pedem o ritmo rápido.
         let walking = h.cat.walking()
+            || h.cam_moving()
             || h.chase
             || !h.cat.trans.is_empty()
             || h.heart > 0.0
@@ -1621,6 +1623,7 @@ impl App {
             h.cat.face,
             self.home,
             h.hud.key(),
+            (h.view().0, h.view().1),
         );
         // Flechas voando e a mira mudam sem o gato mudar: sempre redesenha.
         let fx = !h.arrows.is_empty()
@@ -1657,16 +1660,17 @@ impl App {
             pal: &pal,
             scale: HOUSE_SIMPLE_SCALE,
         };
-        let (w_, h_) = (h.room.data.w, h.room.data.h);
+        let (w_, h_) = h.view_size();
+        let view = h.view();
         if self.home {
-            crate::casa::render(&h.room, Some(&h.cat), &look, &mut self.casa_fb);
+            crate::casa::render_view(&h.room, Some(&h.cat), &look, view, &mut self.casa_fb);
             crate::casa::render_fx(h, &mut self.casa_fb);
             if !self.ui.active() {
                 crate::casa::render_hud(&h.hud, w_, h_, &mut self.casa_fb);
             }
         } else {
             // Casinha vazia: o fundo e os móveis, sem o gato.
-            crate::casa::render(&h.room, None, &look, &mut self.casa_fb);
+            crate::casa::render_view(&h.room, None, &look, view, &mut self.casa_fb);
             crate::casa::render_ball(h, &mut self.casa_fb);
         }
         if self.ui.active() {
@@ -1684,6 +1688,7 @@ impl App {
         } else if self.home {
             // Ampliado 2x, com o aviso de como jogar no canto de cima.
             let b = crate::casa::cat_box(&h.cat, &look);
+            let b = (b.0 - view.0, b.1 - view.1, b.2 - view.0, b.3 - view.1);
             let z = crate::ui::ZOOM;
             let (cw, ch) = (w_ * z, h_ * z);
             self.ui_fb.clear();
@@ -1715,6 +1720,8 @@ impl App {
             autostart: self.autostart_on,
             house_full: c.house_full,
             name: c.name.clone(),
+            in_city: self.house.as_ref().map_or(false, |h| h.in_city()),
+            has_city: crate::casa::House::has_city(),
         }
     }
 
@@ -1812,6 +1819,20 @@ impl App {
                 }
                 crate::ui::Action::Quit => self.quit = true,
                 crate::ui::Action::Ball => self.menu_command(ID_CASA_BALL),
+                crate::ui::Action::City => {
+                    let mut control = false;
+                    if let Some(h) = self.house.as_mut() {
+                        if h.in_city() {
+                            h.go_home();
+                        } else if h.go_city() {
+                            // Na cidade o jogo é controlar o gato.
+                            control = !h.manual;
+                        }
+                    }
+                    if control {
+                        self.toggle_control();
+                    }
+                }
                 crate::ui::Action::SaveRoom(text) => {
                     let name = self
                         .house
@@ -1884,7 +1905,7 @@ impl App {
         }
         // Em cima da bolinha do quarto: pega ela com a mão (dá pra jogar
         // pra fora, no PC, ou de volta no quarto).
-        let (mx, my) = casinha::to_map(self.casa_hwnd, x, y);
+        let (mx, my) = self.to_world(casinha::to_map(self.casa_hwnd, x, y));
         if self.house.as_ref().map_or(false, |h| h.ball_at(mx, my)) {
             if let Some(h) = self.house.as_mut() {
                 h.take_ball();
@@ -1896,8 +1917,8 @@ impl App {
         }
         if !casinha::over_cat(self.casa_hwnd, x, y) {
             // Com a bolinha no quarto, clicar no chão larga a bolinha ali.
+            let (mx, my) = self.to_world(casinha::to_map(self.casa_hwnd, x, y));
             if let Some(h) = self.house.as_mut().filter(|h| h.ball.is_some()) {
-                let (mx, my) = casinha::to_map(self.casa_hwnd, x, y);
                 h.drop_ball(mx, my + 4.0);
                 self.casa_last = None;
             }
@@ -1955,7 +1976,12 @@ impl App {
             return None;
         }
         let c = cursor_pos();
-        casinha::screen_point_inside(self.casa_hwnd, c.0, c.1)
+        casinha::screen_point_inside(self.casa_hwnd, c.0, c.1).map(|p| self.to_world(p))
+    }
+
+    /// Ponto da imagem da casinha (o que a câmera mostra) para o mapa.
+    fn to_world(&self, p: (f64, f64)) -> (f64, f64) {
+        self.house.as_ref().map_or(p, |h| h.to_world(p.0, p.1))
     }
 
     fn drop_cat(&mut self) {
@@ -1979,7 +2005,9 @@ impl App {
                 }
             }
         }
-        if let Some((mx, my)) = casinha::screen_point_inside(self.casa_hwnd, c.0, c.1) {
+        if let Some((mx, my)) =
+            casinha::screen_point_inside(self.casa_hwnd, c.0, c.1).map(|p| self.to_world(p))
+        {
             // Os pés ficam um pouco abaixo da mão (pego pelo cangote).
             let k = casinha::zoom(self.casa_hwnd).max(0.1);
             let feet = my + (10.0 * self.scale() as f64 / 2.0) / k;
@@ -2093,6 +2121,7 @@ impl App {
             let (cw, ch) = casinha::client(self.casa_hwnd);
             if pt.x >= 0 && pt.y >= 0 && pt.x < cw && pt.y < ch && p.aim_dir.is_none() {
                 let (mx, my) = casinha::to_map(self.casa_hwnd, pt.x, pt.y);
+                let (mx, my) = h.to_world(mx, my);
                 let (ox, oz) = h.cat.mouth();
                 inp.look = Some((mx - h.cat.x, my - h.cat.y));
                 if down(0x46) {
@@ -2370,7 +2399,8 @@ impl App {
                 self.open_house();
                 // Uma bolinha nova cai no meio do quarto (a de antes some).
                 if let Some(h) = self.house.as_mut() {
-                    let (x, y) = (h.room.data.w as f64 / 2.0, h.room.data.h as f64 * 0.7);
+                    let (w, hh) = h.view_size();
+                    let (x, y) = h.to_world(w as f64 / 2.0, hh as f64 * 0.7);
                     h.drop_ball(x, y);
                 }
                 self.casa_last = None;
@@ -2378,7 +2408,8 @@ impl App {
             ID_HOME => {
                 self.open_house();
                 if let Some(h) = self.house.as_ref() {
-                    let (x, y) = (h.room.data.w as f64 / 2.0, h.room.data.h as f64 - 10.0);
+                    let (w, hh) = h.view_size();
+                    let (x, y) = h.to_world(w as f64 / 2.0, hh as f64 - 10.0);
                     self.go_home(x, y);
                 }
             }

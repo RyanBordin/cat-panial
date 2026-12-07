@@ -237,12 +237,53 @@ pub struct Built {
     pub tile: i32,
     pub cols: i32,
     pub rows: i32,
+    /// Largura da câmera em pixels do mapa (propriedade `camera` do mapa),
+    /// ou 0 (o mapa todo, se cabe na janela).
+    pub camera: i32,
     pub pal: Vec<u32>,
+    /// O fundo em quadradinhos de BLOCK x BLOCK: os diferentes, em RLE...
     pub bg: Vec<u8>,
+    /// ... e qual deles vai em cada lugar (linha por linha).
+    pub bg_map: Vec<u16>,
     pub solid: Vec<u8>,
     /// Nome, tipo, x, y, largura, altura, pé e pixels (RLE).
     pub objs: Vec<(String, String, i32, i32, i32, i32, i32, Vec<u8>)>,
     pub points: Vec<(String, i32, i32)>,
+}
+
+/// Lado dos quadradinhos do fundo. Mapas grandes (a cidade) repetem muito
+/// o mesmo chão e o mesmo prédio: cada quadradinho diferente vai uma vez só.
+pub const BLOCK: i32 = 16;
+
+/// Separa o fundo em quadradinhos iguais: (os diferentes, um atrás do outro,
+/// e o índice de cada lugar).
+fn blocks(idx: &[u16], w: i32, h: i32) -> (Vec<u16>, Vec<u16>) {
+    let (bw, bh) = ((w + BLOCK - 1) / BLOCK, (h + BLOCK - 1) / BLOCK);
+    let mut uniq: Vec<u16> = Vec::new();
+    let mut seen: HashMap<Vec<u16>, u16> = HashMap::new();
+    let mut map = Vec::with_capacity((bw * bh) as usize);
+    for by in 0..bh {
+        for bx in 0..bw {
+            let mut b = Vec::with_capacity((BLOCK * BLOCK) as usize);
+            for y in 0..BLOCK {
+                for x in 0..BLOCK {
+                    let (px, py) = (bx * BLOCK + x, by * BLOCK + y);
+                    b.push(if px < w && py < h {
+                        idx[(py * w + px) as usize]
+                    } else {
+                        0
+                    });
+                }
+            }
+            let n = seen.len().min(u16::MAX as usize) as u16;
+            let k = *seen.entry(b.clone()).or_insert_with(|| {
+                uniq.extend_from_slice(&b);
+                n
+            });
+            map.push(k);
+        }
+    }
+    (uniq, map)
 }
 
 /// Lê um mapa do Tiled (e os arquivos que ele usa). Usado pelo exe de teste.
@@ -259,6 +300,13 @@ fn build_map(path: &Path, deps: &mut Vec<PathBuf>, images: &mut Images) -> Optio
     let map = doc.root_element();
     let dir = path.parent()?;
     let (mw, mh): (i32, i32) = (attr(map, "width")?, attr(map, "height")?);
+    let camera: i32 = map
+        .children()
+        .filter(|c| c.has_tag_name("properties"))
+        .flat_map(|c| c.children())
+        .find(|p| p.has_tag_name("property") && p.attribute("name") == Some("camera"))
+        .and_then(|p| p.attribute("value")?.trim().parse().ok())
+        .unwrap_or(0);
     let (tw, th): (i32, i32) = (attr(map, "tilewidth")?, attr(map, "tileheight")?);
     let (w, h) = (mw * tw, mh * th);
     let mut sets = Vec::new();
@@ -396,10 +444,13 @@ fn build_map(path: &Path, deps: &mut Vec<PathBuf>, images: &mut Images) -> Optio
         .skip(1)
         .map(|(i, &c)| (c, i as u16))
         .collect();
-    let enc = |l: &Layer| -> Vec<u8> {
-        let idx: Vec<u16> = l.iter().map(|p| p.map_or(0, |c| index[&c])).collect();
-        rle(&idx)
+    let to_idx = |l: &Layer| -> Vec<u16> {
+        l.iter()
+            .map(|p| p.map_or(0, |c| index.get(&c).copied().unwrap_or(0)))
+            .collect()
     };
+    let enc = |l: &Layer| -> Vec<u8> { rle(&to_idx(l)) };
+    let (uniq, bg_map) = blocks(&to_idx(&bg), w, h);
     let stem = path.file_stem()?.to_string_lossy().to_string();
     Some(Built {
         name: stem,
@@ -408,7 +459,9 @@ fn build_map(path: &Path, deps: &mut Vec<PathBuf>, images: &mut Images) -> Optio
         tile: tw,
         cols: mw,
         rows: mh,
-        bg: enc(&bg),
+        camera,
+        bg: rle(&uniq),
+        bg_map,
         objs: objs
             .iter()
             .map(|o| {
@@ -441,10 +494,11 @@ fn code(m: &Built, out_dir: &Path) -> String {
     let mut s = String::new();
     let _ = write!(
         s,
-        "RoomData {{ name: {stem:?}, w: {}, h: {}, tile: {}, cols: {}, rows: {}, pal: &{:?}, bg: {}, solid: &{:?}, objects: &[",
-        m.w, m.h, m.tile, m.cols, m.rows,
+        "RoomData {{ name: {stem:?}, w: {}, h: {}, tile: {}, cols: {}, rows: {}, camera: {}, pal: &{:?}, bg: {}, bg_map: &{:?}, solid: &{:?}, objects: &[",
+        m.w, m.h, m.tile, m.cols, m.rows, m.camera,
         m.pal,
         bin("fundo", &m.bg),
+        m.bg_map,
         m.solid
     );
     for (i, o) in m.objs.iter().enumerate() {
