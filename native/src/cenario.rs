@@ -1,5 +1,5 @@
 //! Peças de cenário que mexem: moitas, árvores, flores, capim e samambaias
-//! balançam com o vento o tempo todo e sacodem quando alguém encosta (o
+//! balançam com o vento o tempo todo (fogo e água no ritmo deles) e sacodem quando alguém encosta (o
 //! gato ou um monstro). Os quadros vêm de tools/cenario (cenario_dados.rs).
 //! Cada peça do mapa com o mesmo nome (e o mesmo tamanho) de uma arte daqui
 //! é desenhada com os quadros dela no lugar da imagem parada.
@@ -10,13 +10,13 @@ mod dados;
 pub use dados::{Arte, ARTES, PAL, SACODE_T, VENTO_T};
 use dados::{BYTES, QUADROS, ZIP};
 
-static RAW: OnceLock<Vec<u8>> = OnceLock::new();
+static RAW: OnceLock<Vec<u16>> = OnceLock::new();
 
-fn raw() -> &'static [u8] {
+fn raw() -> &'static [u16] {
     RAW.get_or_init(|| {
         let v = miniz_oxide::inflate::decompress_to_vec_zlib(ZIP).unwrap_or_default();
         if v.len() == BYTES {
-            v
+            v.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect()
         } else {
             Vec::new()
         }
@@ -79,12 +79,12 @@ impl Mexe {
             return l[k.min(l.len() - 1)];
         }
         let n = a.vento.len();
-        let k = ((t / VENTO_T + self.fase as f64).rem_euclid(1.0) * n as f64) as usize;
+        let k = ((t / a.periodo + self.fase as f64).rem_euclid(1.0) * n as f64) as usize;
         a.vento[k.min(n - 1)]
     }
 
     /// Os índices de cor (0 = vazio) do quadro, linha por linha (w x h).
-    pub fn quadro(&self, t: f64) -> &'static [u8] {
+    pub fn quadro(&self, t: f64) -> &'static [u16] {
         let a = self.arte();
         let r = raw();
         let s = QUADROS[self.quadro_id(t) as usize] as usize;
@@ -94,6 +94,6 @@ impl Mexe {
 }
 
 /// A cor (0xRRGGBB) de um índice.
-pub fn cor(i: u8) -> u32 {
+pub fn cor(i: u16) -> u32 {
     PAL[i as usize]
 }

@@ -23,7 +23,9 @@ def itens():
 
 
 def folha():
-    """(imagem da folha, {nome: (x, y, w, h, kind)})"""
+    """(imagem da folha, {nome: (x, y, w, h, kind)}): todas as peças numa
+    fileira, na ordem do catálogo (as novas entram no fim, então quem já
+    estava não muda de lugar e os mapas antigos continuam valendo)."""
     its = itens()
     W = sum(i.img.shape[1] + 1 for i in its)
     H = max(i.img.shape[0] for i in its)
@@ -38,6 +40,12 @@ def folha():
     return Image.fromarray(sheet, 'RGBA'), pos
 
 
+def de_rivera():
+    """Nomes das peças de Rivera (o gerador do mundo não usa: lá os mesmos
+    nomes são outras peças compradas)."""
+    return {i.nome for i in itens() if getattr(i, 'rivera', False)}
+
+
 def rust():
     its = [i for i in itens() if i.animada]
     pal = {(0, 0, 0): 0}
@@ -50,7 +58,7 @@ def rust():
         def fid(f):
             k = f.tobytes()
             if k not in seen:
-                idx = np.zeros((h, w), np.uint8)
+                idx = np.zeros((h, w), '<u2')
                 m = f[:, :, 3] > 0
                 for y, x in zip(*np.nonzero(m)):
                     c = tuple(int(v) for v in f[y, x, :3])
@@ -63,19 +71,19 @@ def rust():
         v = [fid(f) for f in it.vento]
         d = [fid(f) for f in it.sacode_d]
         e = [fid(f) for f in it.sacode_e]
-        artes.append((it.nome, w, h, v, d, e))
-    assert len(pal) <= 256, f'cores demais: {len(pal)}'
+        artes.append((it.nome, w, h, v, d, e, it.periodo or C.VENTO_T))
+    assert len(pal) <= 65536, f'cores demais: {len(pal)}'
     offs = []
     raw = b''
     for f in frames:
-        offs.append(len(raw))
+        offs.append(len(raw) // 2)
         raw += f
     blob = zlib.compress(raw, 9)
     open(os.path.join(NATIVE, 'cenario.bin'), 'wb').write(blob)
     pl = sorted(pal.items(), key=lambda kv: kv[1])
     L = ['// Gerado por tools/cenario/exporta.py: não editar à mão.',
          '// Quadros das peças de cenário que mexem (vento e sacudida quando o gato',
-         '// encosta). Cada quadro: w*h bytes, índice na paleta (0 = vazio), linha',
+         '// encosta). Cada quadro: w*h índices u16 (little-endian) na paleta (0 = vazio), linha',
          '// por linha; todos juntos e comprimidos (zlib) em cenario.bin.',
          '',
          f'pub const VENTO_T: f64 = {C.VENTO_T};',
@@ -86,15 +94,16 @@ def rust():
     for i in range(0, len(pl), 8):
         L.append('    ' + ' '.join('0x%02x%02x%02x,' % c for c, _ in pl[i:i + 8]))
     L += ['];', '', 'pub static ZIP: &[u8] = include_bytes!("cenario.bin");', '',
-          '/// Início de cada quadro (em bytes, depois de descomprimir).',
+          '/// Início de cada quadro (em índices u16, depois de descomprimir).',
           f'pub static QUADROS: [u32; {len(offs)}] = [']
     for i in range(0, len(offs), 12):
         L.append('    ' + ' '.join(f'{o},' for o in offs[i:i + 12]))
     L += ['];', '', 'pub struct Arte {', '    pub nome: &\'static str,', '    pub w: i32,', '    pub h: i32,',
-          '    pub vento: &\'static [u16],', '    pub sacode_d: &\'static [u16],', '    pub sacode_e: &\'static [u16],', '}', '',
+          '    pub vento: &\'static [u16],', '    pub sacode_d: &\'static [u16],', '    pub sacode_e: &\'static [u16],',
+          '    /// Uma volta do vento (ou do fogo, da água), em segundos.', '    pub periodo: f64,', '}', '',
           f'pub static ARTES: [Arte; {len(artes)}] = [']
-    for n, w, h, v, d, e in artes:
-        L.append(f'    Arte {{ nome: "{n}", w: {w}, h: {h}, vento: &{v}, sacode_d: &{d}, sacode_e: &{e} }},')
+    for n, w, h, v, d, e, p in artes:
+        L.append(f'    Arte {{ nome: "{n}", w: {w}, h: {h}, vento: &{v}, sacode_d: &{d}, sacode_e: &{e}, periodo: {p!r} }},')
     L.append('];')
     open(os.path.join(NATIVE, 'cenario_dados.rs'), 'w', encoding='utf-8').write('\n'.join(L) + '\n')
     return len(artes), len(frames), len(raw), len(blob), len(pal)

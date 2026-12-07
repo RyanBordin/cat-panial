@@ -38,6 +38,7 @@ class Item:
         self.sacode_d = allf[nv:nv + ns]
         self.sacode_e = allf[nv + ns:]
         self.kind, self.pe = kind, pe
+        self.periodo = None
 
     @property
     def img(self):
@@ -145,6 +146,9 @@ def todas():
         add(fixa(f'cogumelo_{k}', PL.cogumelos(i, k), kind='livre'))
     for i in range(3):
         add(fixa(f'pedrinhas{i}', PL.pedrinhas(i), kind='tapete'))
+    # --- Rivera (rivera.py) ------------------------------------------------
+    import rivera
+    out += rivera.todas()
     return out
 
 

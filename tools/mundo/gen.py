@@ -86,7 +86,10 @@ import exporta as _cen  # noqa: E402
 _cen_img, _cen_pos = _cen.folha()
 _sheets['mapas/cenario-pecas.png'] = _cen_img
 CEN_KIND = {}
+_de_rivera = _cen.de_rivera()
 for _n, (_x, _y, _w, _h, _k) in _cen_pos.items():
+    if _n in _de_rivera:
+        continue
     P[_n] = ('mapas/cenario-pecas.png', _x, _y, _w, _h)
     CEN_KIND[_n] = _k
 _cen_img.save(os.path.join(OUT, 'cenario-pecas.png'))

@@ -51,6 +51,11 @@ HAUNT = 'pack1.png'
 TOOLS = 'tool sprites/tool sprites/tools.png'
 
 # --- Folhas e peças ----------------------------------------------------------
+def fixed_hash(s):
+    """hash() do Python muda a cada execução (PYTHONHASHSEED): este não,
+    então o mesmo gerador sempre dá a mesma Rivera."""
+    return zlib.crc32(str(s).encode())
+
 _sheets = {}
 def sheet(name):
     if name not in _sheets:
@@ -183,6 +188,7 @@ for k, b in zip(['machado', 'picareta', 'martelo', 'pa', 'foice', 'marreta', 're
     P[k] = tight(TOOLS, *b)
 
 def piece_img(n):
+    n = NOVO.get(n, n) if 'NOVO' in globals() else n
     if n in EXTRA:
         return EXTRA[n]
     s, x, y, w, h = P[n]
@@ -201,11 +207,16 @@ def recolor(img, k):
     a[:, :, :3] *= np.array(k[:3])
     return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
 
-def size(n):
+def size_raw(n):
     im = EXTRA.get(n)
     if im is not None:
         return im.size
     return P[n][3], P[n][4]
+
+def size(n):
+    """Tamanho da peça que vai pro mapa com esse nome (o nome antigo de uma
+    peça redesenhada dá o tamanho da nova)."""
+    return size_raw(NOVO.get(n, n) if 'NOVO' in globals() else n)
 
 # --- Prédios montados com a Sun City ----------------------------------------
 SUN_IM = sheet(SUN)
@@ -497,6 +508,31 @@ def draw_varal(w):
 EXTRA['varal_b'] = draw_varal(70)
 EXTRA['varal_b2'] = draw_varal(52)
 
+# --- Peças redesenhadas (tools/cenario): tudo que não é casa, prédio ou
+# terreno. Ficam em cenario-pecas.png; as que mexem (plantas, roupas, fogo,
+# água) o jogo anima pelo nome. Nomes antigos viram os novos em Map.thing.
+sys.path.insert(0, os.path.join(HERE, '..', 'cenario'))
+import exporta as _cen  # noqa: E402
+import rivera as _rv  # noqa: E402
+_cen_img, _cen_pos = _cen.folha()
+_sheets['mapas/cenario-pecas.png'] = _cen_img
+for _n, (_x, _y, _w, _h, _k) in _cen_pos.items():
+    P[_n] = ('mapas/cenario-pecas.png', _x, _y, _w, _h)
+    EXTRA.pop(_n, None)
+NOVO = dict(_rv.JA_FEITAS)
+NOVO.update(_rv.RENOME)
+# faixas e roupas no varal mexem no vento: objeto por onde o gato passa
+LIVRE = {'bandeirinhas', 'bandeirinhas3', 'varal', 'varal_b', 'varal_b2'}
+
+
+def novo(n, x=0, y=0):
+    """O nome da peça redesenhada (e a virada, pelo lugar, quando tem)."""
+    n = NOVO.get(n, n)
+    if n + '_v' in _cen_pos and x is not None and fixed_hash(f'{x},{y}') & 1:
+        n += '_v'
+    return n
+
+
 def write_pecas():
     """Junta as peças montadas numa folha só (prateleiras)."""
     items = sorted(EXTRA.items(), key=lambda kv: -kv[1].size[1])
@@ -517,6 +553,7 @@ def write_pecas():
         P[n] = ('mapas/rivera-pecas.png', pos[n][0], pos[n][1], im.size[0], im.size[1])
     out.save(os.path.join(OUT, 'rivera-pecas.png'))
     _sheets['mapas/rivera-pecas.png'] = out
+    _cen_img.save(os.path.join(OUT, 'cenario-pecas.png'))
 
 # --- O mapa ------------------------------------------------------------------
 class Map:
@@ -526,6 +563,15 @@ class Map:
         self.points = []
         self.doors = []
     def thing(self, n, x, yb, pe=None, name=None, kind='chao'):
+        w0 = size(n)[0]
+        old = n
+        n = novo(n, int(x), int(yb))
+        if n in _cen_pos:
+            x = int(x) + (w0 - size_raw(n)[0]) // 2
+            if kind == 'tapete' and NOVO.get(old, old) in LIVRE:
+                kind = 'livre'
+            if pe is not None:
+                pe = min(pe, size_raw(n)[1])
         self.objs.append((name or n, n, int(x), int(yb), kind, pe))
     def thing_c(self, n, cx, yb, pe=None, name=None, kind='chao'):
         self.thing(n, cx - size(n)[0] // 2, yb, pe, name, kind)
@@ -570,7 +616,7 @@ class Map:
         first = rows * cols + 1
         first = (first // 1000 + 1) * 1000 + 1
         gid = {n: first + i for i, n in enumerate(used)}
-        tw = max(size(n)[0] for n in used); th = max(size(n)[1] for n in used)
+        tw = max(size_raw(n)[0] for n in used); th = max(size_raw(n)[1] for n in used)
         s = ['<?xml version="1.0" encoding="UTF-8"?>',
              f'<tileset version="1.10" tiledversion="1.11.0" name="rivera-objetos" tilewidth="{tw}" tileheight="{th}" tilecount="{len(used)}" columns="0">',
              ' <grid orientation="orthogonal" width="1" height="1"/>']
@@ -596,12 +642,12 @@ class Map:
         s.append(f' <layer id="1" name="chao" width="{MW}" height="{MH}">\n  <data encoding="csv">\n{csv(grid + 1)}\n</data>\n </layer>')
         col = np.where(self.solid, blk + 1, 0)
         s.append(f' <layer id="2" name="bloqueio" width="{MW}" height="{MH}" opacity="0.6">\n  <data encoding="csv">\n{csv(col)}\n</data>\n </layer>')
-        for lid, (gname, kinds) in enumerate([('no_chao', ('tapete', 'parede')), ('coisas', ('chao',))], start=3):
+        for lid, (gname, kinds) in enumerate([('no_chao', ('tapete', 'parede')), ('coisas', ('chao', 'livre'))], start=3):
             out = [f' <objectgroup id="{lid}" name="{gname}">']
             for nm, n, x, yb, kind, pe in sorted(self.objs, key=lambda o: o[3]):
                 if kind not in kinds:
                     continue
-                w, h = size(n)
+                w, h = size_raw(n)
                 if pe is not None:
                     out.append(f'  <object id="{nid()}" name="{nm}" type="{kind}" gid="{gid[n]}" x="{x}" y="{yb}" width="{w}" height="{h}">\n   <properties>\n    <property name="pe" type="int" value="{pe}"/>\n   </properties>\n  </object>')
                 else:
@@ -634,11 +680,6 @@ class Map:
         text = '\n'.join(s) + '\n'
         open(os.path.join(OUT, 'rivera.tmx'), 'w').write(text.replace('NEXTOBJ', str(oid[0])))
         print(f'rivera: {MW}x{MH} blocos, {len(uniq)} diferentes, {len(self.objs)} objetos, {len(self.points)} pontos')
-
-def fixed_hash(s):
-    """hash() do Python muda a cada execução (PYTHONHASHSEED): este não,
-    então o mesmo gerador sempre dá a mesma Rivera."""
-    return zlib.crc32(str(s).encode())
 
 # --- Ferramentas de desenho rápidas (só olham a caixa de cada coisa) ----------
 def blob(cx, cy, rx, ry, rough=0.2, seed=0):
