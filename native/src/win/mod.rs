@@ -406,7 +406,9 @@ fn save_path() -> Option<PathBuf> {
 }
 
 fn write_save(save: &Option<crate::casa::Save>) {
-    let (Some(p), Some(s)) = (save_path(), save) else { return };
+    let (Some(p), Some(s)) = (save_path(), save) else {
+        return;
+    };
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
@@ -2162,6 +2164,10 @@ impl App {
         inp.aim = down(0x46) || p.aim;
         inp.aim_dir = p.aim_dir;
         inp.look = p.aim_dir;
+        // Lá no alto: segurando Espaço (ou A), a direção move a câmera; o
+        // analógico direito também.
+        inp.look_hold = down(0x20) || p.roll_held;
+        inp.stick2 = p.aim_dir;
         // Mouse dentro da casinha: o gato olha, bate e mira para ele.
         if let Some(h) = self.house.as_ref() {
             let c = cursor_pos();

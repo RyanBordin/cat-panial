@@ -623,6 +623,7 @@ def quintal():
     m.points.append(('de_hall', door[0], house_base + 24))
     m.points.append(('entrada', door[0], house_base + 24))
     m.points.append(('de_caverna', mx, f1 + 16))
+    m.highs = getattr(t, 'highs', [])
     m.write()
     return m
 
