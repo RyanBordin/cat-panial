@@ -85,9 +85,17 @@ fn de_casa_ate_rivera_pela_floresta() {
     walk_through(&mut h, "floresta");
     assert_eq!(h.place(), "floresta");
     // Na floresta tem monstros, nos lugares livres.
-    assert!(h.mobs.len() >= 10 && h.mobs.len() <= 24, "{} monstros", h.mobs.len());
+    assert!(
+        h.mobs.len() >= 10 && h.mobs.len() <= 24,
+        "{} monstros",
+        h.mobs.len()
+    );
     for m in &h.mobs {
-        assert!(h.room.open_at(m.x.round() as i32, m.y.round() as i32), "{:?} preso", m.kind);
+        assert!(
+            h.room.open_at(m.x.round() as i32, m.y.round() as i32),
+            "{:?} preso",
+            m.kind
+        );
     }
     if House::has_city() {
         walk_through(&mut h, "rivera");
@@ -316,15 +324,11 @@ fn filme_mundo() {
         if h.place() != "floresta" {
             break;
         }
-        let near = h
-            .mobs
-            .iter()
-            .map(|m| (m.x, m.y))
-            .min_by(|a, b| {
-                let da = (a.0 - h.cat.x).hypot(a.1 - h.cat.y);
-                let db = (b.0 - h.cat.x).hypot(b.1 - h.cat.y);
-                da.total_cmp(&db)
-            });
+        let near = h.mobs.iter().map(|m| (m.x, m.y)).min_by(|a, b| {
+            let da = (a.0 - h.cat.x).hypot(a.1 - h.cat.y);
+            let db = (b.0 - h.cat.x).hypot(b.1 - h.cat.y);
+            da.total_cmp(&db)
+        });
         let Some((mx, my)) = near else { break };
         let d = (mx - h.cat.x).hypot(my - h.cat.y);
         let inp = if d < 22.0 {
@@ -379,12 +383,23 @@ fn mapas_inteiros() {
                 let (x, y) = (m.x.round() as i32, m.y.round() as i32);
                 casa::Sprite {
                     depth: y,
-                    px: m.pixels().into_iter().map(|(dx, dy, c, a)| (x + dx, y + dy, c, a)).collect(),
+                    px: m
+                        .pixels()
+                        .into_iter()
+                        .map(|(dx, dy, c, a)| (x + dx, y + dy, c, a))
+                        .collect(),
                 }
             })
             .collect();
         let mut buf = Vec::new();
-        casa::render_view_with(&h.room, Some(&h.cat), &look, (0, 0, w, hh), &mut sprites, &mut buf);
+        casa::render_view_with(
+            &h.room,
+            Some(&h.cat),
+            &look,
+            (0, 0, w, hh),
+            &mut sprites,
+            &mut buf,
+        );
         let mut s = format!("P6 {w} {hh} 255\n").into_bytes();
         for p in &buf {
             s.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8]);

@@ -240,7 +240,7 @@ class Map:
             oid[0] += 1
             return oid[0] - 1
         s = ['<?xml version="1.0" encoding="UTF-8"?>',
-             f'<map version="1.10" tiledversion="1.11.0" orientation="orthogonal" renderorder="right-down" width="{self.cols}" height="{self.rows}" tilewidth="{T}" tileheight="{T}" infinite="0" nextlayerid="6" nextobjectid="NEXTOBJ">']
+             f'<map version="1.10" tiledversion="1.11.0" orientation="orthogonal" renderorder="right-down" width="{self.cols}" height="{self.rows}" tilewidth="{T}" tileheight="{T}" infinite="0" nextlayerid="7" nextobjectid="NEXTOBJ">']
         props = dict(self.props)
         if self.camera:
             props['camera'] = self.camera
@@ -274,13 +274,19 @@ class Map:
             out.append(f'  <object id="{nid()}" name="{n}" type="ponto" x="{x}" y="{y}">\n   <point/>\n  </object>')
         out.append(' </objectgroup>')
         s.append('\n'.join(out))
+        # Árvores altas desenhadas no chão: o gato sobe nelas.
+        out = [f' <objectgroup id="6" name="alto" opacity="0.35">']
+        for x, y, w, h in getattr(self, 'highs', []):
+            out.append(f'  <object id="{nid()}" name="arvore" type="alto" x="{x}" y="{y}" width="{w}" height="{h}"/>')
+        out.append(' </objectgroup>')
+        s.append('\n'.join(out))
         s.append('</map>')
         text = '\n'.join(s) + '\n'
         open(os.path.join(OUT, f'{self.name}.tmx'), 'w').write(text.replace('NEXTOBJ', str(oid[0])))
         print(f'{self.name}: {self.cols}x{self.rows} blocos, {len(uniq)} diferentes, {len(self.objs)} objetos')
 
 # --- Terreno de fora ----------------------------------------------------------
-from terreno import Terrain, smooth_mask, noise, CLIFF
+from terreno import Terrain, smooth_mask, noise, CLIFF, note_highs
 from scipy import ndimage
 
 GRASS = (115, 151, 104)        # a mesma grama de Rivera
@@ -342,6 +348,7 @@ def plant_woods(t, allowed, keep_out, seed, r=26, big_only_far=True):
         items.append((y, im, x0, y0))
     items.sort(key=lambda i: i[0])
     t.stamp_many([(im, x0, y0) for _, im, x0, y0 in items])
+    note_highs(t, items)
     for _, im, x0, y0 in items:
         a = np.array(im)[:, :, 3] >= 128
         a = ndimage.binary_erosion(a, iterations=2)
@@ -607,6 +614,7 @@ def jardim():
     m.points.append(('de_corredor', door[0], house_base + 24))
     m.points.append(('de_floresta', gate[0] - 10, H - 40))
     m.points.append(('entrada', door[0], house_base + 24))
+    m.highs = getattr(t, 'highs', [])
     m.write()
 
 # --- Floresta -----------------------------------------------------------------
@@ -748,6 +756,7 @@ def floresta():
               ('m_goblin', 420, 770)]
     for nm, x, y in spawns:
         m.points.append((nm, x, y))
+    m.highs = getattr(t, 'highs', [])
     m.write()
 
 def rivera_gate():

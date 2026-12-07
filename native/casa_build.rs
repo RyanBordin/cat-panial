@@ -252,6 +252,9 @@ pub struct Built {
     /// Passagens para outro mapa: destino, ponto de chegada lá, x, y,
     /// largura e altura (retângulos do tipo `porta`).
     pub doors: Vec<(String, String, i32, i32, i32, i32)>,
+    /// Coisas altas desenhadas no chão (árvores da mata): retângulos do
+    /// tipo `alto` (x, y, largura, altura), onde o gato pode subir.
+    pub highs: Vec<(i32, i32, i32, i32)>,
 }
 
 /// Lado dos quadradinhos do fundo. Mapas grandes (a cidade) repetem muito
@@ -330,6 +333,7 @@ fn build_map(path: &Path, deps: &mut Vec<PathBuf>, images: &mut Images) -> Optio
     let mut objs: Vec<Obj> = Vec::new();
     let mut points: Vec<(String, i32, i32)> = Vec::new();
     let mut doors: Vec<(String, String, i32, i32, i32, i32)> = Vec::new();
+    let mut highs: Vec<(i32, i32, i32, i32)> = Vec::new();
     for layer in map.children() {
         if attr::<u32>(layer, "visible") == Some(0) {
             continue;
@@ -389,7 +393,16 @@ fn build_map(path: &Path, deps: &mut Vec<PathBuf>, images: &mut Images) -> Optio
                 let x: f64 = attr(o, "x").unwrap_or(0.0);
                 let y: f64 = attr(o, "y").unwrap_or(0.0);
                 let Some(gid) = attr::<u32>(o, "gid") else {
-                    if kind == "porta" {
+                    if kind == "alto" {
+                        let w: f64 = attr(o, "width").unwrap_or(16.0);
+                        let h: f64 = attr(o, "height").unwrap_or(16.0);
+                        highs.push((
+                            x.round() as i32,
+                            y.round() as i32,
+                            w.round() as i32,
+                            h.round() as i32,
+                        ));
+                    } else if kind == "porta" {
                         // Passagem: o nome é o mapa de destino.
                         let arrive = o
                             .descendants()
@@ -507,6 +520,7 @@ fn build_map(path: &Path, deps: &mut Vec<PathBuf>, images: &mut Images) -> Optio
         solid,
         points,
         doors,
+        highs,
     })
 }
 
@@ -547,6 +561,10 @@ fn code(m: &Built, out_dir: &Path) -> String {
             s,
             "DoorData {{ dest: {dest:?}, arrive: {arrive:?}, x: {x}, y: {y}, w: {w}, h: {h} }},"
         );
+    }
+    s.push_str("], highs: &[");
+    for (x, y, w, h) in &m.highs {
+        let _ = write!(s, "({x}, {y}, {w}, {h}),");
     }
     s.push_str("] }");
     s

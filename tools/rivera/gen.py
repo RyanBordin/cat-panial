@@ -22,7 +22,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
 import terreno
-from terreno import Terrain, noise, smooth_mask, shade
+from terreno import Terrain, noise, smooth_mask, shade, note_highs
 
 terreno.CLIFF = 30          # muros de arrimo mais altos que os barrancos da mata
 CLIFF = terreno.CLIFF
@@ -589,7 +589,7 @@ class Map:
             oid[0] += 1
             return oid[0] - 1
         s = ['<?xml version="1.0" encoding="UTF-8"?>',
-             f'<map version="1.10" tiledversion="1.11.0" orientation="orthogonal" renderorder="right-down" width="{MW}" height="{MH}" tilewidth="{T}" tileheight="{T}" infinite="0" nextlayerid="7" nextobjectid="NEXTOBJ">',
+             f'<map version="1.10" tiledversion="1.11.0" orientation="orthogonal" renderorder="right-down" width="{MW}" height="{MH}" tilewidth="{T}" tileheight="{T}" infinite="0" nextlayerid="8" nextobjectid="NEXTOBJ">',
              ' <properties>', '  <property name="camera" type="int" value="288"/>', ' </properties>',
              ' <tileset firstgid="1" source="rivera-chao.tsx"/>',
              f' <tileset firstgid="{first}" source="rivera-objetos.tsx"/>']
@@ -622,6 +622,12 @@ class Map:
         for n, x, y in self.points:
             if n.startswith(('npc_', 'gato_', 'bicho_', 'caverna_', 'segredo_')):
                 out.append(f'  <object id="{nid()}" name="{n}" type="ponto" x="{x}" y="{y}">\n   <point/>\n  </object>')
+        out.append(' </objectgroup>')
+        s.append('\n'.join(out))
+        # Árvores altas desenhadas no chão: o gato sobe nelas.
+        out = [' <objectgroup id="7" name="alto" opacity="0.35">']
+        for x, y, w, h in getattr(self, 'highs', []):
+            out.append(f'  <object id="{nid()}" name="arvore" type="alto" x="{x}" y="{y}" width="{w}" height="{h}"/>')
         out.append(' </objectgroup>')
         s.append('\n'.join(out))
         s.append('</map>')
@@ -1585,6 +1591,7 @@ def main():
     m.free(GATE_X - 40, H - 140, GATE_X + 40, H)
     # o gato nasce livre no portão
     write_pecas()
+    m.highs = getattr(t, 'highs', [])
     m.write(Image.fromarray(t.img))
     np.save('/tmp/rivera_walk.npy', walk_all)
 
@@ -1641,6 +1648,7 @@ def plant_woods(t, allowed, keep_out, seed):
         items.append((y, im, x0, y0))
     items.sort(key=lambda i: i[0])
     t.stamp_many([(im, x0, y0) for _, im, x0, y0 in items])
+    note_highs(t, items)
     for _, im, x0, y0 in items:
         a = ndimage.binary_erosion(np.array(im)[:, :, 3] >= 128, iterations=2)
         ys, xs = np.nonzero(a)
