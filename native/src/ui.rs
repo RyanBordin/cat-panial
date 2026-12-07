@@ -152,6 +152,9 @@ pub struct Settings {
     pub autostart: bool,
     pub house_full: bool,
     pub name: String,
+    /// O gato está passeando na cidade (e o exe tem a cidade).
+    pub in_city: bool,
+    pub has_city: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -164,6 +167,8 @@ pub enum Action {
     Ball,
     /// Salvar a arrumação do quarto (texto do arquivo).
     SaveRoom(String),
+    /// Ir passear na cidade de Rivera, ou voltar para casa.
+    City,
 }
 
 /// As classes de cada pelagem (na ordem de COLORS).
@@ -194,6 +199,7 @@ pub enum Screen {
 enum Id {
     Play,
     Resume,
+    City,
     Prismo,
     Room,
     Ball,
@@ -325,21 +331,36 @@ impl Ui {
 
     fn items(&self, s: &Settings) -> Vec<Item> {
         match self.screen() {
-            Some(Screen::Main) => vec![
-                item(Id::Play, "Jogar"),
-                item(Id::Prismo, &s.name),
-                item(Id::Room, "Quarto"),
-                item(Id::Config, "Configurações"),
-                item(Id::Quit, "Sair"),
-            ],
-            Some(Screen::Pause) => vec![
-                item(Id::Resume, "Continuar"),
-                item(Id::Prismo, &s.name),
-                item(Id::Room, "Quarto"),
-                item(Id::Ball, "Bolinha"),
-                item(Id::Config, "Configurações"),
-                item(Id::MainMenu, "Menu principal"),
-            ],
+            Some(Screen::Main) => {
+                let mut v = vec![item(Id::Play, "Jogar")];
+                if s.has_city && !s.in_city {
+                    v.push(item(Id::City, "Passear em Rivera"));
+                }
+                v.push(item(Id::Prismo, &s.name));
+                if !s.in_city {
+                    v.push(item(Id::Room, "Quarto"));
+                }
+                v.push(item(Id::Config, "Configurações"));
+                v.push(item(Id::Quit, "Sair"));
+                v
+            }
+            Some(Screen::Pause) => {
+                let mut v = vec![item(Id::Resume, "Continuar")];
+                if s.in_city {
+                    v.push(item(Id::City, "Voltar para casa"));
+                } else if s.has_city {
+                    v.push(item(Id::City, "Passear em Rivera"));
+                }
+                v.push(item(Id::Prismo, &s.name));
+                // O editor e a bolinha são do quarto.
+                if !s.in_city {
+                    v.push(item(Id::Room, "Quarto"));
+                    v.push(item(Id::Ball, "Bolinha"));
+                }
+                v.push(item(Id::Config, "Configurações"));
+                v.push(item(Id::MainMenu, "Menu principal"));
+                v
+            }
             Some(Screen::Prismo) => vec![
                 opt(Id::Name, "Nome", s.name.clone()),
                 opt(
@@ -514,6 +535,11 @@ impl Ui {
                 self.stack.clear();
                 out.push(Action::Resume);
             }
+            Id::City if press => {
+                self.stack.clear();
+                out.push(Action::City);
+                out.push(Action::Resume);
+            }
             Id::Prismo if press => self.push(Screen::Prismo),
             Id::Config if press => self.push(Screen::Config),
             Id::Controls if press => self.push(Screen::Controls),
@@ -545,7 +571,8 @@ impl Ui {
 
     /// Onde fica cada linha do menu: (x, y, largura, altura).
     fn rows(&self, items: &[Item], house: &House) -> Vec<(i32, i32, i32, i32)> {
-        let (cw, ch) = (house.room.data.w * ZOOM, house.room.data.h * ZOOM);
+        let (vw, vh) = house.view_size();
+        let (cw, ch) = (vw * ZOOM, vh * ZOOM);
         let wide = items.iter().any(|i| i.value.is_some());
         let pw = if wide { 300 } else { 180 };
         let rh = 22;
@@ -585,7 +612,8 @@ impl Ui {
     /// desenhado (pixels do mapa); a tela `c` tem o tamanho de
     /// `canvas_size`.
     pub fn draw(&mut self, c: &mut Canvas, room: &[u32], house: &House, s: &Settings, look: &Look) {
-        upscale(c, room, house.room.data.w, house.room.data.h);
+        let (vw, vh) = house.view_size();
+        upscale(c, room, vw, vh);
         if self.screen() == Some(Screen::Editor) {
             self.editor.draw(c, house);
             return;

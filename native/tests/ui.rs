@@ -13,6 +13,8 @@ fn settings() -> Settings {
         autostart: false,
         house_full: false,
         name: "Prismo".into(),
+        in_city: false,
+        has_city: false,
     }
 }
 
