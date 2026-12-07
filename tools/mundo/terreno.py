@@ -396,3 +396,19 @@ class Terrain:
                 grid[(gx, gy)] = (x, y)
                 pts.append((int(x), int(y)))
         return pts
+
+
+def note_highs(t, items, min_h=40):
+    """Guarda o retângulo (do desenho) de cada árvore alta desenhada no
+    chão: o jogo deixa o gato subir nelas (objetos `alto`)."""
+    hs = getattr(t, 'highs', [])
+    for _, im, x0, y0 in items:
+        a = np.array(im)[:, :, 3] >= 128
+        ys, xs = np.nonzero(a)
+        if len(ys) == 0:
+            continue
+        h = int(ys.max() - ys.min() + 1)
+        if h < min_h:
+            continue
+        hs.append((x0 + int(xs.min()), y0 + int(ys.min()), int(xs.max() - xs.min() + 1), h))
+    t.highs = hs
