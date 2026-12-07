@@ -508,6 +508,8 @@ pub struct Obj {
     pub depth: i32,
     /// Tapetes e coisas de parede: ficam no fundo, embaixo de tudo.
     pub flat: bool,
+    /// Peça de cenário que balança (moita, flor, capim...).
+    pub mexe: Option<crate::cenario::Mexe>,
 }
 
 impl Obj {
@@ -532,6 +534,8 @@ pub struct Room {
     /// todos os objetos da cidade a cada passo).
     near: Vec<Vec<u32>>,
     nw: i32,
+    /// Relógio das peças que balançam (segundos).
+    pub t: f64,
 }
 
 /// Lado dos pedaços do índice de móveis.
@@ -595,6 +599,12 @@ fn make_obj(data: &'static RoomData, p: &Placed) -> Obj {
         foot,
         depth,
         flat,
+        mexe: match p.src {
+            Src::Map(_) if !p.flip && p.size == 100 => {
+                crate::cenario::arte(name, w, h).map(|a| crate::cenario::Mexe::new(a, x, y))
+            }
+            _ => None,
+        },
     }
 }
 
@@ -615,6 +625,7 @@ impl Room {
             free: Vec::new(),
             near: Vec::new(),
             nw: 1,
+            t: 0.0,
         };
         room.set_layout(layout);
         room
@@ -2858,6 +2869,18 @@ pub fn render_view_with(
         }
         let (ya, yb) = ((vy - o.y).max(0), (vy + h - o.y).min(o.h));
         let (xa, xb) = ((vx - o.x).max(0), (vx + w - o.x).min(o.w));
+        let q = o.mexe.map(|m| m.quadro(room.t)).filter(|q| q.len() == (o.w * o.h) as usize);
+        if let Some(q) = q {
+            for y in ya..yb {
+                for x in xa..xb {
+                    let i = q[(y * o.w + x) as usize];
+                    if i != 0 {
+                        out[((o.y + y - vy) * w + o.x + x - vx) as usize] = crate::cenario::cor(i);
+                    }
+                }
+            }
+            continue;
+        }
         for y in ya..yb {
             for x in xa..xb {
                 let p = o.px[(y * o.w + x) as usize];
@@ -4313,6 +4336,7 @@ impl House {
             self.step_efeitos(d);
             self.step_ball(d);
             self.step_mobs(d);
+            self.step_cenario(d);
             self.povo
                 .step(&self.room, Some((self.cat.x, self.cat.y)), d);
             self.check_doors();
@@ -4328,6 +4352,42 @@ impl House {
                 }
             }
             dt -= d;
+        }
+    }
+
+    /// Moitas, flores e capim: o relógio do vento anda, e quem passa
+    /// encostando (o gato ou um monstro andando) sacode a peça.
+    fn step_cenario(&mut self, dt: f64) {
+        self.room.t += dt;
+        let t = self.room.t;
+        let c = &self.cat;
+        let mut quem: Vec<(f64, f64, f64)> = Vec::with_capacity(1 + self.mobs.len());
+        let rolando = c.roll > 0.0;
+        if c.vx.hypot(c.vy) > 12.0 || rolando {
+            quem.push((c.x, c.y, c.vx));
+        }
+        for m in &self.mobs {
+            if m.hp > 0.0 && m.vx.hypot(m.vy) > 8.0 {
+                quem.push((m.x, m.y, m.vx));
+            }
+        }
+        if quem.is_empty() {
+            return;
+        }
+        for o in self.room.objs.iter_mut() {
+            let Some(mx) = o.mexe.as_mut() else { continue };
+            for &(x, y, vx) in &quem {
+                let (x0, x1) = (o.x as f64 - 2.0, (o.x + o.w) as f64 + 2.0);
+                let (y0, y1) = (o.y as f64 + o.h as f64 * 0.45, (o.y + o.h) as f64 + 5.0);
+                if x >= x0 && x <= x1 && y >= y0 && y <= y1 {
+                    let lado = if vx.abs() > 4.0 {
+                        vx.signum()
+                    } else {
+                        (x - (o.x as f64 + o.w as f64 / 2.0)).signum() * -1.0
+                    };
+                    mx.empurra(t, lado as i8);
+                }
+            }
         }
     }
 

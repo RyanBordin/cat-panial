@@ -112,5 +112,5 @@ PEDRAS = {
     'pedregulho': ('pedregulho', {'ramp': STONE_WARM}),
     'menir': ('menir', {'moss': 0.3, 'facets': 5}),
     'pedra_pequena': ('pedra_pequena', {'facets': 3, 'cracks': 0}),
-    'pedra3': ('pedra3', {}) if 'pedra3' in base.gen.P else ('pedra', {}),
+    'pedra3': ('pedra3', {}),
 }

@@ -80,10 +80,24 @@ def selout(out, mat, out_l, rampas, mask):
     return out
 
 
+def own_ramp(a, sel):
+    """Rampa com as cores da própria peça (do escuro ao claro)."""
+    cols = {tuple(int(v) for v in c) for c in a[sel][:, :3]}
+    cols = sorted(cols, key=lambda c: c[0] * 0.3 + c[1] * 0.55 + c[2] * 0.15)
+    dark = tuple(max(0, int(v * 0.55)) for v in cols[0])
+    return [dark] + cols
+
+
 def remaster(name, regras, rampas, spread=None, a=None):
     a = base.piece(name) if a is None else a
     mask = base.mask_of(a)
     mat, ol = materiais(a, regras)
+    rampas = list(rampas)
+    spread = list(spread) if spread else [None] * len(rampas)
+    for k, R in enumerate(rampas):
+        if R == 'own':
+            rampas[k] = own_ramp(a, mat == k)
+            spread[k] = (1, len(rampas[k]) - 1)
     out = recolor(a, mat, rampas, spread)
     out = selout(out, mat, ol, rampas, mask)
     out[~mask] = 0

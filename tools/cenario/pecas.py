@@ -30,6 +30,11 @@ COMPRADAS = {
     'arvore_seca': ('arvore_seca', [('t', ANY)], [WOOD], [0], 'arvore'),
     'girassol': ('girassol', [('y', YEL), ('f', GREEN), ('d', ANY)], [FLOWY, LEAF, WOOD], [0, 1], 'flor'),
     'flores_verm': ('flores_verm', [('r', RED), ('f', GREEN), ('d', ANY)], [FRED, LEAF, WOOD], [0, 1], 'canteiro'),
+    'flores_brancas': ('flores_brancas', [('p', lambda h, s, v: (s < 0.3) & (v > 0.55)), ('f', GREEN), ('d', ANY)], ['own', LEAF, WOOD], [0, 1], 'canteiro'),
+    'flores_amarelas': ('flores_amarelas', [('p', YEL), ('f', GREEN), ('d', ANY)], [FLOWY, LEAF, WOOD], [0, 1], 'canteiro'),
+    'flores_azuis': ('flores_azuis', [('p', lambda h, s, v: (h > 0.55) & (h < 0.8) & (s > 0.25)), ('f', GREEN), ('d', ANY)], ['own', LEAF, WOOD], [0, 1], 'canteiro'),
+    'roseira': ('roseira', [('r', RED), ('f', GREEN), ('d', ANY)], [FRED, LEAF, WOOD], [0, 1], 'moita'),
+    'pedra3': ('pedra3', [('s', ANY)], [STONE], [], 'pedra'),
     'pedra': ('pedra', [('s', ANY)], [STONE], [], 'pedra'),
     'pedra2': ('pedra2', [('s', ANY)], [STONE_BLUE], [], 'pedra'),
     'pedra_musgo': ('pedra_musgo', [('m', lambda h, s, v: (h > 0.12) & (h < 0.4) & (s > 0.3)), ('s', ANY)], [MOSS, STONE_WARM], [], 'pedra'),
@@ -81,40 +86,47 @@ class Comprada(Peca):
             self.pivot = h - 2
         self.raio = w * 0.45
         self.leaves = []
-        self.cols = [tuple(int(v) for v in ram[mov[-1]][k]) for k in (3, 4, 5)] if mov else []
+        rm = ram[mov[-1]] if mov else None
+        self.cols = [tuple(int(v) for v in rm[k]) for k in (3, 4, 5)] if mov and rm != 'own' else []
         self.cache = {}
 
+    def push_mult(self):
+        return 3.0 if self.kind in ('moita', 'canteiro', 'flor') else 1.5
+
+    def wind_amp(self):
+        return 0.7 if self.kind != 'arvore' else 1.0
+
     def frame(self, t):
-        wind = math.sin(t * 2.2 + self.ph) * (0.7 if self.kind != 'arvore' else 1.0)
-        p = self.push(t) * (3.0 if self.kind in ('moita', 'canteiro', 'flor') else 1.5)
-        A = wind + p
+        A = math.sin(t * 2.2 + self.ph) * self.wind_amp() + self.push(t) * self.push_mult()
+        d = t - self.kick
+        return self.render(A, d if 0 <= d < 1.4 else None, self.lado, int(self.kick * 1000))
+
+    def render(self, A, d=None, lado=1, seed=0):
+        """A = deslocamento do alto da copa; d = tempo desde a sacudida (folhas caindo)."""
         if not self.mov:
             s = Spr(self.w, self.h, self.w // 2, self.h - 2)
             s.a = self.img
             return s
         H = max(1, self.pivot - self.top)
         dxs = []
-        dys = []
         for y in range(self.h):
             k = np.clip((self.pivot - y) / H, 0, 1) ** 1.4
             dxs.append(int(round(A * k)))
-            dys.append(0)
-        key = (tuple(dxs), tuple(dys))
+        key = tuple(dxs)
         if key not in self.cache:
-            self.cache[key] = RM.shear(self.img, self.mat, self.mov, dxs, dys)
+            self.cache[key] = RM.shear(self.img, self.mat, self.mov, dxs)
         s = Spr(self.w, self.h, self.w // 2, self.h - 2)
         s.a = self.cache[key].copy()
-        # folhinhas que caem na sacudida
-        d = t - self.kick
-        if 0 <= d < 1.4 and self.cols and self.kind != 'pedra':
-            rr = random.Random(int(self.kick * 1000))
+        # folhinhas (ou pétalas) que caem na sacudida
+        if d is not None and self.cols and self.kind != 'pedra':
+            rr = random.Random(seed)
             for i in range(4):
                 x0 = rr.uniform(0.25, 0.75) * self.w
                 y0 = self.top + rr.uniform(1, 5)
-                vx = self.lado * rr.uniform(4, 10)
+                vx = lado * rr.uniform(4, 10)
                 x = x0 + vx * d + math.sin(d * 7 + i) * 1.5
-                y = y0 + 18 * d * d + 6 * d - 4 * d
-                if y < self.h - 1:
+                y = y0 + 18 * d * d + 2 * d
+                if y < self.h - 1 and 0 <= x < self.w:
                     s.put(x, y, self.cols[i % len(self.cols)])
         return s
 
@@ -139,11 +151,11 @@ class Tufo(Peca):
         self.cache = {}
 
     def frame(self, t):
-        p = self.push(t)
-        ph = self.ph
+        return self.render(t + self.ph / 2.6, self.push(t))
 
+    def render(self, tw, p, wind=1.0):
         def bend(k, kph, h):
-            w = math.sin(t * 2.6 + ph + kph * 2.0) * 0.6 * h / 8
+            w = math.sin(tw * 2.6 + kph * 2.0) * 0.6 * h / 8 * wind
             return w + p * self.forca * h / 8
         return self.m.render(bend)
 
@@ -156,7 +168,10 @@ class Samambaia(Peca):
         self.cache = {}
 
     def frame(self, t):
-        b = round((math.sin(t * 1.8 + self.ph) * 0.6 + self.push(t) * 2.5) * 2) / 2
+        return self.render(math.sin(t * 1.8 + self.ph) * 0.6 + self.push(t) * 2.5)
+
+    def render(self, b):
+        b = round(b * 2) / 2
         if b not in self.cache:
             self.cache[b] = plantas.samambaia(self.seed, b, size=self.size)
         return self.cache[b]
