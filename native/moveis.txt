@@ -1,0 +1,777 @@
+# Móveis do editor do quarto: recortes das folhas compradas (pasta
+# pixelartpack, fora do Git). Só as coordenadas ficam aqui.
+# folha;x;y;largura;altura;categoria
+# Categorias: B = camas, S = sofás e cadeiras, M = mesas, A = armários e estantes, C = cozinha e banheiro, P = plantas, D = enfeites, T = tapetes, W = parede
+ccsample.png;4;8;39;65;B
+dpack02.png;131;33;26;30;B
+dpack02.png;199;65;18;30;B
+dpack02.png;69;130;22;30;B
+furniture.png;133;11;39;65;B
+furniture.png;85;13;39;63;B
+pack (1).png;1;90;30;53;B
+pack (3).png;431;117;59;43;B
+pack (3).png;220;263;29;55;B
+pack.png;85;21;69;70;B
+pack.png;437;339;52;59;B
+pack01.png;103;198;34;55;B
+pack03.png;7;5;47;55;B
+pack03.png;23;203;35;49;B
+pack2 (1).png;117;279;55;55;B
+pack2.png;82;228;59;44;B
+pack2.png;17;264;29;55;B
+packb.png;56;7;33;37;B
+packb.png;104;7;33;37;B
+packb.png;56;54;33;37;B
+packb.png;102;54;37;37;B
+packb.png;5;128;22;64;B
+Library.png;355;45;26;51;S
+Library.png;325;51;23;45;S
+Library.png;387;58;26;38;S
+ccsample.png;88;2;17;30;S
+ccsample.png;54;6;20;24;S
+ccsample.png;88;34;17;30;S
+ccsample.png;0;90;16;20;S
+dpack02.png;36;35;24;28;S
+dpack02.png;33;68;30;25;S
+dpack02.png;232;72;16;23;S
+dpack02.png;136;98;16;29;S
+dpack02.png;97;137;30;21;S
+dpack02.png;34;264;30;21;S
+dpack02.png;66;264;30;21;S
+furniture.png;160;120;16;24;S
+furniture.png;144;123;16;20;S
+furniture.png;8;146;17;30;S
+furniture.png;39;146;17;30;S
+furniture.png;70;151;20;24;S
+furniture.png;145;159;14;17;S
+furniture.png;102;209;21;30;S
+pack (1).png;5;147;20;29;S
+pack (1).png;36;147;25;29;S
+pack (1).png;2;184;12;24;S
+pack (1).png;50;184;12;24;S
+pack (1).png;294;217;51;23;S
+pack (1).png;5;236;37;20;S
+pack (2).png;100;2;56;29;S
+pack (2).png;386;11;42;18;S
+pack (2).png;307;14;24;34;S
+pack (2).png;17;33;14;13;S
+pack (2).png;85;35;22;27;S
+pack (2).png;129;40;14;24;S
+pack (3).png;410;45;46;28;S
+pack (3).png;34;81;28;29;S
+pack (3).png;9;146;15;22;S
+pack (3).png;8;169;18;21;S
+pack (3).png;154;231;27;28;S
+pack (3).png;262;270;41;28;S
+pack (3).png;90;291;15;17;S
+pack (3).png;61;356;17;24;S
+pack.png;83;106;73;34;S
+pack.png;307;467;12;27;S
+pack.png;386;467;12;27;S
+pack.png;166;487;68;19;S
+pack01.png;178;113;27;30;S
+pack01.png;104;114;63;29;S
+pack01.png;5;224;22;31;S
+pack01.png;67;224;22;31;S
+pack01.png;145;227;15;27;S
+pack03.png;289;164;13;27;S
+pack03.png;306;164;13;27;S
+pack03.png;80;176;15;32;S
+pack03.png;97;176;15;32;S
+pack03.png;128;180;16;26;S
+pack03.png;72;213;48;25;S
+pack2 (1).png;376;22;65;39;S
+pack2 (1).png;70;98;51;30;S
+pack2 (1).png;145;172;62;33;S
+pack2.png;71;23;17;24;S
+pack2.png;49;29;15;17;S
+pack2.png;242;81;28;30;S
+pack2.png;18;163;27;28;S
+pack2.png;50;163;27;28;S
+pack2.png;213;178;22;29;S
+pack2.png;149;242;20;29;S
+packb.png;3;7;41;22;S
+packb.png;3;37;41;25;S
+packb.png;263;50;24;28;S
+packb.png;1;101;14;25;S
+packb.png;53;101;21;25;S
+packb.png;294;118;20;21;S
+packb.png;295;182;38;24;S
+packb.png;245;291;21;27;S
+packb.png;4;385;21;30;S
+packb.png;38;385;20;30;S
+packb.png;128;451;32;26;S
+packb.png;39;456;18;21;S
+packb.png;259;483;26;28;S
+tilesheet_itchio.png;101;32;22;32;S
+tilesheet_itchio.png;65;33;30;31;S
+tilesheet_itchio.png;65;33;30;31;S
+tilesheet_itchio.png;101;64;22;32;S
+tilesheet_itchio.png;65;65;30;31;S
+tilesheet_itchio.png;133;160;22;64;S
+tilesheet_itchio.png;66;161;60;31;S
+Library.png;224;105;64;55;M
+ccsample.png;66;68;45;42;M
+ccsample.png;2;159;45;33;M
+dpack02.png;34;98;28;28;M
+dpack02.png;66;194;30;28;M
+dpack02.png;165;198;22;24;M
+dpack02.png;34;199;30;20;M
+dpack02.png;2;202;30;16;M
+furniture.png;98;115;45;42;M
+furniture.png;97;174;45;33;M
+furniture.png;38;178;22;13;M
+furniture.png;22;192;37;16;M
+furniture.png;50;253;28;33;M
+furniture.png;51;292;41;24;M
+pack (1).png;279;43;18;21;M
+pack (1).png;100;103;24;24;M
+pack (1).png;112;161;48;31;M
+pack (1).png;162;163;44;29;M
+pack (1).png;21;184;26;40;M
+pack (1).png;2;259;44;29;M
+pack (2).png;194;70;26;24;M
+pack (2).png;260;141;40;35;M
+pack (2).png;114;145;45;31;M
+pack (3).png;4;4;55;42;M
+pack (3).png;427;82;19;24;M
+pack (3).png;105;266;22;21;M
+pack (3).png;144;281;63;44;M
+pack (3).png;89;314;33;36;M
+pack (3).png;50;330;31;18;M
+pack (3).png;133;339;35;21;M
+pack.png;321;402;45;44;M
+pack.png;370;402;45;45;M
+pack.png;249;406;67;37;M
+pack.png;103;417;34;31;M
+pack.png;166;443;72;34;M
+pack.png;98;455;59;37;M
+pack.png;321;459;63;49;M
+pack01.png;3;133;40;26;M
+pack01.png;185;155;50;33;M
+pack01.png;37;229;24;25;M
+pack01.png;32;263;32;22;M
+pack01.png;85;311;38;39;M
+pack03.png;1;81;63;47;M
+pack03.png;152;152;51;38;M
+pack2 (1).png;450;26;60;36;M
+pack2 (1).png;65;179;30;28;M
+pack2 (1).png;353;212;29;27;M
+pack2.png;145;83;31;29;M
+pack2.png;182;86;36;25;M
+pack2.png;48;124;31;18;M
+pack2.png;176;130;63;44;M
+pack2.png;88;154;33;36;M
+pack2.png;136;166;33;24;M
+pack2.png;54;194;35;29;M
+pack2.png;161;281;30;22;M
+packb.png;195;60;26;18;M
+packb.png;4;66;37;28;M
+packb.png;212;85;37;24;M
+packb.png;261;85;20;23;M
+packb.png;180;86;25;22;M
+packb.png;320;90;30;18;M
+packb.png;84;98;41;28;M
+packb.png;22;101;19;24;M
+packb.png;83;131;27;26;M
+packb.png;70;161;36;29;M
+packb.png;209;289;30;30;M
+packb.png;274;323;29;28;M
+packb.png;209;353;30;30;M
+packb.png;145;360;47;23;M
+packb.png;129;386;30;29;M
+packb.png;178;388;26;27;M
+packb.png;241;392;30;20;M
+packb.png;66;422;28;23;M
+packb.png;101;422;22;24;M
+tilesheet_itchio.png;132;102;24;26;M
+tilesheet_itchio.png;164;106;24;22;M
+tilesheet_itchio.png;36;107;24;21;M
+tilesheet_itchio.png;65;201;62;23;M
+Library.png;417;44;30;40;A
+Library.png;32;174;96;114;A
+Library.png;128;174;96;114;A
+Library.png;224;174;64;114;A
+Library.png;32;302;96;114;A
+Library.png;128;302;96;114;A
+Library.png;224;302;64;114;A
+dpack02.png;102;1;20;30;A
+dpack02.png;166;66;20;30;A
+dpack02.png;135;72;17;21;A
+dpack02.png;69;97;23;30;A
+dpack02.png;164;134;24;24;A
+dpack02.png;37;225;24;31;A
+dpack02.png;65;226;30;30;A
+dpack02.png;4;227;26;29;A
+furniture.png;39;5;34;57;A
+furniture.png;2;8;27;37;A
+furniture.png;2;54;27;37;A
+furniture.png;36;77;41;33;A
+furniture.png;86;84;37;26;A
+furniture.png;0;101;32;43;A
+furniture.png;33;114;31;30;A
+furniture.png;65;117;29;27;A
+furniture.png;3;213;42;57;A
+pack (1).png;256;141;32;19;A
+pack (1).png;97;199;45;56;A
+pack (1).png;50;215;44;40;A
+pack (1).png;228;235;23;21;A
+pack (1).png;196;236;25;20;A
+pack (1).png;86;264;22;24;A
+pack (2).png;212;6;23;25;A
+pack (2).png;163;8;26;55;A
+pack (2).png;240;12;16;36;A
+pack (2).png;229;55;22;41;A
+pack (2).png;309;59;41;37;A
+pack (2).png;132;68;26;27;A
+pack (2).png;164;70;25;24;A
+pack (2).png;279;103;19;24;A
+pack (2).png;227;146;27;29;A
+pack (2).png;160;148;32;28;A
+pack (3).png;72;203;35;58;A
+pack (3).png;189;222;26;52;A
+pack (3).png;34;275;19;46;A
+pack (3).png;60;294;20;26;A
+pack (3).png;206;329;32;52;A
+pack (3).png;172;339;25;52;A
+pack.png;160;36;48;41;A
+pack.png;276;342;42;57;A
+pack.png;385;348;46;49;A
+pack.png;243;450;58;59;A
+pack.png;454;456;39;53;A
+pack01.png;114;2;29;43;A
+pack01.png;112;50;32;30;A
+pack01.png;112;82;32;30;A
+pack01.png;2;261;29;26;A
+pack01.png;70;261;37;41;A
+pack01.png;162;306;42;43;A
+pack01.png;25;308;50;43;A
+pack01.png;120;416;35;48;A
+pack03.png;295;136;18;21;A
+pack2 (1).png;274;1;92;62;A
+pack2 (1).png;146;17;61;62;A
+pack2 (1).png;181;285;37;63;A
+pack2.png;245;52;22;26;A
+pack2.png;118;82;20;29;A
+pack2.png;22;114;19;46;A
+pack2.png;135;119;19;23;A
+pack2.png;241;161;30;31;A
+pack2.png;20;199;25;52;A
+pack2.png;148;210;24;30;A
+pack2.png;181;210;22;30;A
+pack2.png;212;211;24;29;A
+pack2.png;48;267;32;52;A
+pack2.png;132;274;26;29;A
+packb.png;260;6;35;37;A
+packb.png;149;16;22;64;A
+packb.png;244;114;24;30;A
+packb.png;273;115;15;29;A
+packb.png;274;258;28;29;A
+packb.png;306;321;28;29;A
+packb.png;6;355;35;27;A
+packb.png;194;420;28;27;A
+packb.png;97;448;30;31;A
+packb.png;196;450;24;30;A
+packb.png;70;454;22;24;A
+packb.png;99;480;28;32;A
+tilesheet_itchio.png;5;32;23;32;A
+tilesheet_itchio.png;37;32;23;32;A
+tilesheet_itchio.png;5;64;23;32;A
+tilesheet_itchio.png;37;64;23;32;A
+tilesheet_itchio.png;2;162;28;62;A
+decorations.png;83;162;26;13;C
+dpack02.png;6;2;20;29;C
+dpack02.png;168;33;18;30;C
+dpack02.png;104;67;16;28;C
+dpack02.png;65;73;30;19;C
+dpack02.png;102;99;20;28;C
+dpack02.png;199;99;18;28;C
+dpack02.png;70;162;20;30;C
+dpack02.png;198;163;20;27;C
+dpack02.png;133;193;22;30;C
+dpack02.png;198;195;20;28;C
+dpack02.png;97;205;30;18;C
+dpack02.png;166;226;20;28;C
+dpack02.png;199;227;18;28;C
+furniture.png;119;244;50;73;C
+pack (1).png;279;3;19;29;C
+pack (1).png;181;71;25;21;C
+pack (1).png;291;78;26;50;C
+pack (1).png;262;100;20;28;C
+pack (1).png;129;132;45;27;C
+pack (1).png;257;166;15;26;C
+pack (1).png;212;173;23;19;C
+pack (1).png;52;260;26;28;C
+pack (3).png;68;1;24;30;C
+pack (3).png;132;1;29;31;C
+pack (3).png;98;2;29;28;C
+pack (3).png;444;22;21;20;C
+pack (3).png;66;34;31;29;C
+pack (3).png;1;48;29;31;C
+pack (3).png;34;50;12;25;C
+pack (3).png;68;71;24;50;C
+pack (3).png;101;113;24;31;C
+pack (3).png;181;117;39;23;C
+pack (3).png;227;118;24;19;C
+pack (3).png;39;121;17;17;C
+pack (3).png;256;316;50;39;C
+pack (3).png;149;368;11;25;C
+pack (3).png;333;371;19;34;C
+pack01.png;8;7;17;19;C
+pack01.png;150;52;21;26;C
+pack01.png;4;70;23;20;C
+pack01.png;117;261;37;41;C
+pack01.png;164;261;37;41;C
+pack01.png;130;306;29;44;C
+pack01.png;5;353;64;31;C
+pack01.png;84;353;26;46;C
+pack01.png;118;353;23;31;C
+pack01.png;3;440;60;35;C
+packb.png;325;49;22;30;C
+packb.png;246;146;37;43;C
+packb.png;290;152;25;22;C
+packb.png;322;152;23;20;C
+packb.png;3;197;43;24;C
+packb.png;242;257;28;30;C
+packb.png;274;299;28;19;C
+packb.png;178;321;28;30;C
+packb.png;245;322;20;26;C
+packb.png;70;353;20;30;C
+packb.png;247;353;18;31;C
+packb.png;70;386;20;30;C
+packb.png;161;416;30;31;C
+packb.png;224;448;32;32;C
+packb.png;70;480;20;32;C
+Library.png;133;32;26;32;P
+Library.png;64;34;32;30;P
+Library.png;36;40;25;24;P
+Library.png;164;40;24;24;P
+Library.png;35;65;29;31;P
+Library.png;65;65;28;31;P
+Library.png;164;66;24;30;P
+Library.png;128;71;30;25;P
+Library.png;164;97;24;28;P
+Library.png;36;98;25;27;P
+Library.png;64;99;32;26;P
+Library.png;133;99;25;26;P
+Library.png;100;103;24;25;P
+decorations.png;49;139;14;17;P
+decorations.png;129;230;14;24;P
+dpack02.png;1;67;28;27;P
+dpack02.png;230;197;20;25;P
+pack (3).png;382;27;21;55;P
+pack (3).png;113;34;45;28;P
+pack (3).png;131;65;25;29;P
+pack (3).png;165;73;24;36;P
+pack (3).png;102;78;20;33;P
+pack (3).png;389;104;22;31;P
+pack (3).png;132;115;38;28;P
+pack (3).png;277;305;17;19;P
+pack.png;164;179;25;43;P
+pack.png;195;184;26;39;P
+pack01.png;167;7;17;22;P
+pack03.png;228;24;42;53;P
+pack03.png;278;28;37;49;P
+pack03.png;102;242;20;27;P
+pack03.png;70;244;20;26;P
+pack2 (1).png;208;155;32;53;P
+pack2 (1).png;245;179;25;29;P
+pack2 (1).png;166;213;36;58;P
+pack2 (1).png;208;217;32;54;P
+pack2 (1).png;101;244;22;27;P
+pack2 (1).png;132;244;24;27;P
+pack2.png;152;11;16;20;P
+pack2.png;182;178;20;29;P
+packb.png;287;89;18;20;P
+packb.png;309;257;23;30;P
+packb.png;128;357;16;26;P
+packb.png;134;417;20;31;P
+tilesheet_itchio.png;161;32;30;32;P
+tilesheet_itchio.png;193;39;31;25;P
+tilesheet_itchio.png;224;46;31;19;P
+tilesheet_itchio.png;164;64;25;32;P
+tilesheet_itchio.png;196;69;25;27;P
+tilesheet_itchio.png;226;75;28;19;P
+Library.png;234;10;15;18;D
+Library.png;274;10;28;20;D
+Library.png;391;10;21;17;D
+Library.png;360;13;21;17;D
+Library.png;334;14;17;17;D
+Library.png;301;36;16;24;D
+Library.png;228;58;24;30;D
+Library.png;260;58;24;30;D
+Library.png;292;66;26;30;D
+Library.png;299;119;15;18;D
+Library.png;67;466;26;127;D
+Library.png;99;466;154;127;D
+Library.png;35;488;26;111;D
+Library.png;259;488;154;111;D
+Library.png;541;513;51;91;D
+Library.png;463;516;46;88;D
+ccsample.png;54;36;20;26;D
+ccsample.png;33;82;14;13;D
+ccsample.png;18;85;12;26;D
+ccsample.png;50;105;10;19;D
+ccsample.png;34;113;12;12;D
+ccsample.png;35;132;10;11;D
+ccsample.png;50;139;13;19;D
+decorations.png;119;3;19;27;D
+decorations.png;66;4;12;26;D
+decorations.png;7;6;18;25;D
+decorations.png;83;12;10;18;D
+decorations.png;32;16;16;16;D
+decorations.png;99;18;10;13;D
+decorations.png;99;33;10;14;D
+decorations.png;1;34;14;13;D
+decorations.png;71;38;17;24;D
+decorations.png;117;38;22;22;D
+decorations.png;50;42;13;19;D
+decorations.png;35;43;10;19;D
+decorations.png;18;50;12;12;D
+decorations.png;99;50;9;12;D
+decorations.png;66;65;12;14;D
+decorations.png;99;66;9;12;D
+decorations.png;35;68;10;11;D
+decorations.png;50;68;12;27;D
+decorations.png;38;97;19;14;D
+decorations.png;5;99;22;11;D
+decorations.png;129;100;15;11;D
+decorations.png;113;105;15;20;D
+decorations.png;7;113;17;14;D
+decorations.png;39;115;18;12;D
+decorations.png;70;115;19;12;D
+decorations.png;129;117;13;9;D
+decorations.png;35;135;10;19;D
+decorations.png;118;153;20;17;D
+decorations.png;34;166;27;22;D
+decorations.png;5;198;22;23;D
+decorations.png;37;201;22;18;D
+decorations.png;119;209;19;14;D
+decorations.png;40;230;18;17;D
+decorations.png;7;232;18;16;D
+decorations.png;129;258;14;13;D
+decorations.png;115;259;10;11;D
+decorations.png;40;261;35;24;D
+decorations.png;114;279;28;18;D
+decorations.png;66;290;29;28;D
+decorations.png;34;293;27;25;D
+decorations.png;8;297;18;19;D
+decorations.png;101;310;23;21;D
+dpack02.png;102;37;20;25;D
+dpack02.png;230;101;19;24;D
+dpack02.png;195;136;26;20;D
+dpack02.png;130;162;28;29;D
+dpack02.png;37;164;22;28;D
+dpack02.png;225;167;29;22;D
+dpack02.png;161;170;30;20;D
+dpack02.png;97;225;28;45;D
+dpack02.png;170;257;12;30;D
+dpack02.png;199;259;18;28;D
+dpack02.png;129;261;30;25;D
+dpack02.png;2;262;28;24;D
+furniture.png;161;160;14;16;D
+furniture.png;70;181;20;26;D
+furniture.png;147;189;26;19;D
+furniture.png;146;210;28;30;D
+pack (1).png;150;75;19;17;D
+pack (1).png;68;96;23;32;D
+pack (1).png;40;123;17;19;D
+pack (1).png;64;160;46;48;D
+pack (1).png;277;170;21;22;D
+pack (1).png;304;176;16;32;D
+pack (1).png;211;200;11;22;D
+pack (1).png;194;201;12;22;D
+pack (1).png;227;209;10;14;D
+pack (1).png;1;212;13;10;D
+pack (1).png;18;212;13;11;D
+pack (2).png;193;13;15;19;D
+pack (2).png;4;14;7;18;D
+pack (2).png;65;17;17;31;D
+pack (2).png;434;17;12;13;D
+pack (2).png;422;34;19;13;D
+pack (2).png;112;36;16;28;D
+pack (2).png;146;43;12;20;D
+pack (2).png;48;59;16;21;D
+pack (2).png;1;62;30;34;D
+pack (2).png;65;63;14;17;D
+pack (2).png;81;73;15;37;D
+pack (2).png;97;79;14;32;D
+pack (2).png;289;81;15;15;D
+pack (2).png;214;99;18;28;D
+pack (2).png;247;100;19;27;D
+pack (2).png;306;109;46;35;D
+pack (2).png;49;120;13;22;D
+pack (2).png;435;142;42;50;D
+pack (3).png;275;2;55;60;D
+pack (3).png;451;81;20;16;D
+pack (3).png;231;86;19;19;D
+pack (3).png;7;96;16;15;D
+pack (3).png;3;116;25;26;D
+pack (3).png;157;210;21;16;D
+pack (3).png;404;218;19;34;D
+pack (3).png;440;236;23;19;D
+pack (3).png;486;239;11;12;D
+pack (3).png;342;240;23;24;D
+pack (3).png;473;242;11;9;D
+pack (3).png;13;255;25;15;D
+pack (3).png;139;263;13;21;D
+pack (3).png;159;264;14;12;D
+pack (3).png;60;266;12;21;D
+pack (3).png;78;266;17;16;D
+pack (3).png;319;276;21;37;D
+pack (3).png;195;279;11;13;D
+pack (3).png;129;288;13;18;D
+pack (3).png;112;291;13;11;D
+pack.png;3;168;44;38;D
+pack.png;17;221;30;35;D
+pack.png;148;267;23;17;D
+pack.png;471;306;34;28;D
+pack.png;4;314;25;36;D
+pack.png;99;320;26;30;D
+pack.png;36;321;25;29;D
+pack.png;68;321;26;29;D
+pack.png;322;321;60;78;D
+pack.png;213;346;24;35;D
+pack.png;4;355;24;28;D
+pack.png;4;385;38;31;D
+pack.png;67;402;26;45;D
+pack.png;36;418;25;28;D
+pack.png;3;423;26;39;D
+pack.png;35;449;59;43;D
+pack.png;0;464;16;16;D
+pack.png;19;464;10;16;D
+pack.png;3;488;27;18;D
+pack01.png;22;102;17;22;D
+pack01.png;2;107;12;18;D
+pack01.png;4;164;25;24;D
+pack01.png;67;166;25;23;D
+pack01.png;35;168;25;20;D
+pack01.png;101;168;20;21;D
+pack01.png;69;194;22;28;D
+pack01.png;4;195;25;26;D
+pack01.png;37;196;23;26;D
+pack01.png;165;231;8;20;D
+pack01.png;145;362;29;37;D
+pack01.png;86;406;17;22;D
+pack01.png;68;432;8;16;D
+pack03.png;72;2;32;75;D
+pack03.png;121;2;32;75;D
+pack03.png;164;13;55;64;D
+pack03.png;278;81;34;45;D
+pack03.png;244;87;24;38;D
+pack03.png;150;113;19;30;D
+pack03.png;260;169;24;21;D
+pack03.png;165;192;36;31;D
+pack03.png;248;195;16;28;D
+pack03.png;280;196;18;25;D
+pack03.png;214;197;18;26;D
+pack03.png;244;227;23;25;D
+pack03.png;276;230;25;25;D
+pack03.png;113;273;29;63;D
+pack03.png;147;283;27;35;D
+pack2 (1).png;113;57;30;21;D
+pack2 (1).png;71;70;33;25;D
+pack2 (1).png;424;73;17;39;D
+pack2 (1).png;420;130;54;45;D
+pack2 (1).png;183;138;17;16;D
+pack2 (1).png;69;155;21;21;D
+pack2 (1).png;390;178;24;29;D
+pack2 (1).png;307;182;38;24;D
+pack2 (1).png;357;183;20;21;D
+pack2 (1).png;37;209;22;31;D
+pack2 (1).png;66;218;29;54;D
+pack2 (1).png;243;219;59;68;D
+pack2 (1).png;7;222;18;33;D
+pack2.png;131;6;11;25;D
+pack2.png;104;16;17;16;D
+pack2.png;215;24;18;23;D
+pack2.png;178;25;12;21;D
+pack2.png;147;32;25;31;D
+pack2.png;130;33;6;14;D
+pack2.png;97;35;14;12;D
+pack2.png;243;35;10;11;D
+pack2.png;130;48;13;16;D
+pack2.png;98;50;12;13;D
+pack2.png;194;50;11;12;D
+pack2.png;213;52;22;26;D
+pack2.png;179;53;11;9;D
+pack2.png;50;56;13;21;D
+pack2.png;70;57;20;17;D
+pack2.png;101;64;20;16;D
+pack2.png;145;64;13;16;D
+pack2.png;193;65;15;15;D
+pack2.png;131;66;11;13;D
+pack2.png;178;67;13;11;D
+pack2.png;161;69;15;9;D
+pack2.png;81;81;12;30;D
+pack2.png;52;88;23;19;D
+pack2.png;97;97;13;14;D
+pack2.png;245;121;22;37;D
+pack2.png;242;204;29;35;D
+pack2.png;177;243;30;29;D
+pack2.png;197;282;21;21;D
+pack2.png;84;283;36;35;D
+packb.png;211;16;24;31;D
+packb.png;185;27;15;19;D
+packb.png;224;51;32;27;D
+packb.png;214;146;22;28;D
+packb.png;112;151;47;23;D
+packb.png;52;202;23;17;D
+packb.png;68;229;22;25;D
+packb.png;117;235;22;18;D
+packb.png;87;265;17;18;D
+packb.png;114;269;13;34;D
+packb.png;1;272;14;16;D
+packb.png;51;274;10;13;D
+packb.png;64;274;16;14;D
+packb.png;129;285;15;18;D
+packb.png;6;289;21;14;D
+packb.png;50;289;12;30;D
+packb.png;34;296;13;22;D
+packb.png;83;296;26;19;D
+packb.png;1;306;15;13;D
+packb.png;213;326;22;23;D
+packb.png;102;352;16;30;D
+packb.png;274;353;13;31;D
+packb.png;103;385;17;31;D
+packb.png;3;423;26;20;D
+packb.png;38;426;20;15;D
+packb.png;262;457;21;18;D
+packb.png;199;480;18;30;D
+packb.png;133;481;22;30;D
+packb.png;162;481;14;30;D
+packb.png;225;482;29;29;D
+packb.png;36;486;26;23;D
+packb.png;291;486;26;21;D
+packb.png;3;487;26;21;D
+packb.png;179;490;10;18;D
+tilesheet_itchio.png;100;99;25;29;D
+Library.png;355;327;90;50;T
+decorations.png;1;134;29;23;T
+decorations.png;82;135;29;19;T
+decorations.png;2;165;27;24;T
+decorations.png;80;176;32;48;T
+pack (1).png;34;93;28;18;T
+pack (1).png;150;209;35;46;T
+pack (2).png;161;103;46;39;T
+pack (2).png;114;108;44;34;T
+pack (2).png;67;120;41;38;T
+pack (2).png;1;144;46;48;T
+pack (3).png;278;67;38;25;T
+pack (3).png;244;364;77;52;T
+pack (3).png;94;365;44;19;T
+pack.png;359;211;64;43;T
+pack.png;435;231;42;66;T
+pack.png;353;267;78;51;T
+pack.png;401;467;46;42;T
+pack01.png;48;99;48;44;T
+pack03.png;16;144;48;48;T
+pack03.png;182;262;36;37;T
+pack2 (1).png;308;217;37;35;T
+pack2.png;82;121;44;19;T
+packb.png;131;102;42;34;T
+packb.png;161;147;47;26;T
+packb.png;1;321;30;30;T
+packb.png;145;322;30;28;T
+packb.png;163;450;26;29;T
+tilesheet_itchio.png;194;6;28;24;T
+ccsample.png;49;67;14;28;W
+ccsample.png;7;120;18;18;W
+decorations.png;49;3;14;28;W
+decorations.png;6;72;18;18;W
+decorations.png;118;74;20;15;W
+decorations.png;98;81;12;14;W
+decorations.png;65;86;30;21;W
+decorations.png;97;98;14;12;W
+decorations.png;65;162;14;28;W
+decorations.png;117;180;21;27;W
+decorations.png;71;228;48;26;W
+decorations.png;4;259;24;27;W
+decorations.png;81;261;30;23;W
+dpack02.png;228;3;24;27;W
+dpack02.png;134;5;19;23;W
+dpack02.png;66;39;28;22;W
+dpack02.png;98;166;28;23;W
+dpack02.png;136;225;16;31;W
+dpack02.png;233;225;13;30;W
+furniture.png;134;85;36;23;W
+furniture.png;51;215;41;22;W
+furniture.png;87;246;19;35;W
+pack (1).png;212;9;25;39;W
+pack (1).png;75;59;26;26;W
+pack (1).png;107;59;26;26;W
+pack (1).png;69;130;23;29;W
+pack (1).png;98;130;27;29;W
+pack (1).png;290;145;11;14;W
+pack (1).png;240;170;15;22;W
+pack (1).png;240;203;16;21;W
+pack (1).png;260;208;24;32;W
+pack (2).png;338;22;27;25;W
+pack (2).png;388;34;24;28;W
+pack (2).png;353;52;31;27;W
+pack (2).png;418;57;12;22;W
+pack (2).png;388;86;24;25;W
+pack (2).png;52;89;23;19;W
+pack (2).png;196;152;24;17;W
+pack (3).png;275;98;36;45;W
+pack (3).png;185;188;23;25;W
+pack (3).png;112;204;36;45;W
+pack (3).png;44;221;14;35;W
+pack (3).png;314;329;30;29;W
+pack.png;271;172;38;43;W
+pack.png;227;221;26;49;W
+pack.png;265;224;39;43;W
+pack.png;182;235;35;49;W
+pack.png;247;282;50;50;W
+pack.png;197;289;38;46;W
+pack.png;161;293;30;40;W
+pack.png;181;343;23;38;W
+pack.png;38;359;33;19;W
+pack.png;114;359;44;37;W
+pack.png;243;369;27;30;W
+pack.png;416;401;32;46;W
+pack.png;482;419;28;8;W
+pack01.png;6;34;21;28;W
+pack01.png;144;144;32;64;W
+pack01.png;39;391;33;38;W
+pack03.png;258;129;28;31;W
+pack03.png;70;274;35;27;W
+pack2 (1).png;49;0;30;32;W
+pack2 (1).png;82;0;27;32;W
+pack2 (1).png;7;1;33;31;W
+pack2 (1).png;342;82;35;26;W
+pack2 (1).png;134;98;20;29;W
+pack2 (1).png;167;98;20;29;W
+pack2 (1).png;39;103;22;22;W
+pack2 (1).png;101;130;38;29;W
+pack2 (1).png;387;132;27;42;W
+pack2 (1).png;272;171;32;34;W
+pack2 (1).png;385;209;31;31;W
+pack2.png;194;27;12;19;W
+pack2.png;13;29;22;22;W
+pack2.png;114;44;13;18;W
+pack2.png;16;64;32;48;W
+pack2.png;225;88;14;36;W
+pack2.png;98;193;29;31;W
+pack2.png;53;230;23;22;W
+packb.png;177;51;15;28;W
+packb.png;293;52;23;24;W
+packb.png;213;116;24;25;W
+packb.png;179;118;24;22;W
+packb.png;35;133;41;23;W
+packb.png;39;164;19;26;W
+packb.png;245;222;23;34;W
+packb.png;277;222;23;34;W
+packb.png;306;231;28;20;W
+packb.png;151;259;18;27;W
+packb.png;20;265;24;18;W
+packb.png;146;289;29;31;W
+packb.png;178;290;30;28;W
+packb.png;66;291;13;28;W
+packb.png;306;295;26;21;W
+packb.png;116;307;23;45;W
+packb.png;38;321;67;31;W
+packb.png;211;395;26;16;W
+packb.png;226;417;28;14;W
+packb.png;226;434;28;13;W
+packb.png;8;448;16;31;W

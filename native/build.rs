@@ -27,6 +27,15 @@ fn main() {
     for d in casa_build::generate(&mapas, &out) {
         println!("cargo:rerun-if-changed={}", d.display());
     }
+    // Os móveis do editor: coordenadas em moveis.txt, folhas em pixelartpack.
+    let folhas = mapas
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("../pixelartpack"));
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("moveis.rs");
+    for d in casa_build::generate_pieces(std::path::Path::new("moveis.txt"), &folhas, &out) {
+        println!("cargo:rerun-if-changed={}", d.display());
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         embed_resource::compile("app.rc", embed_resource::NONE);
     }

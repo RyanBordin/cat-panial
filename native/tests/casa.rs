@@ -270,7 +270,7 @@ fn mapa_ao_vivo() {
     )
     .unwrap();
     assert!(h.reload_if_changed());
-    assert!(h.room.objs.iter().any(|o| o.data.name == "vaso"));
+    assert!(h.room.objs.iter().any(|o| o.name == "vaso"));
     let _ = std::fs::remove_dir_all(&tmp);
 }
 

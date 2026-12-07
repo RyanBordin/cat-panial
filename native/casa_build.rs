@@ -494,3 +494,85 @@ pub fn generate(dir: &Path, out: &Path) -> Vec<PathBuf> {
     std::fs::write(out, s).unwrap();
     deps
 }
+
+/// Os móveis do editor do quarto: cada linha de `moveis.txt` é um recorte de
+/// uma folha da pasta pixelartpack. Gera `moveis.rs` com a lista e um
+/// arquivo com os pixels (paleta única, RLE como nos mapas).
+pub fn generate_pieces(list: &Path, sheets: &Path, out: &Path) -> Vec<PathBuf> {
+    let mut deps = vec![list.to_path_buf()];
+    let mut images = Images(HashMap::new());
+    let text = std::fs::read_to_string(list).unwrap_or_default();
+    let mut pal: Vec<u32> = vec![0];
+    let mut index: HashMap<u32, u16> = HashMap::new();
+    let mut px: Vec<u8> = Vec::new();
+    let mut code = String::from(
+        "// Gerado pelo build.rs a partir de moveis.txt e pixelartpack. Não editar.\n",
+    );
+    let mut items = String::new();
+    let mut missing = 0;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let f: Vec<&str> = line.split(';').collect();
+        if f.len() < 6 {
+            continue;
+        }
+        let num = |i: usize| f[i].trim().parse::<u32>().unwrap_or(0);
+        let pc = Piece {
+            img: sheets.join(f[0]),
+            x: num(1),
+            y: num(2),
+            w: num(3),
+            h: num(4),
+        };
+        let Some(img) = images.get(&pc.img, &mut deps) else {
+            missing += 1;
+            continue;
+        };
+        let (w, h) = (pc.w as i32, pc.h as i32);
+        let mut layer: Layer = vec![None; (w * h) as usize];
+        blit(&mut layer, w, h, img, &pc, 0, 0, w, h);
+        let idx: Vec<u16> = layer
+            .iter()
+            .map(|p| match p {
+                None => 0,
+                Some(c) => *index.entry(*c).or_insert_with(|| {
+                    pal.push(*c);
+                    (pal.len() - 1).min(u16::MAX as usize) as u16
+                }),
+            })
+            .collect();
+        let data = rle(&idx);
+        let stem = f[0].trim_end_matches(".png");
+        let _ = writeln!(
+            items,
+            "PieceData {{ key: {:?}, cat: b'{}', w: {w}, h: {h}, start: {}, len: {} }},",
+            format!("{stem}:{}:{}", pc.x, pc.y),
+            f[5].trim().chars().next().unwrap_or('D'),
+            px.len(),
+            data.len()
+        );
+        px.extend_from_slice(&data);
+    }
+    if missing > 0 {
+        println!("cargo:warning=móveis: {missing} recortes sem a folha (pasta pixelartpack)");
+    }
+    let dir = out.parent().unwrap();
+    let pal_bytes: Vec<u8> = pal
+        .iter()
+        .flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8])
+        .collect();
+    std::fs::write(dir.join("moveis_pal.bin"), pal_bytes).unwrap();
+    std::fs::write(dir.join("moveis_px.bin"), &px).unwrap();
+    code.push_str(
+        "pub static PIECE_PAL: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/moveis_pal.bin\"));\n\
+         pub static PIECE_PX: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/moveis_px.bin\"));\n\
+         pub static PIECES: &[PieceData] = &[\n",
+    );
+    code.push_str(&items);
+    code.push_str("];\n");
+    std::fs::write(out, code).unwrap();
+    deps
+}

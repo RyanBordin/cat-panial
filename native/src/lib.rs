@@ -7,11 +7,13 @@ pub mod ball;
 pub mod brain;
 pub mod casa;
 pub mod config;
+pub mod fonte;
 pub mod frames;
 pub mod layout;
 pub mod mind;
 pub mod pack;
 pub mod rng;
+pub mod ui;
 pub mod world;
 
 #[cfg(windows)]

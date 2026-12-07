@@ -108,6 +108,9 @@ enum Ev {
     CasaClose,
     /// Botão "Controlar o gato" da casinha.
     CasaControl,
+    /// Rodinha do mouse e letras digitadas na casinha (menus).
+    CasaWheel(i32),
+    CasaChar(char),
 }
 
 thread_local! {
@@ -290,6 +293,19 @@ struct App {
     /// Tirando o gato da casinha com o mouse.
     carry: bool,
     casa_fb: Vec<u32>,
+    /// Menus e editor do quarto, desenhados por cima da casinha.
+    ui: crate::ui::Ui,
+    ui_fb: Vec<u32>,
+    /// Teclas dos menus no quadro anterior, rodinha, letras e o mouse.
+    ui_keys: [bool; 12],
+    ui_wheel: i32,
+    ui_chars: Vec<char>,
+    ui_click: bool,
+    ui_release: bool,
+    ui_rclick: bool,
+    ui_held: bool,
+    /// "Abrir com o Windows" (ler o registro a cada quadro é caro).
+    autostart_on: bool,
     /// O último desenho mostrado (posição, quadro, lado), para não repintar à toa.
     casa_last: Option<(i32, i32, &'static str, i32, bool, u32)>,
     /// Controle de videogame e as teclas do quadro anterior (para pegar só
@@ -371,6 +387,15 @@ fn sprite_window(hinst: HINSTANCE, w_: i32, h_: i32) -> HWND {
             null(),
         )
     }
+}
+
+/// Onde fica a arrumação do quarto (feita no editor).
+fn room_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|a| {
+        PathBuf::from(a)
+            .join("Prismo")
+            .join(format!("quarto-{name}.txt"))
+    })
 }
 
 fn config_path() -> Option<PathBuf> {
@@ -474,6 +499,16 @@ impl App {
             home: false,
             carry: false,
             casa_fb: Vec::new(),
+            ui: crate::ui::Ui::new(),
+            ui_fb: Vec::new(),
+            ui_keys: [true; 12],
+            ui_wheel: 0,
+            ui_chars: Vec::new(),
+            ui_click: false,
+            ui_release: false,
+            ui_rclick: false,
+            ui_held: false,
+            autostart_on: autostart_enabled(),
             casa_last: None,
             pad: pad::Pad::new(),
             keys_prev: [false; 4],
@@ -1186,6 +1221,7 @@ impl App {
                 self.draw_house_now();
             }
         }
+        self.tick_ui();
         if self.home {
             // O gato está na casinha: ele vive lá, e a janelinha do PC some.
             let inp = self.player_input();
@@ -1194,7 +1230,11 @@ impl App {
             self.place_ball();
             self.place_shelves();
             let manual = self.house.as_ref().map_or(false, |h| h.manual);
-            self.calm = !walking && !manual && self.ball.is_none() && self.shelf_drag.is_none();
+            self.calm = !walking
+                && !manual
+                && !self.ui.active()
+                && self.ball.is_none()
+                && self.shelf_drag.is_none();
             return;
         }
         self.draw_house();
@@ -1222,6 +1262,7 @@ impl App {
             && self.cat.hold.is_none()
             && !near
             && !self.cat.st.busy()
+            && !self.ui.active()
             && now - self.last_move > CALM_AFTER;
     }
 
@@ -1391,6 +1432,28 @@ impl App {
                     self.ball_into_house();
                 }
             }
+            // Com um menu aberto, o mouse da casinha é dos menus.
+            Ev::CasaDown(..) if self.ui.active() => {
+                self.ui_click = true;
+                self.ui_held = true;
+                unsafe { SetCapture(self.casa_hwnd) };
+            }
+            Ev::Up(h) if h == self.casa_hwnd && !h.is_null() && self.ui.active() => {
+                if self.ui_held {
+                    self.ui_held = false;
+                    self.ui_release = true;
+                    unsafe { ReleaseCapture() };
+                }
+            }
+            Ev::Menu(h) if h == self.casa_hwnd && !h.is_null() && self.ui.active() => {
+                self.ui_rclick = true;
+            }
+            Ev::CasaWheel(d) => self.ui_wheel += d,
+            Ev::CasaChar(c) => {
+                if self.ui.active() && !c.is_control() {
+                    self.ui_chars.push(c);
+                }
+            }
             Ev::CasaDown(x, y) => self.house_down(x, y),
             Ev::Up(h) if h == self.casa_hwnd && !h.is_null() => {
                 if self.carry {
@@ -1451,9 +1514,17 @@ impl App {
         if !crate::casa::available() {
             return;
         }
-        let Some(h) = crate::casa::House::new() else {
+        let Some(mut h) = crate::casa::House::new() else {
             return;
         };
+        // A arrumação salva do quarto (editor).
+        if let Some(text) =
+            room_path(h.room.data.name).and_then(|p| std::fs::read_to_string(p).ok())
+        {
+            if let Some(l) = crate::casa::Layout::from_text(&text, h.room.data) {
+                h.set_layout(&l);
+            }
+        }
         self.casa_hwnd = casinha::create(
             self.hinst,
             self.tray_icon,
@@ -1470,7 +1541,11 @@ impl App {
         // com o computador (--pc), ele vai direto para a tela.
         if !std::env::args().any(|a| a == "--pc") {
             self.home = true;
+            self.ui.open(crate::ui::Screen::Main);
             self.open_house();
+            if self.config.house_full {
+                casinha::set_full(self.casa_hwnd, true);
+            }
         }
     }
 
@@ -1516,6 +1591,8 @@ impl App {
         h.mouse = mouse;
         h.energy = self.cat.energy;
         h.quiet = self.world.aware.quiet;
+        // Menu do Esc e editor: o quarto fica parado.
+        let elapsed = if self.ui.paused() { 0.0 } else { elapsed };
         h.step(elapsed, inp);
         // Bolinha rolando ou o gato brincando também pedem o ritmo rápido.
         let walking = h.cat.walking()
@@ -1549,7 +1626,7 @@ impl App {
             || h.ball.as_ref().map_or(false, |b| {
                 b.carried || b.speed() > 0.0 || b.z > 0.0 || b.vz != 0.0
             });
-        if self.casa_last == Some(key) && !fx {
+        if self.casa_last == Some(key) && !fx && !self.ui.active() {
             return;
         }
         self.casa_last = Some(key);
@@ -1571,14 +1648,191 @@ impl App {
         if self.home {
             crate::casa::render(&h.room, Some(&h.cat), &look, &mut self.casa_fb);
             crate::casa::render_fx(h, &mut self.casa_fb);
-            crate::casa::render_hud(&h.hud, w_, h_, &mut self.casa_fb);
-            let b = crate::casa::cat_box(&h.cat, &look);
-            casinha::show(self.casa_hwnd, &self.casa_fb, w_, h_, Some(b));
+            if !self.ui.active() {
+                crate::casa::render_hud(&h.hud, w_, h_, &mut self.casa_fb);
+            }
         } else {
             // Casinha vazia: o fundo e os móveis, sem o gato.
             crate::casa::render(&h.room, None, &look, &mut self.casa_fb);
             crate::casa::render_ball(h, &mut self.casa_fb);
+        }
+        if self.ui.active() {
+            let (cw, ch) = self.ui.canvas_size(w_, h_);
+            self.ui_fb.clear();
+            self.ui_fb.resize((cw * ch) as usize, 0);
+            let s = self.ui_settings();
+            let mut c = crate::ui::Canvas {
+                px: &mut self.ui_fb,
+                w: cw,
+                h: ch,
+            };
+            self.ui.draw(&mut c, &self.casa_fb, h, &s, &look);
+            casinha::show(self.casa_hwnd, &self.ui_fb, cw, ch, None);
+        } else if self.home {
+            let b = crate::casa::cat_box(&h.cat, &look);
+            casinha::show(self.casa_hwnd, &self.casa_fb, w_, h_, Some(b));
+        } else {
             casinha::show(self.casa_hwnd, &self.casa_fb, w_, h_, None);
+        }
+    }
+
+    // --- Menus ---------------------------------------------------------------
+
+    fn ui_settings(&self) -> crate::ui::Settings {
+        let c = &self.config;
+        crate::ui::Settings {
+            color: COLORS.iter().position(|k| k.0 == c.color).unwrap_or(0),
+            skin: SKINS.iter().position(|k| k.0 == c.skin).unwrap_or(0),
+            size: SIZES.iter().position(|k| k.0 == c.scale).unwrap_or(1),
+            energy: if c.energy_auto { 0 } else { c.energy },
+            climb: c.climb,
+            hide_fs: c.hide_fullscreen,
+            autostart: self.autostart_on,
+            house_full: c.house_full,
+            name: c.name.clone(),
+        }
+    }
+
+    /// Lê teclado e mouse para os menus, anda os menus e aplica o que mudou.
+    /// Sem menu aberto, Esc (com a casinha na frente) abre o da pausa.
+    fn tick_ui(&mut self) {
+        let focused = !self.casa_hwnd.is_null()
+            && self.casa_visible()
+            && unsafe { GetForegroundWindow() } == self.casa_hwnd;
+        let down = |vk: i32| (unsafe { GetAsyncKeyState(vk) } as u16) & 0x8000 != 0;
+        // Cima, baixo, esquerda, direita, Enter, Esc, Delete, R, Z, S,
+        // Backspace (e as letras WASD contam como setas).
+        let now = [
+            down(0x26) || down(0x57),
+            down(0x28) || down(0x53),
+            down(0x25) || down(0x41),
+            down(0x27) || down(0x44),
+            down(0x0D),
+            down(0x1B),
+            down(0x2E),
+            down(0x52),
+            down(0x5A),
+            down(0x53),
+            down(0x08),
+            false,
+        ];
+        let prev = self.ui_keys;
+        self.ui_keys = now;
+        let hit = |i: usize| focused && now[i] && !prev[i];
+        let wheel = std::mem::take(&mut self.ui_wheel);
+        let chars = std::mem::take(&mut self.ui_chars);
+        let (click, release, rclick) = (
+            std::mem::take(&mut self.ui_click),
+            std::mem::take(&mut self.ui_release),
+            std::mem::take(&mut self.ui_rclick),
+        );
+        if !self.ui.active() {
+            if hit(5) && self.house.is_some() {
+                self.ui.open(crate::ui::Screen::Pause);
+                self.ui_keys = [true; 12];
+                self.casa_last = None;
+                self.draw_house_now();
+            }
+            return;
+        }
+        if self.house.is_none() || !self.casa_visible() {
+            return;
+        }
+        let ctrl = down(0x11);
+        let typing_keys = !ctrl;
+        // Onde está o mouse na tela dos menus.
+        let c = cursor_pos();
+        let mut pt = POINT { x: c.0, y: c.1 };
+        unsafe { windows_sys::Win32::Graphics::Gdi::ScreenToClient(self.casa_hwnd, &mut pt) };
+        let (cw, ch) = casinha::client(self.casa_hwnd);
+        let (mx, my) = casinha::to_map(self.casa_hwnd, pt.x, pt.y);
+        let inp = crate::ui::UiInput {
+            mx,
+            my,
+            mouse_in: pt.x >= 0 && pt.y >= 0 && pt.x < cw && pt.y < ch,
+            click,
+            release,
+            held: self.ui_held,
+            rclick,
+            wheel,
+            up: hit(0) && typing_keys,
+            down: hit(1) && typing_keys,
+            left: hit(2) && typing_keys,
+            right: hit(3) && typing_keys,
+            enter: hit(4),
+            back: hit(5),
+            del: hit(6),
+            rotate: hit(7) && !ctrl,
+            undo: hit(8) && ctrl,
+            save: hit(9) && ctrl,
+            backspace: hit(10),
+            chars,
+        };
+        let before = self.ui_settings();
+        let mut s = before.clone();
+        let Some(h) = self.house.as_mut() else { return };
+        let acts = self.ui.step(&inp, &mut s, h);
+        if s != before {
+            self.apply_settings(&before, &s);
+        }
+        for a in acts {
+            match a {
+                crate::ui::Action::Resume => {
+                    self.ui_keys = [true; 12];
+                    self.keys_prev = [true; 4];
+                }
+                crate::ui::Action::Quit => self.quit = true,
+                crate::ui::Action::Ball => self.menu_command(ID_CASA_BALL),
+                crate::ui::Action::SaveRoom(text) => {
+                    let name = self
+                        .house
+                        .as_ref()
+                        .map(|h| h.room.data.name)
+                        .unwrap_or("sala");
+                    if let Some(p) = room_path(name) {
+                        if let Some(d) = p.parent() {
+                            let _ = std::fs::create_dir_all(d);
+                        }
+                        let _ = std::fs::write(p, text);
+                    }
+                }
+            }
+        }
+        self.casa_last = None;
+        self.draw_house_now();
+    }
+
+    fn apply_settings(&mut self, a: &crate::ui::Settings, b: &crate::ui::Settings) {
+        if a.color != b.color {
+            self.menu_command(ID_COLOR + b.color as u32);
+        }
+        if a.skin != b.skin {
+            self.menu_command(ID_SKIN + b.skin as u32);
+        }
+        if a.size != b.size {
+            self.menu_command(ID_SIZE + b.size as u32);
+        }
+        if a.energy != b.energy {
+            self.menu_command(ID_ENERGY + b.energy as u32);
+        }
+        if a.climb != b.climb {
+            self.menu_command(ID_CLIMB);
+        }
+        if a.hide_fs != b.hide_fs {
+            self.menu_command(ID_HIDE_FS);
+        }
+        if a.autostart != b.autostart {
+            set_autostart(b.autostart);
+            self.autostart_on = autostart_enabled();
+        }
+        if a.house_full != b.house_full {
+            self.config.house_full = b.house_full;
+            casinha::set_full(self.casa_hwnd, b.house_full);
+            self.save();
+        }
+        if a.name != b.name {
+            self.config.name = crate::config::clean_name(&b.name);
+            self.save();
         }
     }
 
@@ -1713,7 +1967,7 @@ impl App {
         let mut inp = crate::casa::Input::default();
         let focused =
             !self.casa_hwnd.is_null() && unsafe { GetForegroundWindow() } == self.casa_hwnd;
-        if !focused || !self.home {
+        if !focused || !self.home || self.ui.active() {
             self.keys_prev = [true; 4];
             return inp;
         }
@@ -1728,7 +1982,9 @@ impl App {
         self.keys_prev = now;
         let manual = self.house.as_ref().map_or(false, |h| h.manual);
         let p = self.pad.read();
-        if toggle || p.toggle || (stop && manual) {
+        // Esc abre o menu da pausa (em tick_ui).
+        let _ = stop;
+        if toggle || p.toggle {
             self.toggle_control();
             return inp;
         }
@@ -2127,7 +2383,10 @@ impl App {
                 self.config.hide_fullscreen = !self.config.hide_fullscreen;
                 self.save();
             }
-            ID_AUTOSTART => set_autostart(!autostart_enabled()),
+            ID_AUTOSTART => {
+                set_autostart(!autostart_enabled());
+                self.autostart_on = autostart_enabled();
+            }
             ID_SHELF_ADD => self.add_shelf(),
             ID_SHELF_DEL => {
                 if let Some(id) = self.menu_shelf {
