@@ -262,7 +262,8 @@ fn filme_monstros() {
         assert!(h.go_to("floresta", "de_jardim"));
         h.mobs.clear();
         // Um lugar aberto mais pra dentro.
-        let c = h.room.nearest_free(h.cat.x + 120.0, h.cat.y - 40.0).unwrap();
+        let (w, hh) = (h.room.data.w as f64, h.room.data.h as f64);
+        let c = h.room.nearest_free(w * 0.42, hh * 0.62).unwrap();
         let (cx, cy) = Room::center(c);
         h.put_cat(cx, cy);
         let kinds = Kind::da_regiao(reg).unwrap();

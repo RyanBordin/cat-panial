@@ -295,10 +295,19 @@ vegetação (geradores em `tools/mundo` e `tools/rivera`).
   guardar conquistas secretas.
 - **Jardim cercado:** flores, laguinho, horta e o portão para a floresta.
 - **Floresta:** árvores, pedras, barrancos e os primeiros **monstros**
-  (gosma, goblin, esqueleto, zumbi, ogro e encapuzado), cada um com o seu
+  (gosma, cogumelo-bufão, javali-espinho e gralha), cada um com o seu
   jeito de atacar. Cada golpe tira um pedaço das setas de vida; sem vidas, o
   gato desmaia e acorda em casa. A floresta tem bifurcações: uma leva a
   Rivera e as outras (praia, pântano, deserto) ainda estão fechadas.
+- **Monstros:** desenhados por nós no estilo do gato (tools/monstros), 37
+  quadros cada, quatro por região. Praia: caranguejo (o casco segura o golpe
+  de frente), eremita, água-viva (dá choque em quem bate) e gaivota. Pântano:
+  sapo (a língua puxa), afogado (sai da lama e agarra), fogo-fátuo (explode)
+  e sanguessuga (gruda; rolar solta). Deserto: escorpião (veneno), cobra
+  (anda enterrada), besouro com a bola e múmia (levanta uma vez). Caverna:
+  morcego, esqueleto (monta de volta se não bater nos ossos), aranha (teia
+  prende) e golem de cristal (brilha no escuro). Mapa de região sem pontos
+  `m_<nome>` ganha os da região espalhados.
 - **Rivera:** uma cidade de encosta cortada por um rio, com 5 níveis de altura.
   A Baixada pobre fica na beira do rio, a Praça Grande (chafariz, feira e
   comércios em volta) fica no meio, o Alto dos Lírios rico e as Oficinas ficam
