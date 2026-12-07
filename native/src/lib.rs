@@ -11,6 +11,7 @@ pub mod fonte;
 pub mod frames;
 pub mod layout;
 pub mod mind;
+pub mod monstros;
 pub mod pack;
 pub mod rng;
 pub mod ui;

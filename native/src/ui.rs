@@ -769,6 +769,19 @@ pub fn draw_hint(c: &mut Canvas, name: &str, manual: bool, hover: bool) {
     c.text_shadow(bx + 38, by + 17, b, DIM, 1);
 }
 
+/// Aviso no meio da tela, em cima (caminho fechado, desmaiou...), que
+/// some aos poucos (`a` de 0 a 1).
+pub fn draw_notice(c: &mut Canvas, text: &str, a: f64) {
+    let s = 1;
+    let w = text_w(text, s) + 16;
+    let x = (c.w - w) / 2;
+    let y = 50;
+    c.fill(x, y, w, 20, PANEL, 0.8 * a);
+    if a > 0.5 {
+        c.text_shadow(x + 8, y + 4, text, INK, s);
+    }
+}
+
 // --- O editor do quarto --------------------------------------------------
 
 /// Um móvel na mão (seguindo o mouse).

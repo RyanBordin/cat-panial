@@ -36,6 +36,11 @@ fn main() {
     for d in casa_build::generate_pieces(std::path::Path::new("moveis.txt"), &folhas, &out) {
         println!("cargo:rerun-if-changed={}", d.display());
     }
+    // Os monstros da floresta (pacote comprado, também em pixelartpack).
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("monstros.rs");
+    for d in casa_build::generate_mobs(&folhas.join("Monsters").join("Monsters"), &out) {
+        println!("cargo:rerun-if-changed={}", d.display());
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         embed_resource::compile("app.rc", embed_resource::NONE);
     }

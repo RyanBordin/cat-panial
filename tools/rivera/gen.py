@@ -100,6 +100,10 @@ for name, (c, r) in {'tl': (12, 2), 'ta': (11, 5), 'tv': (11, 6)}.items():
     ex_put(f'{name}_u', outlined(base, True, True), solid=True)
 # Arbustos/floreiras como bloco sólido (cerca do parque).
 ex_put('arbusto_solido', Image.alpha_composite(Image.new('RGBA', (T, T), GRASS), tile(16, 12)), solid=True)
+# Meio do arco aberto da muralha, sem ser sólido: o portão que leva à
+# floresta (tools/mundo).
+ex_put('arco_meio1', tile(3, 32))
+ex_put('arco_meio2', tile(3, 33))
 
 def exg(name):
     return EX_FIRST + EX[name]
@@ -367,7 +371,7 @@ gates = [MW//2 - 1]
 for gx in gates:
     for i in range(3):
         for j in range(3):
-            build[1+j][gx-1+i] = sc(6+i, 31+j)
+            build[1+j][gx-1+i] = sc(2+i, 31+j)
 for tx in range(4, MW-3, 12):
     if any(abs(tx - g) < 4 for g in gates):
         continue
@@ -685,6 +689,14 @@ def inside_building(x, yb, w):
     return any(build[ty][tx] for tx in range(tx0, tx1 + 1))
 things = [t for t in things if not inside_building(t[2], t[3], obj_wh(t[1])[0])]
 
+# O portão aberto: o meio do arco (blocos extras, não sólidos), a porta para
+# a floresta e onde o gato chega vindo de lá.
+for gx in gates:
+    build[2][gx] = exg('arco_meio1')
+    build[3][gx] = exg('arco_meio2')
+    points.append(('portao', gx*T + T//2, 4*T + 26))
+DOORS = [('floresta', 'de_rivera', gates[0]*T + 4, 2*T + 4, T - 8, 14)]
+
 # --- Escrever o TMX ------------------------------------------------------
 def csv(grid):
     return ',\n'.join(','.join(str(v) for v in row) for row in grid)
@@ -727,6 +739,8 @@ def write_tmx():
     pts = [' <objectgroup id="7" name="gato">']
     for n, x, y in points:
         pts.append(f'  <object id="{nid()}" name="{n}" type="ponto" x="{x}" y="{y}">\n   <point/>\n  </object>')
+    for dest, arr, x, y, w, h in DOORS:
+        pts.append(f'  <object id="{nid()}" name="{dest}" type="porta" x="{x}" y="{y}" width="{w}" height="{h}">\n   <properties>\n    <property name="chegada" value="{arr}"/>\n   </properties>\n  </object>')
     pts.append(' </objectgroup>')
     s.append('\n'.join(pts))
     s.append('</map>')
