@@ -15,7 +15,24 @@ fn at_tall_thing() -> Option<House> {
     assert!(h.go_to("floresta", "de_jardim"));
     h.mobs.clear();
     let (cx, cy) = (h.cat.x, h.cat.y);
+    // Árvores primeiro (as desenhadas no chão e as que são objetos).
     let mut talls: Vec<(i32, i32, i32, i32)> = h
+        .room
+        .data
+        .highs
+        .iter()
+        .filter(|r| r.3 >= CLIMB_MIN)
+        .map(|&(x, y, w, hh)| (x + w / 3, y + hh - 6, x + w - w / 3, y + hh))
+        .collect();
+    let mut objs: Vec<(i32, i32, i32, i32)> = h
+        .room
+        .objs
+        .iter()
+        .filter(|o| !o.flat && o.h >= CLIMB_MIN)
+        .filter(|o| o.name.contains("arvore") || o.name.contains("betula"))
+        .filter_map(|o| o.foot)
+        .collect();
+    let mut others: Vec<(i32, i32, i32, i32)> = h
         .room
         .objs
         .iter()
@@ -27,6 +44,18 @@ fn at_tall_thing() -> Option<House> {
         let db = ((b.0 + b.2) as f64 / 2.0 - cx).hypot(b.3 as f64 - cy);
         da.total_cmp(&db)
     });
+    objs.sort_by(|a, b| {
+        let da = ((a.0 + a.2) as f64 / 2.0 - cx).hypot(a.3 as f64 - cy);
+        let db = ((b.0 + b.2) as f64 / 2.0 - cx).hypot(b.3 as f64 - cy);
+        da.total_cmp(&db)
+    });
+    others.sort_by(|a, b| {
+        let da = ((a.0 + a.2) as f64 / 2.0 - cx).hypot(a.3 as f64 - cy);
+        let db = ((b.0 + b.2) as f64 / 2.0 - cx).hypot(b.3 as f64 - cy);
+        da.total_cmp(&db)
+    });
+    talls.extend(objs);
+    talls.extend(others);
     for (x0, _, x1, y1) in talls {
         let want = ((x0 + x1) as f64 / 2.0, y1 as f64 + 5.0);
         let Some(cell) = h.room.nearest_free(want.0, want.1) else {
@@ -36,7 +65,9 @@ fn at_tall_thing() -> Option<House> {
         if (spot.0 - want.0).hypot(spot.1 - want.1) > 6.0 {
             continue;
         }
-        if h.room.path(h.cat.x, h.cat.y, cell).is_none() {
+        if h.room.path(h.cat.x, h.cat.y, cell).is_none()
+            || h.room.high_near(spot.0, spot.1).is_none()
+        {
             continue;
         }
         h.put_cat(spot.0, spot.1);
