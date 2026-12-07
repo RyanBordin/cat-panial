@@ -41,7 +41,11 @@ fn sprite_pixels() -> &'static Vec<Vec<u32>> {
         MOB_SPRITES
             .iter()
             .map(|s| {
-                crate::casa::unpack(&MOB_PX[s.start..s.start + s.len], &pal, (s.w * s.h) as usize)
+                crate::casa::unpack(
+                    &MOB_PX[s.start..s.start + s.len],
+                    &pal,
+                    (s.w * s.h) as usize,
+                )
             })
             .collect()
     })
@@ -185,6 +189,8 @@ pub struct Mob {
     pub struck: bool,
     /// Bateu de frente em algo no bote (o ogro fica tonto).
     bumped: bool,
+    /// O último golpe de espada que pegou nele (um por golpe).
+    pub last_swing: u32,
 }
 
 /// Longe de casa assim, desiste e volta.
@@ -214,12 +220,18 @@ impl Mob {
             awake: kind != Kind::Ogro,
             struck: false,
             bumped: false,
+            last_swing: 0,
         }
     }
 
     /// Quanto tira do gato (meias setas).
     pub fn damage(&self) -> u8 {
         self.kind.stats().damage
+    }
+
+    /// Pesado (o ogro): quase não é empurrado.
+    pub fn heavy(&self) -> bool {
+        self.kind.stats().heavy
     }
 
     pub fn alive(&self) -> bool {
@@ -396,7 +408,9 @@ impl Mob {
                 // Pula para o gato (meio torto, gosma não mira bem), ou à
                 // toa perto de casa.
                 let (tx, ty, speed): (f64, f64, f64) = match cat {
-                    Some((cx, cy)) => (cx + rnd_range(-14.0, 14.0), cy + rnd_range(-8.0, 8.0), 82.0),
+                    Some((cx, cy)) => {
+                        (cx + rnd_range(-14.0, 14.0), cy + rnd_range(-8.0, 8.0), 82.0)
+                    }
                     None => {
                         let (hx, hy) = self.home;
                         let a = rnd() * PI * 2.0;
@@ -818,19 +832,8 @@ fn mix(a: u32, b: u32, t: f64) -> u32 {
 }
 
 const GOSMA_IDLE: [&str; 6] = [
-    "..####..",
-    ".#hh###.",
-    "#h######",
-    "##o##o##",
-    "########",
-    ".######.",
+    "..####..", ".#hh###.", "#h######", "##o##o##", "########", ".######.",
 ];
 const GOSMA_HOP: [&str; 7] = [
-    "..##..",
-    ".#h##.",
-    "#h####",
-    "#o##o#",
-    "######",
-    ".####.",
-    "..##..",
+    "..##..", ".#h##.", "#h####", "#o##o#", "######", ".####.", "..##..",
 ];

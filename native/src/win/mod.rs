@@ -69,7 +69,7 @@ const ID_CASA: u32 = 5;
 const ID_HOME: u32 = 6;
 const ID_CASA_BALL: u32 = 7;
 /// Pixels do mapa por pixel da skin simples na casinha.
-const HOUSE_SIMPLE_SCALE: i32 = 2;
+const HOUSE_SIMPLE_SCALE: i32 = crate::casa::HOUSE_SCALE;
 const ID_ENERGY: u32 = 10; // + 0 (Automático) ou 1..5
 const ID_LOCK: u32 = 20;
 const ID_COLOR: u32 = 30; // + índice

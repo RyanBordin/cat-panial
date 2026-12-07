@@ -1005,16 +1005,38 @@ pub struct Cat {
     pub shots: Vec<Arrow>,
     /// Olhando para o mouse: andar não vira o gato.
     pub looking: bool,
-    /// Como está sendo visto: de lado, de frente (indo para baixo) ou de
-    /// costas (indo para cima).
-    pub view: View,
+    /// Combo da espada: qual golpe da sequência (0, 1 ou 2), quanto dura o
+    /// golpe atual, se o próximo já foi pedido, e quanto tempo depois do fim
+    /// ainda dá para emendar.
+    pub combo: u8,
+    pub atk_len: f64,
+    pub atk_queued: bool,
+    pub combo_window: f64,
+    /// Número do golpe (cada monstro apanha uma vez por golpe).
+    pub swing: u32,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum View {
-    Side,
-    Front,
-    Back,
+/// Faísca de um acerto: voa, cai e some.
+#[derive(Clone, Copy, Debug)]
+pub struct Spark {
+    pub x: f64,
+    pub y: f64,
+    pub vx: f64,
+    pub vy: f64,
+    pub life: f64,
+    pub max: f64,
+    pub color: u32,
+}
+
+/// A espada num instante do golpe (veja `Cat::sword`).
+#[derive(Clone, Copy, Debug)]
+pub struct SwordNow {
+    pub ox: f64,
+    pub oy: f64,
+    pub blade: f64,
+    pub angle: f64,
+    pub from: f64,
+    pub p: f64,
 }
 
 /// Uma flecha voando (ou cravada na parede, com `stuck` > 0).
@@ -1087,10 +1109,29 @@ const ROLL_COOL: f64 = 0.12;
 const ROLL: [&str; 8] = [
     "r_roll1", "r_roll2", "r_roll3", "r_roll4", "r_roll5", "r_roll6", "r_roll7", "r_roll8",
 ];
-/// Espada: golpe curto com um passinho para a frente.
-const ATK_TIME: f64 = 0.30;
-const ATK_COOL: f64 = 0.08;
-const ATK_LUNGE: f64 = 110.0;
+/// Espada: combo de três golpes. Os dois primeiros são cortes rápidos (um
+/// de cima para baixo e o outro voltando), o terceiro é mais pesado: avança
+/// mais, alcança mais longe e joga o monstro longe.
+pub const ATK_TIMES: [f64; 3] = [0.26, 0.24, 0.36];
+const ATK_LUNGES: [f64; 3] = [120.0, 120.0, 190.0];
+/// Pausa depois do último golpe do combo (antes de recomeçar).
+const ATK_COOL: f64 = 0.06;
+const COMBO_END_COOL: f64 = 0.22;
+/// Depois de um golpe, quanto tempo ainda dá para emendar o próximo.
+const COMBO_WINDOW: f64 = 0.28;
+/// Apertou de novo no meio do golpe: a partir daqui guarda o pedido, e o
+/// próximo golpe já sai nesta parte (corta a volta da espada).
+const QUEUE_FROM: f64 = 0.3;
+const CHAIN_AT: f64 = 0.72;
+/// Empurrão no monstro: golpe normal e o último do combo.
+pub const SWORD_PUSH: [f64; 3] = [180.0, 180.0, 300.0];
+/// Escala do gato dentro da casinha (pixels do mapa por pixel do quadro).
+pub const HOUSE_SCALE: i32 = 2;
+/// Lâmina (em pixels do quadro) e a folga do acerto além da ponta (em
+/// pixels do mapa): o que a espada alcança é o que aparece na tela, mais um
+/// pouquinho para não errar por um pixel.
+const BLADE: [f64; 3] = [7.0, 7.0, 8.5];
+const REACH_PAD: f64 = 5.0;
 /// Partes do golpe (fração do tempo): prepara até SWING_FROM, a espada
 /// varre até SWING_TO, e depois volta.
 const SWING_FROM: f64 = 0.25;
@@ -1102,22 +1143,6 @@ const GUARD_SPEED: f64 = 28.0;
 /// Arco: velocidade da flecha e pausa entre tiros.
 pub const ARROW_SPEED: f64 = 240.0;
 const SHOT_COOL: f64 = 0.35;
-/// Andando e correndo de frente e de costas (4 quadros cada).
-const FWALK: [&str; 7] = [
-    "r_fwalk1", "r_fwalk2", "r_fwalk3", "r_fwalk4", "r_fwalk5", "r_fwalk6", "r_fwalk7",
-];
-const FRUN: [&str; 6] = [
-    "r_frun1", "r_frun2", "r_frun3", "r_frun4", "r_frun5", "r_frun6",
-];
-const BWALK: [&str; 7] = [
-    "r_bwalk1", "r_bwalk2", "r_bwalk3", "r_bwalk4", "r_bwalk5", "r_bwalk6", "r_bwalk7",
-];
-const BRUN: [&str; 6] = [
-    "r_brun1", "r_brun2", "r_brun3", "r_brun4", "r_brun5", "r_brun6",
-];
-/// Quanto anda num ciclo de frente/costas (passos mais curtos).
-const VWALK_CYCLE: f64 = 36.0;
-const VRUN_CYCLE: f64 = 50.0;
 /// Sentado parado (primeiro quadro da folha).
 const SIT: &str = "r_walk1";
 
@@ -1161,7 +1186,11 @@ impl Cat {
             shot_cool: 0.0,
             shots: Vec::new(),
             looking: false,
-            view: View::Side,
+            combo: 0,
+            atk_len: ATK_TIMES[0],
+            atk_queued: false,
+            combo_window: 0.0,
+            swing: 0,
         }
     }
 
@@ -1185,9 +1214,6 @@ impl Cat {
             _ => &[],
         };
         self.trans.extend_from_slice(t);
-        if !matches!(a, Act::Idle | Act::Sit) {
-            self.view = View::Side;
-        }
         // Dormir: a sequência inteira da folha, do sentado ao enroladinho.
         if a == Act::Sleep {
             self.trans.extend(SLEEP_IN.iter().map(|f| (*f, 0.11)));
@@ -1250,20 +1276,6 @@ impl Cat {
         let k = (rate * dt / d.max(1e-9)).min(1.0);
         self.vx += dx * k;
         self.vy += dy * k;
-        // De frente ou de costas quando anda mais na vertical (com folga
-        // para não ficar trocando na diagonal).
-        let (ax, ay) = (self.vx.abs(), self.vy.abs());
-        if self.vx.hypot(self.vy) > STOPPED {
-            if ay > ax * 1.3 {
-                self.view = if self.vy > 0.0 {
-                    View::Front
-                } else {
-                    View::Back
-                };
-            } else if ax > ay * 1.3 {
-                self.view = View::Side;
-            }
-        }
         // Vira na hora, sem perder o embalo (a não ser que olhe para o mouse).
         if !self.looking && ux.abs() > 0.3 && ux.signum() as i32 != self.face {
             self.face = ux.signum() as i32;
@@ -1415,9 +1427,28 @@ impl Cat {
             self.step_roll(room, dt);
             return;
         }
+        self.combo_window = (self.combo_window - dt).max(0.0);
         if self.atk > 0.0 {
-            self.step_attack(room, dt);
-            return;
+            let p = 1.0 - self.atk / self.atk_len;
+            if inp.attack && p >= QUEUE_FROM && self.combo < 2 {
+                self.atk_queued = true;
+            }
+            if inp.roll && p >= SWING_TO && self.roll_cool <= 0.0 {
+                // Rolar corta a volta da espada (sair do golpe na hora).
+                self.atk = 0.0;
+                self.atk_queued = false;
+                self.combo_window = 0.0;
+                self.atk_cool = ATK_COOL;
+            } else if self.atk_queued && p >= CHAIN_AT {
+                // Emenda o próximo golpe do combo.
+                self.atk_queued = false;
+                self.start_attack(room, inp, mag, look, self.combo + 1);
+                self.step_attack(room, dt);
+                return;
+            } else {
+                self.step_attack(room, dt);
+                return;
+            }
         }
         if inp.roll && self.roll_cool <= 0.0 {
             // Rola para onde está mandando, ou para a frente.
@@ -1435,7 +1466,6 @@ impl Cat {
             self.act = Act::Idle;
             self.still = 0.0;
             self.roll = ROLL_TIME;
-            self.view = View::Side;
             self.aiming = None;
             self.step_roll(room, dt);
             return;
@@ -1455,7 +1485,6 @@ impl Cat {
                 self.face = d.0.signum() as i32;
             }
             self.aiming = Some(d);
-            self.view = View::Side;
             self.brake(room, dt);
             if inp.attack && self.shot_cool <= 0.0 {
                 let (mx, mz) = self.mouth();
@@ -1475,22 +1504,13 @@ impl Cat {
         }
         self.aiming = None;
         if inp.attack && self.atk_cool <= 0.0 {
-            self.ready(room);
-            // Bate para o mouse (medido da altura da boca), ou para onde anda,
-            // ou para a frente.
-            let d = look
-                .or(inp.look)
-                .map(|l| (l.0, l.1 + 12.0))
-                .filter(|l| l.0.hypot(l.1) > 2.0)
-                .or_else(|| (mag > 0.2).then(|| (inp.dx, inp.dy)))
-                .unwrap_or((self.face as f64, 0.0));
-            let n = d.0.hypot(d.1);
-            self.atk_dir = (d.0 / n, d.1 / n);
-            if self.atk_dir.0.abs() > 0.15 {
-                self.face = self.atk_dir.0.signum() as i32;
-            }
-            self.atk = ATK_TIME;
-            self.view = View::Side;
+            // Logo depois de um golpe, emenda o próximo do combo.
+            let next = if self.combo_window > 0.0 && self.combo < 2 {
+                self.combo + 1
+            } else {
+                0
+            };
+            self.start_attack(room, inp, mag, look, next);
             self.step_attack(room, dt);
             return;
         }
@@ -1498,7 +1518,6 @@ impl Cat {
             // Escudo levantado: anda devagar, sem virar.
             self.ready(room);
             self.guarding = true;
-            self.view = View::Side;
             let face = self.face;
             if mag > 0.2 {
                 self.drive(room, inp.dx / mag, inp.dy / mag, GUARD_SPEED, dt);
@@ -1616,12 +1635,42 @@ impl Cat {
         self.moving = false;
     }
 
+    /// Começa o golpe `combo` da sequência: bate para o mouse (medido da
+    /// altura da boca), ou para onde anda, ou para a frente.
+    fn start_attack(
+        &mut self,
+        room: &Room,
+        inp: &Input,
+        mag: f64,
+        look: Option<(f64, f64)>,
+        combo: u8,
+    ) {
+        self.ready(room);
+        let d = look
+            .or(inp.look)
+            .map(|l| (l.0, l.1 + 12.0))
+            .filter(|l| l.0.hypot(l.1) > 2.0)
+            .or_else(|| (mag > 0.2).then(|| (inp.dx, inp.dy)))
+            .unwrap_or((self.face as f64, 0.0));
+        let n = d.0.hypot(d.1);
+        self.atk_dir = (d.0 / n, d.1 / n);
+        if self.atk_dir.0.abs() > 0.15 {
+            self.face = self.atk_dir.0.signum() as i32;
+        }
+        self.combo = combo.min(2);
+        self.atk_len = ATK_TIMES[self.combo as usize];
+        self.atk = self.atk_len;
+        self.atk_queued = false;
+        self.combo_window = 0.0;
+        self.swing = self.swing.wrapping_add(1);
+    }
+
     fn step_attack(&mut self, room: &Room, dt: f64) {
         self.atk = (self.atk - dt).max(0.0);
-        let p = 1.0 - self.atk / ATK_TIME;
-        // Passinho para a frente no meio do golpe.
-        let v = if (0.25..0.6).contains(&p) {
-            ATK_LUNGE
+        let p = 1.0 - self.atk / self.atk_len;
+        // Passo para a frente no meio do golpe (maior no último do combo).
+        let v = if (0.2..0.6).contains(&p) {
+            ATK_LUNGES[self.combo as usize]
         } else {
             0.0
         };
@@ -1631,28 +1680,140 @@ impl Cat {
         self.moving = false;
         if self.atk <= 0.0 {
             self.vx = 0.0;
-            self.atk_cool = ATK_COOL;
+            self.vy = 0.0;
+            if self.combo < 2 {
+                self.atk_cool = ATK_COOL;
+                self.combo_window = COMBO_WINDOW;
+            } else {
+                self.atk_cool = COMBO_END_COOL;
+                self.combo_window = 0.0;
+            }
         }
     }
 
     /// Em que parte do golpe está (0 a 1), ou None se não está batendo.
     pub fn attack_phase(&self) -> Option<f64> {
-        (self.atk > 0.0).then(|| 1.0 - self.atk / ATK_TIME)
+        (self.atk > 0.0).then(|| 1.0 - self.atk / self.atk_len)
     }
 
-    /// A área que a espada acerta agora (x0, y0, x1, y1 no mapa), só na
-    /// hora do golpe.
-    pub fn sword_box(&self) -> Option<(f64, f64, f64, f64)> {
+    /// Para que lado a espada varre: o primeiro e o último golpe do combo
+    /// descem pela frente, o do meio volta (de baixo para cima).
+    pub fn arc_side(&self) -> f64 {
+        let f = self.face as f64;
+        if self.combo == 1 {
+            -f
+        } else {
+            f
+        }
+    }
+
+    /// A espada agora: ponto de onde sai (relativo aos pés, no mapa),
+    /// comprimento da lâmina, ângulo agora e ângulo onde a varrida
+    /// começou. É a mesma conta do desenho e do acerto.
+    pub fn sword(&self) -> Option<SwordNow> {
         let p = self.attack_phase()?;
-        if !(SWING_FROM..0.75).contains(&p) {
+        let frame = self.frame();
+        let (mx, my) = mouth_of(frame, self.face, HOUSE_SCALE)?;
+        let theta = (-self.atk_dir.1).atan2(self.atk_dir.0);
+        let side = self.arc_side();
+        Some(SwordNow {
+            ox: mx as f64,
+            oy: my as f64,
+            blade: BLADE[self.combo as usize] * HOUSE_SCALE as f64,
+            angle: sword_angle(theta, side, p),
+            from: sword_angle(theta, side, SWING_FROM),
+            p,
+        })
+    }
+
+    /// A espada está cortando agora (na varrida, não na preparação nem na
+    /// volta)?
+    pub fn sword_live(&self) -> bool {
+        self.attack_phase()
+            .map_or(false, |p| (SWING_FROM..SWING_TO + 0.06).contains(&p))
+    }
+
+    /// O ponto (x, y no mapa) está no caminho que a espada já varreu neste
+    /// golpe? Um leque em volta da boca, do começo da varrida até onde a
+    /// lâmina está, do tamanho da lâmina (mais a folga).
+    pub fn sword_reaches(&self, x: f64, y: f64) -> bool {
+        if !self.sword_live() {
+            return false;
+        }
+        let Some(s) = self.sword() else { return false };
+        let (px, py) = (self.x + s.ox, self.y + s.oy);
+        let (dx, dy) = (x - px, py - y);
+        let r = dx.hypot(dy);
+        if r > s.blade + REACH_PAD {
+            return false;
+        }
+        // Bem colado na boca conta sempre.
+        if r < 5.0 {
+            return true;
+        }
+        let (lo, hi) = if s.from < s.angle {
+            (s.from, s.angle)
+        } else {
+            (s.angle, s.from)
+        };
+        // Folga de alguns graus nas pontas do leque.
+        let (lo, hi) = (lo - 0.2, hi + 0.2);
+        let a = dy.atan2(dx);
+        (-2..=2).any(|k| {
+            let b = a + k as f64 * std::f64::consts::TAU;
+            b >= lo && b <= hi
+        })
+    }
+
+    /// A espada acerta algo neste retângulo (x0, y0, x1, y1 no mapa)?
+    /// Devolve o ponto do acerto (o mais perto da ponta da lâmina).
+    pub fn sword_hits(&self, b: (f64, f64, f64, f64)) -> Option<(f64, f64)> {
+        if !self.sword_live() {
             return None;
         }
-        // Um quadrado de 20 px na ponta da espada, para o lado do golpe.
-        let (cx, cy) = (
-            self.x + self.atk_dir.0 * 16.0,
-            self.y - 10.0 + self.atk_dir.1 * 16.0,
+        let s = self.sword()?;
+        let tip = (
+            self.x + s.ox + s.blade * s.angle.cos(),
+            self.y + s.oy - s.blade * s.angle.sin(),
         );
-        Some((cx - 10.0, cy - 10.0, cx + 10.0, cy + 10.0))
+        let (w, h) = (b.2 - b.0, b.3 - b.1);
+        let nx = ((w / 3.0).ceil() as usize).clamp(1, 40);
+        let ny = ((h / 3.0).ceil() as usize).clamp(1, 40);
+        let mut best: Option<(f64, f64, f64)> = None;
+        for i in 0..=nx {
+            for j in 0..=ny {
+                let x = b.0 + w * i as f64 / nx as f64;
+                let y = b.1 + h * j as f64 / ny as f64;
+                if self.sword_reaches(x, y) {
+                    let d = (x - tip.0).hypot(y - tip.1);
+                    if best.map_or(true, |b| d < b.2) {
+                        best = Some((x, y, d));
+                    }
+                }
+            }
+        }
+        best.map(|b| (b.0, b.1))
+    }
+
+    /// A área que a espada pode acertar neste golpe (x0, y0, x1, y1 no
+    /// mapa), só na hora do corte: o retângulo em volta do leque.
+    pub fn sword_box(&self) -> Option<(f64, f64, f64, f64)> {
+        if !self.sword_live() {
+            return None;
+        }
+        let s = self.sword()?;
+        let (px, py) = (self.x + s.ox, self.y + s.oy);
+        let r = s.blade + REACH_PAD;
+        let (mut x0, mut y0, mut x1, mut y1) = (px, py, px, py);
+        for k in 0..=12 {
+            let a = s.from + (s.angle - s.from) * k as f64 / 12.0;
+            let (x, y) = (px + r * a.cos(), py - r * a.sin());
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+        Some((x0, y0, x1, y1))
     }
 
     /// Boca do gato (de onde sai a flecha): deslocamento em x e altura.
@@ -1759,21 +1920,17 @@ impl Cat {
         if let Some(p) = self.attack_phase() {
             // Pose pelo ângulo do golpe: para cima, de lado ou para baixo.
             let up = -self.atk_dir.1;
-            // Reto para cima/baixo: de costas/de frente, com o corte em cima
-            // da cabeça (ou embaixo); nas diagonais, de lado empinado ou
-            // abaixado.
-            let set = if up > VERTICAL {
-                ["r_bcrouch", "r_bstand", "r_bstand"]
-            } else if up < -VERTICAL {
-                ["r_fcrouch", "r_fstand", "r_fstand"]
-            } else if up > 0.38 {
+            // Sempre de lado: empinado para cima, abaixado para baixo.
+            let set = if up > 0.38 {
                 ["r_atkU1", "r_atkU2", "r_atk3"]
             } else if up < -0.38 {
                 ["r_atkD1", "r_atkD2", "r_atk3"]
             } else {
                 ["r_atk1", "r_atk2", "r_atk3"]
             };
-            return set[if p < SWING_FROM {
+            // O golpe do meio do combo volta de baixo: começa já no corte.
+            let wind = if self.combo == 1 { 0.12 } else { SWING_FROM };
+            return set[if p < wind {
                 0
             } else if p < 0.7 {
                 1
@@ -1790,17 +1947,6 @@ impl Cat {
         if let Some(t) = self.trans.first() {
             return t.0;
         }
-        if self.moving && self.view != View::Side {
-            let (walk, run) = if self.view == View::Front {
-                (FWALK, FRUN)
-            } else {
-                (BWALK, BRUN)
-            };
-            if self.running {
-                return run[(self.stride / VRUN_CYCLE * 6.0) as usize % 6];
-            }
-            return walk[(self.stride / VWALK_CYCLE * 7.0) as usize % 7];
-        }
         if self.moving {
             if self.running {
                 let i = (self.stride / RUN_CYCLE * 6.0) as usize % 6;
@@ -1811,11 +1957,7 @@ impl Cat {
         }
         let t = self.clock;
         match self.act {
-            Act::Idle | Act::Sit => match self.view {
-                View::Front => "r_fsit",
-                View::Back => "r_bsit",
-                View::Side => SIT,
-            },
+            Act::Idle | Act::Sit => SIT,
             Act::Groom => ["groom1", "groom2", "groom3", "groom2"][((t * 5.0) as usize) % 4],
             Act::Loaf => {
                 if (t % 4.0) < 0.5 {
@@ -2138,6 +2280,12 @@ pub struct House {
     pub notice: Option<(String, f64)>,
     /// A tela escurece um pouco ao trocar de mapa (segundos que faltam).
     pub fade: f64,
+    /// Golpe que acertou: o jogo congela um instantinho (segundos), a tela
+    /// treme (pixels, diminuindo) e saem faíscas do ponto do acerto.
+    pub hitstop: f64,
+    pub shake: f64,
+    pub sparks: Vec<Spark>,
+    fx_clock: f64,
     /// Pausa depois de chegar num mapa, antes de outra passagem valer.
     door_cool: f64,
     /// O quarto (o primeiro mapa) e se existe o corredor que sai dele.
@@ -2282,6 +2430,10 @@ impl House {
             hit_cool: 0.0,
             notice: None,
             fade: 0.0,
+            hitstop: 0.0,
+            shake: 0.0,
+            sparks: Vec::new(),
+            fx_clock: 0.0,
             door_cool: 0.0,
             home_name: data.name,
             has_corridor: Self::map_exists(CORRIDOR),
@@ -2567,12 +2719,28 @@ impl House {
         for m in &mut self.mobs {
             m.step(&self.room, target, dt);
         }
-        if let Some((x0, y0, x1, y1)) = self.cat.sword_box() {
+        if self.cat.sword_live() {
+            let swing = self.cat.swing;
+            let combo = self.cat.combo as usize;
+            let dir = self.cat.atk_dir;
+            let mut hits = Vec::new();
             for m in &mut self.mobs {
-                let b = m.body();
-                if b.0 < x1 && b.2 > x0 && b.1 < y1 && b.3 > y0 {
-                    m.hit(cx, cy, 170.0);
+                if !m.alive() || m.last_swing == swing {
+                    continue;
                 }
+                let Some((hx, hy)) = self.cat.sword_hits(m.body()) else {
+                    continue;
+                };
+                // Cada golpe pega uma vez em cada monstro, mesmo emendando
+                // o combo rápido (sem esperar a piscada do golpe anterior).
+                m.last_swing = swing;
+                m.inv = 0.0;
+                if m.hit(cx, cy, SWORD_PUSH[combo]) {
+                    hits.push((hx, hy, !m.alive(), m.heavy()));
+                }
+            }
+            for (hx, hy, killed, heavy) in hits {
+                self.impact(hx, hy, dir, combo == 2 || killed, heavy);
             }
         }
         for a in &mut self.arrows {
@@ -2612,6 +2780,50 @@ impl House {
         }
     }
 
+    /// Um golpe que pegou: congela um instante, treme a tela e solta
+    /// faíscas para o lado do golpe. `big`: último golpe do combo ou matou.
+    fn impact(&mut self, x: f64, y: f64, dir: (f64, f64), big: bool, heavy: bool) {
+        self.hitstop = self.hitstop.max(if big { 0.10 } else { 0.055 });
+        self.shake = self.shake.max(if big {
+            3.0
+        } else if heavy {
+            2.0
+        } else {
+            1.5
+        });
+        let n = if big { 12 } else { 7 };
+        let base = dir.1.atan2(dir.0);
+        for i in 0..n {
+            let spread = (crate::rng::rnd() - 0.5) * 2.2;
+            let a = base + spread;
+            let v = 60.0 + crate::rng::rnd() * if big { 120.0 } else { 80.0 };
+            let life = 0.16 + crate::rng::rnd() * 0.16;
+            self.sparks.push(Spark {
+                x,
+                y,
+                vx: a.cos() * v,
+                vy: a.sin() * v - 30.0,
+                life,
+                max: life,
+                color: if i % 3 == 0 { 0xffd34d } else { 0xffffff },
+            });
+        }
+    }
+
+    fn step_fx(&mut self, dt: f64) {
+        self.fx_clock += dt;
+        for s in &mut self.sparks {
+            s.life -= dt;
+            s.x += s.vx * dt;
+            s.y += s.vy * dt;
+            s.vy += 260.0 * dt;
+            let k = (-6.0 * dt).exp();
+            s.vx *= k;
+        }
+        self.sparks.retain(|s| s.life > 0.0);
+        self.shake = (self.shake - dt * 22.0).max(0.0);
+    }
+
     /// Tecla de ação do lado de alguém da cidade: ele fala (aviso em cima).
     fn talk(&mut self) -> bool {
         let Some(i) = self
@@ -2633,11 +2845,26 @@ impl House {
         self.notice = Some(("%n desmaiou e acordou em casa.".to_string(), 3.5));
     }
 
+    /// Quanto a tela está deslocada pelo tremor agora (pixels).
+    pub fn shake_offset(&self) -> (i32, i32) {
+        if self.shake <= 0.0 {
+            return (0, 0);
+        }
+        let t = self.fx_clock;
+        (
+            ((t * 97.0).sin() * self.shake).round() as i32,
+            ((t * 71.0).cos() * self.shake * 0.7).round() as i32,
+        )
+    }
+
     /// Algo mexendo na tela sem o gato mexer (monstros, aviso, fade).
     pub fn animating(&self) -> bool {
         !self.mobs.is_empty()
             || !self.povo.is_empty()
             || self.fade > 0.0
+            || self.shake > 0.0
+            || self.hitstop > 0.0
+            || !self.sparks.is_empty()
             || self.notice.is_some()
             || self.hit_cool > 0.0
     }
@@ -2722,8 +2949,24 @@ impl House {
         if self.manual && inp.action && self.talk() {
             inp.action = false;
         }
+        // Congelado pelo acerto: só a tela treme e as faíscas voam.
+        if self.hitstop > 0.0 {
+            let d = dt.min(self.hitstop);
+            self.hitstop -= d;
+            self.step_fx(d);
+            dt -= d;
+        }
         while dt > 1e-6 {
             let d = dt.min(0.05);
+            if self.hitstop > 0.0 {
+                // Acertou no meio deste passo: o resto vira a pausa.
+                let k = d.min(self.hitstop);
+                self.hitstop -= k;
+                self.step_fx(k);
+                dt -= k;
+                continue;
+            }
+            self.step_fx(d);
             if self.manual {
                 self.cat.step_player(&self.room, &inp, d);
                 inp.action = false;
@@ -3014,9 +3257,12 @@ impl House {
         b.step(&self.room, dt);
         if self.manual {
             let c = &self.cat;
-            if let Some((x0, y0, x1, y1)) = c.sword_box() {
+            if c.sword_live() {
                 let (bx, by) = (b.x, b.y - b.z - 3.0);
-                if bx >= x0 && bx <= x1 && by >= y0 && by <= y1 && b.speed() < 150.0 {
+                if c.sword_hits((bx - 3.0, by - 3.0, bx + 3.0, by + 3.0))
+                    .is_some()
+                    && b.speed() < 150.0
+                {
                     b.vx = c.atk_dir.0 * 210.0;
                     b.vy = c.atk_dir.1 * 210.0;
                     b.vz = 60.0;
@@ -3559,11 +3805,43 @@ pub fn render_fx(house: &House, out: &mut [u32]) {
             }
         }
     }
+    // Faíscas dos acertos (2x2, as mais novas mais fortes).
+    for s in &house.sparks {
+        let a = (s.life / s.max).clamp(0.0, 1.0);
+        let al = if a > 0.5 { 1.0 } else { 0.6 };
+        let (x, y) = (s.x.floor() as i32, s.y.floor() as i32);
+        put(x, y, s.color, al);
+        if a > 0.35 {
+            put(x + 1, y, s.color, al);
+            put(x, y + 1, s.color, al);
+            put(x + 1, y + 1, s.color, al);
+        }
+    }
+    // Tela tremendo depois de um golpe forte.
+    let (sx, sy) = house.shake_offset();
+    if sx != 0 || sy != 0 {
+        shift(out, w, h, sx, sy);
+    }
     // Ao trocar de mapa a tela vem do escuro.
     if house.fade > 0.0 {
         let a = (house.fade / 0.45).min(1.0) * 0.9;
         for p in out.iter_mut() {
             *p = blend(*p, 0x0b0d12, a);
+        }
+    }
+}
+
+/// Desloca a imagem (w x h) em (sx, sy), repetindo a beirada.
+fn shift(out: &mut [u32], w: i32, h: i32, sx: i32, sy: i32) {
+    if w <= 0 || h <= 0 || out.len() < (w * h) as usize {
+        return;
+    }
+    let src = out[..(w * h) as usize].to_vec();
+    for y in 0..h {
+        let yy = (y - sy).clamp(0, h - 1);
+        for x in 0..w {
+            let xx = (x - sx).clamp(0, w - 1);
+            out[(y * w + x) as usize] = src[(yy * w + xx) as usize];
         }
     }
 }
@@ -3615,64 +3893,47 @@ fn sword_angle(theta: f64, face: f64, p: f64) -> f64 {
 }
 
 /// A espada e o rastro do golpe, em qualquer ângulo: (dx, dy, cor, opacidade)
-/// relativos aos pés do gato.
-pub fn sword_pixels(cat: &Cat, frame: &str, scale: i32) -> Vec<(i32, i32, u32, f64)> {
-    let Some(p) = cat.attack_phase() else {
+/// relativos aos pés do gato. Usa a mesma conta do acerto (`Cat::sword`), e
+/// o rastro cobre tudo o que a lâmina já varreu: o que brilha é o que pega.
+pub fn sword_pixels(cat: &Cat, _frame: &str, scale: i32) -> Vec<(i32, i32, u32, f64)> {
+    let Some(sw) = cat.sword() else {
         return Vec::new();
     };
-    // Visto de cima (indo para cima ou para baixo) a espada sai da ponta da
-    // cabeça; de lado, da boca.
-    let s_ = scale.max(1);
-    let top_down = frame.starts_with("r_b") || frame.starts_with("r_f");
-    let Some((mx, my)) = (if top_down {
-        crate::frames::FRAMES
-            .iter()
-            .find(|f| f.0 == frame)
-            .map(|(_, rows)| {
-                let bottom = rows.iter().rposition(|r| r.contains('#')).unwrap_or(0) as i32;
-                let top = rows.iter().position(|r| r.contains('#')).unwrap_or(0) as i32;
-                if frame.starts_with("r_b") {
-                    (0, (top - bottom) * s_)
-                } else {
-                    (0, s_)
-                }
-            })
-    } else {
-        mouth_of(frame, cat.face, scale)
-    }) else {
-        return Vec::new();
-    };
-    let s = scale.max(1) as f64;
-    let face = cat.face as f64;
-    let theta = (-cat.atk_dir.1).atan2(cat.atk_dir.0);
+    let k = scale.max(1) as f64 / HOUSE_SCALE as f64;
+    let (ox, oy) = (sw.ox * k, sw.oy * k);
+    let blade = sw.blade * k;
+    let p = sw.p;
+    let heavy = cat.combo == 2;
     let mut out = Vec::new();
-    let (ox, oy) = (mx as f64, my as f64);
     let dot = |r: f64, a: f64, c: u32, al: f64, out: &mut Vec<(i32, i32, u32, f64)>| {
         let (x, y) = (ox + r * a.cos(), oy - r * a.sin());
         out.push((x.floor() as i32, y.floor() as i32, c, al));
     };
-    let blade = 7.0 * s;
-    // Rastro: um crescente branco entre onde a espada estava e onde está.
-    if (SWING_FROM..0.78).contains(&p) {
-        let a1 = sword_angle(theta, face, p);
-        let a0 = sword_angle(theta, face, (p - 0.11).max(SWING_FROM));
+    // Rastro: um crescente do começo da varrida até a lâmina, mais forte
+    // perto dela; some logo depois do corte.
+    const TRAIL_END: f64 = 0.82;
+    if (SWING_FROM..TRAIL_END).contains(&p) {
+        let a1 = sw.angle;
+        let a0 = sw.from;
         let n = (((a1 - a0).abs() * blade * 1.5) as i32).max(1);
+        let fade = if p > SWING_TO {
+            1.0 - (p - SWING_TO) / (TRAIL_END - SWING_TO)
+        } else {
+            1.0
+        };
+        let inner = if heavy { 0.4 } else { 0.5 };
+        let tint = if heavy { 0xfff0b0 } else { 0xffffff };
         for i in 0..=n {
-            let k = i as f64 / n as f64;
-            let a = a0 + (a1 - a0) * k;
-            let fade = if p > SWING_TO {
-                1.0 - (p - SWING_TO) / (0.78 - SWING_TO)
-            } else {
-                1.0
-            };
-            let al = (0.1 + 0.65 * k * k) * fade;
-            let mut r = blade * 0.62;
-            while r <= blade + 1.5 {
+            let t = i as f64 / n as f64;
+            let a = a0 + (a1 - a0) * t;
+            let al = (0.12 + 0.7 * t * t) * fade;
+            let mut r = blade * inner;
+            while r <= blade + 2.0 {
                 dot(
                     r,
                     a,
-                    0xffffff,
-                    pixel_alpha(al * ((r / blade - 0.55) * 2.2).clamp(0.0, 1.0)),
+                    tint,
+                    pixel_alpha(al * ((r / blade - inner + 0.05) * 2.4).clamp(0.0, 1.0)),
                     &mut out,
                 );
                 r += 0.7;
@@ -3680,7 +3941,7 @@ pub fn sword_pixels(cat: &Cat, frame: &str, scale: i32) -> Vec<(i32, i32, u32, f
         }
     }
     // A espada: cabo, guarda dourada atravessada e lâmina (2 px de grossura).
-    let a = sword_angle(theta, face, p);
+    let a = sw.angle;
     // Perpendicular à lâmina (na tela, y para baixo).
     let (nx, ny) = (a.sin(), a.cos());
     let mut r = -1.5;
@@ -3698,6 +3959,7 @@ pub fn sword_pixels(cat: &Cat, frame: &str, scale: i32) -> Vec<(i32, i32, u32, f
         }
         r += 0.5;
     }
+    let s = scale.max(1) as f64;
     let mut g = -s * 1.5;
     while g <= s * 1.5 {
         let (x, y) = (ox + 1.2 * a.cos() + nx * g, oy - 1.2 * a.sin() + ny * g);
