@@ -168,7 +168,10 @@ pub struct Mob {
     pub z: f64,
     pub vx: f64,
     pub vy: f64,
-    pub hp: i32,
+    /// Vida em pontos (um golpe da espada tira 3).
+    pub hp: f64,
+    /// Preso (armadilha, choque): parado, sem atacar (segundos).
+    pub stun: f64,
     pub home: (f64, f64),
     pub state: State,
     /// Tempo que falta no estado e quanto ele dura.
@@ -195,6 +198,8 @@ pub struct Mob {
 
 /// Longe de casa assim, desiste e volta.
 const LEASH: f64 = 300.0;
+/// A vida da tabela é em golpes de espada; cada golpe vale 3 pontos.
+pub const HP_POR_GOLPE: f64 = 3.0;
 const HOP_TIME: f64 = 0.42;
 
 impl Mob {
@@ -206,7 +211,8 @@ impl Mob {
             z: 0.0,
             vx: 0.0,
             vy: 0.0,
-            hp: kind.stats().hp,
+            hp: kind.stats().hp as f64 * HP_POR_GOLPE,
+            stun: 0.0,
             home: (x, y),
             state: State::Idle,
             t: rnd_range(0.2, 1.5),
@@ -308,6 +314,17 @@ impl Mob {
         self.t -= dt;
         self.flash = (self.flash - dt).max(0.0);
         self.inv = (self.inv - dt).max(0.0);
+        if self.stun > 0.0 && self.alive() {
+            // Preso: fica parado no lugar até soltar.
+            self.stun = (self.stun - dt).max(0.0);
+            self.vx = 0.0;
+            self.vy = 0.0;
+            self.z = 0.0;
+            if self.stun <= 0.0 {
+                self.set(State::Chase, 0.3);
+            }
+            return;
+        }
         let st = self.kind.stats();
         // Percebe o gato perto; depois de perceber, só desiste se ele for
         // longe de casa demais.
@@ -335,7 +352,7 @@ impl Mob {
                     self.vx = 0.0;
                     self.vy = 0.0;
                     // Goblin com pouca vida foge um pouco.
-                    if self.kind == Kind::Goblin && self.hp == 1 && chance(0.7) {
+                    if self.kind == Kind::Goblin && self.hp <= HP_POR_GOLPE && chance(0.7) {
                         self.set(State::Flee, rnd_range(1.2, 2.0));
                     } else {
                         self.set(State::Chase, rnd_range(0.3, 0.8));
@@ -630,7 +647,10 @@ impl Mob {
     /// Encosta no gato (pés em cx, cy)? Machuca. No bote acerta mais
     /// longe (vai com tudo); fora dele, só encostando.
     pub fn touches(&self, cx: f64, cy: f64) -> bool {
-        if !self.alive() || matches!(self.state, State::Knock | State::Vanish | State::Dying) {
+        if self.stun > 0.0
+            || !self.alive()
+            || matches!(self.state, State::Knock | State::Vanish | State::Dying)
+        {
             return false;
         }
         if self.kind == Kind::Ogro && !self.awake {
@@ -647,10 +667,15 @@ impl Mob {
     /// Apanhou de (fx, fy): perde vida, pisca e é empurrado para longe.
     /// Devolve se acertou (não estava piscando).
     pub fn hit(&mut self, fx: f64, fy: f64, push: f64) -> bool {
+        self.hit_for(fx, fy, push, HP_POR_GOLPE)
+    }
+
+    /// Apanhou com `dano` pontos.
+    pub fn hit_for(&mut self, fx: f64, fy: f64, push: f64, dano: f64) -> bool {
         if !self.alive() || self.inv > 0.0 || self.state == State::Vanish {
             return false;
         }
-        self.hp -= 1;
+        self.hp -= dano;
         self.flash = 0.14;
         self.inv = 0.28;
         self.awake = true;
@@ -660,7 +685,7 @@ impl Mob {
         let d = dx.hypot(dy).max(1e-6);
         self.vx = dx / d * push;
         self.vy = dy / d * push;
-        if self.hp <= 0 {
+        if self.hp <= 1e-9 {
             self.set(State::Dying, 0.4);
         } else if st.heavy && matches!(self.state, State::Windup | State::Dash) {
             // O pesado não para o bote por um golpe.
@@ -668,6 +693,24 @@ impl Mob {
             self.set(State::Knock, 0.24);
         }
         true
+    }
+
+    /// Prende no lugar por `t` segundos (armadilha, choque).
+    pub fn prender(&mut self, t: f64) {
+        if self.alive() {
+            self.stun = self.stun.max(t);
+            self.flash = self.flash.max(0.1);
+        }
+    }
+
+    /// Provocado (o pãozinho do creme): acorda e vem atrás do gato.
+    pub fn provocar(&mut self) {
+        if self.alive() && self.stun <= 0.0 {
+            self.awake = true;
+            if self.state == State::Idle {
+                self.set(State::Chase, 0.5);
+            }
+        }
     }
 
     /// Bateu no escudo (ou acabou de acertar o gato): volta empurrado.
