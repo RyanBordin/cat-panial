@@ -722,13 +722,13 @@ fn acerto_tem_peso() {
     }
     assert!(froze && sparks, "acerto sem peso");
     assert!(h.mobs[0].hp == 27.0, "hp {}", h.mobs[0].hp);
-    // Um monstro bem longe (fora da lâmina) não apanha (o ogro dormindo,
+    // Um monstro bem longe (fora da lâmina) não apanha (o golem dormindo,
     // que não sai do lugar).
     let mut h2 = House::new().unwrap();
     h2.set_manual(true);
     h2.put_cat(w * 0.45, hh * 0.6);
     let (cx, cy) = (h2.cat.x, h2.cat.y);
-    let mut m = prismo::monstros::Mob::new(prismo::monstros::Kind::Ogro, cx + 60.0, cy);
+    let mut m = prismo::monstros::Mob::new(prismo::monstros::Kind::Golem, cx + 72.0, cy);
     m.hp = 30.0;
     h2.mobs.push(m);
     h2.step(0.01, &atk);
@@ -978,7 +978,7 @@ fn combo_filme() {
     let mut n = 0;
     for round in 0..2 {
         let (cx, cy) = (h.cat.x, h.cat.y);
-        let mut m = prismo::monstros::Mob::new(prismo::monstros::Kind::Zumbi, cx + 26.0, cy);
+        let mut m = prismo::monstros::Mob::new(prismo::monstros::Kind::Mumia, cx + 26.0, cy);
         m.hp = 90.0;
         h.mobs.clear();
         h.mobs.push(m);

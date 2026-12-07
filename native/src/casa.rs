@@ -2754,8 +2754,10 @@ pub struct House {
     pub cam: (f64, f64),
     /// Fora de casa: o quarto guardado para voltar.
     parked: Option<Parked>,
-    /// Monstros do mapa (os da floresta).
+    /// Monstros do mapa (os da região).
     pub mobs: Vec<crate::monstros::Mob>,
+    /// O que os golpes dos monstros deixaram no gato.
+    pub mal: MalDoGato,
     /// O povo do mapa: NPCs e outros gatos (os de Rivera).
     pub povo: crate::povo::Povo,
     /// Depois de apanhar, o gato pisca e não apanha de novo (segundos).
@@ -3001,6 +3003,7 @@ impl House {
             cam: (0.0, 0.0),
             parked: None,
             mobs: Vec::new(),
+            mal: MalDoGato::default(),
             povo: Default::default(),
             hit_cool: 0.0,
             notice: None,
@@ -3191,6 +3194,7 @@ impl House {
                 let _ = p.watch;
             }
             self.mobs.clear();
+            self.mal = MalDoGato::default();
             self.povo = Default::default();
             self.hud.refill();
             self.enter_at(arrive);
@@ -3232,15 +3236,22 @@ impl House {
         self.hit_cool = 0.0;
     }
 
-    /// Os monstros nascem nos pontos `m_<tipo>` do mapa.
+    /// Os monstros nascem nos pontos `m_<tipo>` do mapa. Mapa de região
+    /// (praia, pântano, deserto, caverna) sem pontos ganha os da região
+    /// espalhados pelo chão livre, longe de onde o gato chega.
     fn spawn_mobs(&mut self) {
+        use crate::monstros::Kind;
+        let floresta = self.room.data.name == "floresta";
+        self.mal = MalDoGato::default();
         self.mobs = self
             .room
             .data
             .points
             .iter()
             .filter_map(|&(n, x, y)| {
-                let k = crate::monstros::Kind::from_point(n)?;
+                let k = Kind::from_point(n)
+                    .filter(|k| !floresta || k.regiao() == "Floresta")
+                    .or_else(|| Kind::da_floresta_antiga(n))?;
                 // Nasce sempre em chão livre (o ponto do mapa pode cair
                 // rente a uma árvore ou barranco).
                 let (mut x, mut y) = (x as f64, y as f64);
@@ -3251,6 +3262,51 @@ impl House {
                 Some(crate::monstros::Mob::new(k, x, y))
             })
             .collect();
+        if self.mobs.is_empty() {
+            if let Some(kinds) = Kind::da_regiao(self.room.data.name) {
+                self.espalha_monstros(&kinds);
+            }
+        }
+    }
+
+    /// Espalha os monstros da região pelo chão livre do mapa: um a cada
+    /// tanto de área, longe dos pontos de chegada e das portas.
+    fn espalha_monstros(&mut self, kinds: &[crate::monstros::Kind; 4]) {
+        let d = self.room.data;
+        let area = (d.w * d.h) as f64;
+        let n = ((area / 60_000.0).round() as usize).clamp(5, 18);
+        let longe: Vec<(f64, f64)> = d
+            .points
+            .iter()
+            .filter(|(p, _, _)| !p.starts_with("m_") && !p.starts_with("luz_"))
+            .map(|&(_, x, y)| (x as f64, y as f64))
+            .chain(d.doors.iter().map(|o| ((o.x + o.w / 2) as f64, (o.y + o.h / 2) as f64)))
+            .chain(std::iter::once((self.cat.x, self.cat.y)))
+            .collect();
+        let mut tries = 0;
+        while self.mobs.len() < n && tries < 4000 {
+            tries += 1;
+            let x = crate::rng::rnd_range(16.0, d.w as f64 - 16.0);
+            let y = crate::rng::rnd_range(16.0, d.h as f64 - 16.0);
+            if !self.room.open_at(x.round() as i32, y.round() as i32)
+                || longe.iter().any(|&(px, py)| (px - x).hypot(py - y) < 110.0)
+                || self.mobs.iter().any(|m| (m.x - x).hypot(m.y - y) < 40.0)
+            {
+                continue;
+            }
+            // O mais forte aparece menos.
+            let r = crate::rng::rnd();
+            let k = if r < 0.32 {
+                kinds[0]
+            } else if r < 0.6 {
+                kinds[1]
+            } else if r < 0.85 {
+                kinds[2]
+            } else {
+                kinds[3]
+            };
+            self.mobs.push(crate::monstros::Mob::new(k, x, y));
+        }
     }
 
     /// Põe o gato no ponto do mapa (ou no chão livre mais perto), parado.
@@ -3402,6 +3458,15 @@ impl House {
                 }
             }
             let chain = self.cat.classe == Classe::Relampago;
+            // Água-viva: bater nela dá choque em quem bateu.
+            let choque = hits
+                .iter()
+                .map(|h| self.mobs[h.0].espinhos())
+                .max()
+                .unwrap_or(0);
+            if choque > 0 && self.hurt_by(choque) {
+                self.burst(cx, cy - 8.0, 0xfff3a0, 6);
+            }
             for (i, hx, hy, killed, heavy) in hits {
                 self.impact(hx, hy, dir, combo == 2 || killed, heavy);
                 if chain {
@@ -3504,20 +3569,117 @@ impl House {
                     }
                 }
                 if self.hurt_from(dmg, heavy) {
-                    // Empurrão para longe do monstro.
+                    let ef = self.mobs[i].efeito();
                     let (dx, dy) = (cx - mx, cy - my);
                     let d = dx.hypot(dy).max(1e-6);
-                    self.cat.vx = dx / d * 150.0;
-                    self.cat.vy = dy / d * 150.0;
-                    self.mobs[i].bounce(cx, cy);
+                    if self.mobs[i].acertou_gato(cx, cy) {
+                        // Empurrão para longe do monstro.
+                        self.cat.vx = dx / d * 150.0;
+                        self.cat.vy = dy / d * 150.0;
+                    }
+                    self.pega_mal(ef, mx, my);
                 } else if self.cat.guarding {
                     self.mobs[i].bounce(cx, cy);
                 }
             }
         }
+        // Rolando ou correndo, a sanguessuga solta.
+        if self.cat.invulnerable() {
+            for m in &mut self.mobs {
+                m.solta();
+            }
+        }
         self.mobs.retain(|m| !m.gone());
         if self.hud.lives == 0 {
             self.faint();
+        }
+    }
+
+    /// O golpe do monstro deixou alguma coisa no gato (esporos, veneno,
+    /// teia, língua).
+    fn pega_mal(&mut self, ef: crate::monstros::Efeito, mx: f64, my: f64) {
+        use crate::monstros::{Efeito, LENTO_TEMPO, PRESO_TEMPO, VENENO_GOLES};
+        let (cx, cy) = (self.cat.x, self.cat.y);
+        match ef {
+            Efeito::Nada => {}
+            Efeito::Lento => {
+                self.mal.lento = LENTO_TEMPO;
+                self.burst(cx, cy - 8.0, 0xd7cfa6, 8);
+            }
+            Efeito::Preso => {
+                self.mal.preso = PRESO_TEMPO;
+                self.burst(cx, cy - 6.0, 0xe8e0f0, 8);
+            }
+            Efeito::Veneno => {
+                self.mal.veneno = VENENO_GOLES;
+                self.mal.veneno_t = 1.2;
+                self.burst(cx, cy - 8.0, 0x8fd06a, 6);
+            }
+            Efeito::Puxa => {
+                // Puxado para perto da boca do sapo.
+                self.mal.puxa = Some((mx, my));
+                self.mal.puxa_t = 0.4;
+            }
+        }
+    }
+
+    /// Lento anda pela metade; preso não sai do lugar; veneno tira meia
+    /// seta de tempos em tempos. `x0, y0`: onde o gato estava antes do
+    /// passo.
+    fn aplica_mal(&mut self, x0: f64, y0: f64, dt: f64) {
+        let m = &mut self.mal;
+        let pinga = |t: f64| ((t - dt) * 4.0).floor() != (t * 4.0).floor();
+        let mut cor = None;
+        if m.preso > 0.0 {
+            if pinga(m.preso) {
+                cor = Some(0xe8e0f0);
+            }
+            m.preso = (m.preso - dt).max(0.0);
+            self.cat.x = x0;
+            self.cat.y = y0;
+        } else if m.lento > 0.0 {
+            if pinga(m.lento) {
+                cor = Some(0xd7cfa6);
+            }
+            m.lento = (m.lento - dt).max(0.0);
+            self.cat.x = x0 + (self.cat.x - x0) * 0.5;
+            self.cat.y = y0 + (self.cat.y - y0) * 0.5;
+        }
+        if let Some((tx, ty)) = m.puxa {
+            m.puxa_t -= dt;
+            let (dx, dy) = (tx - self.cat.x, ty - self.cat.y);
+            let d = dx.hypot(dy);
+            if m.puxa_t <= 0.0 || d < 14.0 {
+                m.puxa = None;
+            } else {
+                let k = (170.0 * dt).min(d - 14.0);
+                let (nx, ny) = (self.cat.x + dx / d * k, self.cat.y + dy / d * k);
+                if self.room.open_at(nx.round() as i32, ny.round() as i32) {
+                    self.cat.x = nx;
+                    self.cat.y = ny;
+                    self.cat.vx = 0.0;
+                    self.cat.vy = 0.0;
+                } else {
+                    m.puxa = None;
+                }
+            }
+        }
+        let mut gole = false;
+        if m.veneno > 0 {
+            m.veneno_t -= dt;
+            if m.veneno_t <= 0.0 {
+                m.veneno -= 1;
+                m.veneno_t = 1.2;
+                gole = true;
+            }
+        }
+        let (cx, cy) = (self.cat.x, self.cat.y);
+        if let Some(c) = cor {
+            self.burst(cx, cy - 8.0, c, 2);
+        }
+        if gole {
+            self.hud.hurt_by(1);
+            self.burst(cx, cy - 8.0, 0x8fd06a, 5);
         }
     }
 
@@ -3632,6 +3794,13 @@ impl House {
                 v.push((x as f64, y as f64, r * pulse));
             }
         }
+        // Quem brilha (golem, fogo-fátuo, água-viva) clareia em volta.
+        for m in &self.mobs {
+            if let Some(r) = m.luz() {
+                let pulse = 1.0 + 0.08 * (t * 2.1 + m.x * 0.1).sin();
+                v.push((m.x, m.y - 10.0, r * pulse));
+            }
+        }
         v
     }
 
@@ -3734,7 +3903,9 @@ impl House {
             }
             self.step_fx(d);
             if self.manual {
+                let (x0, y0) = (self.cat.x, self.cat.y);
                 self.cat.step_player(&self.room, &inp, d);
+                self.aplica_mal(x0, y0, d);
                 inp.action = false;
                 inp.roll = false;
                 inp.attack = false;
@@ -4686,6 +4857,21 @@ impl Hud {
         }
         k
     }
+}
+
+/// O que os golpes dos monstros deixaram no gato.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MalDoGato {
+    /// Esporos: anda pela metade (segundos).
+    pub lento: f64,
+    /// Teia ou agarrão: não sai do lugar (segundos).
+    pub preso: f64,
+    /// Veneno: quantas meias setas ainda vai perder, e quando a próxima.
+    pub veneno: u8,
+    pub veneno_t: f64,
+    /// Língua: puxado até (x, y) por um instante.
+    pub puxa: Option<(f64, f64)>,
+    pub puxa_t: f64,
 }
 
 /// Raio da luz em volta do gato num mapa escuro (pixels do mapa).

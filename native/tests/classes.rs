@@ -16,7 +16,7 @@ fn casa_com(classe: Classe) -> Option<House> {
 
 /// Um boneco de treino: o ogro preso não sai do lugar nem bate.
 fn boneco(h: &mut House, dx: f64, dy: f64, hp: f64) {
-    let mut m = Mob::new(Kind::Ogro, h.cat.x + dx, h.cat.y + dy);
+    let mut m = Mob::new(Kind::Golem, h.cat.x + dx, h.cat.y + dy);
     m.hp = hp;
     m.stun = 1000.0;
     h.mobs.push(m);
