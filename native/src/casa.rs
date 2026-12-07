@@ -2143,6 +2143,49 @@ pub struct House {
     /// O quarto (o primeiro mapa) e se existe o corredor que sai dele.
     home_name: &'static str,
     has_corridor: bool,
+    /// Onde a aventura parou da última vez que o gato voltou para o quarto
+    /// pelo menu (para voltar depois do mesmo ponto).
+    pub save: Option<Save>,
+}
+
+/// Um ponto salvo da aventura: o mapa e onde o gato estava nele.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Save {
+    pub map: String,
+    pub x: f64,
+    pub y: f64,
+    pub face: i32,
+}
+
+impl Save {
+    /// O texto do arquivo (aventura.txt): uma linha `chave=valor` por campo.
+    pub fn to_text(&self) -> String {
+        format!(
+            "mapa={}\nx={:.1}\ny={:.1}\nlado={}\n",
+            self.map, self.x, self.y, self.face
+        )
+    }
+
+    pub fn from_text(text: &str) -> Option<Save> {
+        let (mut map, mut x, mut y, mut face) = (None, None, None, 1);
+        for line in text.lines() {
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let v = v.trim();
+            match k.trim() {
+                "mapa" if !v.is_empty() => map = Some(v.to_string()),
+                "x" => x = v.parse::<f64>().ok().filter(|n| n.is_finite()),
+                "y" => y = v.parse::<f64>().ok().filter(|n| n.is_finite()),
+                "lado" => face = if v.trim() == "-1" { -1 } else { 1 },
+                _ => {}
+            }
+        }
+        Some(Save {
+            map: map?,
+            x: x?,
+            y: y?,
+            face,
+        })
+    }
 }
 
 /// O nome do mapa da cidade (pixelartpack/mapas/rivera.tmx).
@@ -2285,6 +2328,7 @@ impl House {
             door_cool: 0.0,
             home_name: data.name,
             has_corridor: Self::map_exists(CORRIDOR),
+            save: None,
             room,
             cat,
             manual: false,
@@ -2381,10 +2425,62 @@ impl House {
         self.go_to(CITY, "entrada")
     }
 
-    /// Volta para casa (o quarto como estava).
+    /// Volta para casa (o quarto como estava). Fora de casa, guarda antes
+    /// onde a aventura parou, para voltar depois do mesmo ponto.
     pub fn go_home(&mut self) {
         let home = self.home_name;
+        if let Some(s) = self.here() {
+            self.save = Some(s);
+        }
         self.go_to(home, "entrada");
+        if self.save.is_some() {
+            self.notice = Some(("Aventura salva.".to_string(), 2.2));
+        }
+    }
+
+    /// Onde o gato está agora, se estiver fora de casa (para salvar).
+    pub fn here(&self) -> Option<Save> {
+        if self.parked.is_none() || self.room.data.name == self.home_name {
+            return None;
+        }
+        Some(Save {
+            map: self.room.data.name.to_string(),
+            x: self.cat.x,
+            y: self.cat.y,
+            face: if self.cat.face < 0 { -1 } else { 1 },
+        })
+    }
+
+    /// Tem aventura salva para voltar (e o mapa dela existe)?
+    pub fn can_resume(&self) -> bool {
+        self.parked.is_none()
+            && self
+                .save
+                .as_ref()
+                .map_or(false, |s| s.map != self.home_name && Self::map_exists(&s.map))
+    }
+
+    /// Volta para a aventura: o gato aparece no mapa salvo, onde estava (ou
+    /// no chão livre mais perto). Os monstros do mapa nascem de novo.
+    pub fn resume(&mut self) -> bool {
+        if !self.can_resume() {
+            return false;
+        }
+        let Some(s) = self.save.clone() else { return false };
+        if !self.go_to(&s.map, "entrada") {
+            return false;
+        }
+        if let Some(c) = self.room.nearest_free(s.x, s.y) {
+            let (x, y) = Room::center(c);
+            self.cat.x = x;
+            self.cat.y = y;
+        }
+        self.cat.face = s.face;
+        // Monstro em cima do ponto salvo vai um pouco para longe.
+        let (cx, cy) = (self.cat.x, self.cat.y);
+        self.mobs.retain(|m| (m.x - cx).hypot(m.y - cy) > 48.0);
+        self.follow_cam(0.0, true);
+        true
     }
 
     /// O nome do mapa onde o gato está.

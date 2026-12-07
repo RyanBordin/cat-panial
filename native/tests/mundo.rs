@@ -392,3 +392,48 @@ fn mapas_inteiros() {
         std::fs::write(format!("{dir}/mapa-{name}.ppm"), s).unwrap();
     }
 }
+
+#[test]
+fn save_texto_ida_e_volta() {
+    let s = casa::Save {
+        map: "floresta".into(),
+        x: 123.5,
+        y: 456.0,
+        face: -1,
+    };
+    assert_eq!(casa::Save::from_text(&s.to_text()), Some(s));
+    assert_eq!(casa::Save::from_text("x=1\ny=2"), None);
+    assert_eq!(casa::Save::from_text("lixo"), None);
+}
+
+#[test]
+fn voltar_pro_quarto_e_para_a_aventura() {
+    if !has_world() {
+        return;
+    }
+    let mut h = House::new().unwrap();
+    h.set_manual(true);
+    assert!(!h.can_resume());
+    assert!(h.go_to("floresta", "de_jardim"));
+    h.mobs.clear();
+    // Anda um pouco pela floresta e anota onde parou.
+    for _ in 0..90 {
+        h.step(1.0 / 60.0, &input(1.0, 0.0));
+    }
+    let (x, y) = (h.cat.x, h.cat.y);
+    h.go_home();
+    assert!(!h.in_city());
+    assert_eq!(h.place(), "sala");
+    let s = h.save.clone().expect("sem save");
+    assert_eq!(s.map, "floresta");
+    assert!(h.can_resume());
+    // No quarto um tempinho, e volta.
+    for _ in 0..30 {
+        h.step(1.0 / 60.0, &input(0.0, 0.0));
+    }
+    assert!(h.resume());
+    assert!(h.in_city());
+    assert_eq!(h.place(), "floresta");
+    assert!((h.cat.x - x).hypot(h.cat.y - y) < 12.0, "longe do save");
+    assert!(!h.can_resume());
+}

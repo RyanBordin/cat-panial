@@ -155,6 +155,8 @@ pub struct Settings {
     /// O gato está passeando na cidade (e o exe tem a cidade).
     pub in_city: bool,
     pub has_city: bool,
+    /// No quarto, com uma aventura salva para voltar.
+    pub has_save: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -167,8 +169,11 @@ pub enum Action {
     Ball,
     /// Salvar a arrumação do quarto (texto do arquivo).
     SaveRoom(String),
-    /// Ir passear na cidade de Rivera, ou voltar para casa.
+    /// Ir passear na cidade de Rivera, ou voltar para o quarto (salvando
+    /// onde a aventura parou).
     City,
+    /// Voltar para a aventura salva.
+    Adventure,
 }
 
 /// As classes de cada pelagem (na ordem de COLORS).
@@ -200,6 +205,7 @@ enum Id {
     Play,
     Resume,
     City,
+    Adventure,
     Prismo,
     Room,
     Ball,
@@ -333,6 +339,9 @@ impl Ui {
         match self.screen() {
             Some(Screen::Main) => {
                 let mut v = vec![item(Id::Play, "Jogar")];
+                if s.has_save && !s.in_city {
+                    v.push(item(Id::Adventure, "Voltar para a aventura"));
+                }
                 if s.has_city && !s.in_city {
                     v.push(item(Id::City, "Passear em Rivera"));
                 }
@@ -347,9 +356,14 @@ impl Ui {
             Some(Screen::Pause) => {
                 let mut v = vec![item(Id::Resume, "Continuar")];
                 if s.in_city {
-                    v.push(item(Id::City, "Voltar para casa"));
-                } else if s.has_city {
-                    v.push(item(Id::City, "Passear em Rivera"));
+                    v.push(item(Id::City, "Voltar para o quarto"));
+                } else {
+                    if s.has_save {
+                        v.push(item(Id::Adventure, "Voltar para a aventura"));
+                    }
+                    if s.has_city {
+                        v.push(item(Id::City, "Passear em Rivera"));
+                    }
                 }
                 v.push(item(Id::Prismo, &s.name));
                 // O editor e a bolinha são do quarto.
@@ -538,6 +552,11 @@ impl Ui {
             Id::City if press => {
                 self.stack.clear();
                 out.push(Action::City);
+                out.push(Action::Resume);
+            }
+            Id::Adventure if press => {
+                self.stack.clear();
+                out.push(Action::Adventure);
                 out.push(Action::Resume);
             }
             Id::Prismo if press => self.push(Screen::Prismo),
