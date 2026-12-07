@@ -83,7 +83,7 @@ fn jogador_controla_o_gato() {
     h.step(20.0, &casa::Input::default());
     assert_eq!((h.cat.x, h.cat.y), (x0, y0));
     // Segurando para a direita e para cima: anda, sem atravessar nada (e
-    // para antes da parede da direita, que leva ao quintal). Andando, não
+    // para antes da parede da direita, que leva ao hall dos fundos). Andando, não
     // correndo: correndo contra um móvel alto ele sobe (tests/alto.rs).
     for _ in 0..400 {
         if h.cat.x > h.room.data.w as f64 - 24.0 {

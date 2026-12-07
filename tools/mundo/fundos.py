@@ -1,4 +1,8 @@
 # Gera os fundos de casa (mapas do Tiled):
+#   hall.tmx      hall de entrada dos fundos (sai do quarto pela direita),
+#                 no estilo do corredor das molduras: cabideiro, sapateira,
+#                 banco, potinhos do gato, ganchinho de chave vazio e a porta
+#                 dos fundos com vidro, que dá no quintal
 #   quintal.tmx   o quintal dos fundos (sai do quarto pela direita): varal,
 #                 lenha, horta, laguinho, mata em volta e um morro de pedra
 #                 com a boca de uma caverna meio escondida no mato
@@ -242,6 +246,130 @@ def make_carrinho():
     d.point([(12, 14)], fill=(150, 150, 150, 255))
     return im
 
+# --- Peças do hall (mesma madeira e mesmo tapete do corredor) ---
+WD, WM, WL = (84, 50, 34, 255), (120, 74, 48, 255), (164, 112, 72, 255)
+OUTL = (40, 26, 22, 255)
+
+def make_porta_fundos():
+    """Porta dos fundos de madeira com quatro vidrinhos e batente."""
+    w, h = 30, 46
+    im, d = canvas(w, h)
+    d.rectangle([0, 0, w - 1, h - 1], fill=OUTL)
+    d.rectangle([1, 1, w - 2, h - 1], fill=WM)          # batente
+    d.rectangle([4, 4, w - 5, h - 1], fill=OUTL)
+    d.rectangle([5, 5, w - 6, h - 1], fill=WL)           # folha
+    d.line([5, 5, 5, h - 1], fill=(190, 136, 90, 255))
+    for i in range(2):
+        for j in range(2):
+            x0, y0 = 8 + i * 7, 8 + j * 8
+            d.rectangle([x0, y0, x0 + 5, y0 + 6], fill=OUTL)
+            d.rectangle([x0 + 1, y0 + 1, x0 + 4, y0 + 5], fill=(150, 200, 214, 255))
+            d.point([(x0 + 1, y0 + 1), (x0 + 2, y0 + 1)], fill=(226, 244, 248, 255))
+    d.rectangle([8, 27, w - 9, 40], outline=WD)          # almofada de baixo
+    d.rectangle([w - 9, 25, w - 8, 27], fill=(236, 204, 120, 255))  # maçaneta
+    return im
+
+def make_cabideiro():
+    w, h = 22, 46
+    im, d = canvas(w, h)
+    d.rectangle([10, 4, 11, h - 4], fill=WD)
+    d.line([10, 4, 10, h - 4], fill=WL)
+    d.rectangle([4, h - 4, 17, h - 2], fill=WD)
+    d.ellipse([8, 0, 13, 5], fill=WM, outline=OUTL)
+    # casaco, cachecol e chapéu pendurados
+    d.polygon([(3, 8), (9, 7), (10, 28), (2, 30)], fill=(96, 120, 150, 255), outline=(44, 54, 70, 255))
+    d.line([6, 10, 6, 27], fill=(70, 90, 118, 255))
+    d.rectangle([12, 8, 15, 26], fill=(214, 80, 72, 255))
+    for y in range(10, 26, 4):
+        d.line([12, y, 15, y], fill=(246, 214, 92, 255))
+    d.ellipse([12, 3, 21, 8], fill=(150, 112, 72, 255), outline=OUTL)
+    d.rectangle([14, 1, 19, 5], fill=(150, 112, 72, 255), outline=OUTL)
+    return im
+
+def make_sapateira():
+    w, h = 34, 22
+    im, d = canvas(w, h)
+    d.rectangle([0, 0, w - 1, h - 1], fill=OUTL)
+    d.rectangle([1, 1, w - 2, h - 2], fill=WM)
+    d.line([1, 1, w - 2, 1], fill=WL)
+    d.rectangle([3, 9, w - 4, 10], fill=WD)
+    shoes = [((70, 52, 40), 4), ((214, 80, 72), 13), ((240, 236, 222), 22)]
+    for c, x in shoes:
+        d.rectangle([x, 5, x + 6, 8], fill=c + (255,), outline=OUTL)
+    for c, x in [((96, 120, 150), 6), ((120, 90, 60), 17)]:
+        d.rectangle([x, 14, x + 8, 18], fill=c + (255,), outline=OUTL)
+    return im
+
+def make_banco_hall():
+    w, h = 40, 18
+    im, d = canvas(w, h)
+    d.rectangle([2, 4, w - 3, 8], fill=OUTL)
+    d.rectangle([3, 4, w - 4, 7], fill=WL)
+    d.rectangle([4, 8, 6, h - 1], fill=WD)
+    d.rectangle([w - 7, 8, w - 5, h - 1], fill=WD)
+    d.rectangle([12, 0, 26, 4], fill=(150, 62, 60, 255), outline=(92, 48, 52, 255))   # almofadinha
+    d.line([14, 2, 24, 2], fill=(206, 166, 98, 255))
+    return im
+
+def make_potinhos():
+    """Pote de ração e de água do gato num tapetinho."""
+    w, h = 26, 10
+    im, d = canvas(w, h)
+    d.rectangle([0, 3, w - 1, h - 1], fill=(206, 166, 98, 255), outline=(150, 104, 64, 255))
+    d.ellipse([2, 1, 11, 7], fill=(214, 80, 72, 255), outline=OUTL)
+    d.ellipse([4, 2, 9, 4], fill=(150, 96, 56, 255))
+    d.ellipse([14, 1, 23, 7], fill=(96, 140, 206, 255), outline=OUTL)
+    d.ellipse([16, 2, 21, 4], fill=(170, 210, 236, 255))
+    return im
+
+def make_ganchos():
+    """Plaquinha de ganchos de chave na parede: um vazio, à espera."""
+    w, h = 22, 14
+    im, d = canvas(w, h)
+    d.rectangle([0, 0, w - 1, 6], fill=OUTL)
+    d.rectangle([1, 1, w - 2, 5], fill=WL)
+    for x in (4, 10, 16):
+        d.line([x, 6, x, 8], fill=(150, 150, 160, 255))
+    # uma chavinha de casa no primeiro gancho; os outros vazios
+    d.ellipse([2, 8, 6, 11], outline=(236, 204, 120, 255))
+    d.line([4, 11, 4, 13], fill=(236, 204, 120, 255))
+    return im
+
+def make_guarda_chuva():
+    w, h = 12, 26
+    im, d = canvas(w, h)
+    d.line([4, 0, 4, 14], fill=(70, 52, 40, 255))
+    d.arc([2, -2, 6, 3], 180, 360, fill=(70, 52, 40, 255))
+    d.polygon([(6, 2), (9, 2), (10, 14), (5, 14)], fill=(96, 140, 206, 255), outline=(44, 54, 70, 255))
+    d.rectangle([1, 12, 10, h - 1], fill=(160, 150, 140, 255), outline=(70, 66, 64, 255))
+    d.line([2, 15, 9, 15], fill=(200, 192, 182, 255))
+    return im
+
+def make_relogio():
+    w, h = 14, 14
+    im, d = canvas(w, h)
+    d.ellipse([0, 0, 13, 13], fill=WM, outline=OUTL)
+    d.ellipse([2, 2, 11, 11], fill=(236, 226, 206, 255))
+    d.line([6, 6, 6, 3], fill=OUTL); d.line([6, 6, 9, 7], fill=OUTL)
+    return im
+
+def make_janelinha():
+    w, h = 24, 22
+    im, d = canvas(w, h)
+    d.rectangle([0, 0, w - 1, h - 1], fill=OUTL)
+    d.rectangle([1, 1, w - 2, h - 2], fill=WM)
+    d.rectangle([3, 3, w - 4, h - 5], fill=(150, 200, 214, 255))
+    d.rectangle([3, 12, w - 4, h - 5], fill=(110, 160, 110, 255))   # o quintal lá fora
+    d.line([w // 2, 3, w // 2, h - 5], fill=WM); d.line([3, 9, w - 4, 9], fill=WM)
+    d.rectangle([0, h - 4, w - 1, h - 1], fill=WL, outline=OUTL)     # parapeito
+    d.rectangle([4, h - 8, 8, h - 4], fill=(214, 80, 72, 255))        # vasinho
+    return im
+
+for n, im in [('porta_fundos', make_porta_fundos()), ('cabideiro', make_cabideiro()), ('sapateira', make_sapateira()),
+              ('banco_hall', make_banco_hall()), ('potinhos', make_potinhos()), ('ganchos', make_ganchos()),
+              ('guarda_chuva', make_guarda_chuva()), ('relogio', make_relogio()), ('janelinha', make_janelinha())]:
+    NEW[n] = im
+
 for n, im in [('grade_ferro', make_grade()),
               ('estalagmite', make_stalagmite(12, 22, 1)), ('estalagmite2', make_stalagmite(8, 14, 2)),
               ('estalagmite3', make_stalagmite(16, 30, 3)),
@@ -294,6 +422,70 @@ write_objs()
 def new_map(name, cols, rows, camera):
     m = Map(name, cols, rows, camera)
     m.objs_file, m.obj_first, m.og, m.pieces = 'fundos-objetos.tsx', FIRST, fog, FP
+    return m
+
+# --- Hall de entrada dos fundos ---------------------------------------------------
+def hall():
+    """Entre o quarto (esquerda) e o quintal (porta dos fundos, em cima à
+    direita): parede e assoalho do corredor, tapete comprido igual."""
+    m = new_map('hall', 26, 12, 0)
+    tiles = sheet(gen.TILES)
+    def tl(i):
+        return tiles.crop(((i % 7) * 16, (i // 7) * 16, (i % 7) * 16 + 16, (i // 7) * 16 + 16))
+    wall = [[7, 8], [14, 15], [21, 22], [28, 29]]
+    for r in range(m.rows):
+        for c in range(m.cols):
+            m.stamp(tl(wall[r][c % 2] if r < 4 else 43), c * T, r * T)
+    m.block(0, 0, m.W, 4 * T)
+    W, H = m.W, m.H
+    d = ImageDraw.Draw(m.ground)
+    # Tapete do corredor, do quarto até a porta, virando para cima no fim.
+    dx = W - 72                     # meio da porta dos fundos
+    # Primeiro a borda escura do L inteiro, depois o vermelho, depois o
+    # dourado: a curva fica sem emenda.
+    for x0, y0, x1, y1 in [(0, 104, dx + 22, 151), (dx - 22, 66, dx + 22, 151)]:
+        d.rectangle([x0, y0, x1, y1], fill=(92, 48, 52, 255))
+    for x0, y0, x1, y1 in [(0, 107, dx + 19, 148), (dx - 19, 69, dx + 19, 148)]:
+        d.rectangle([x0, y0, x1, y1], fill=(150, 62, 60, 255))
+    gold = (206, 166, 98, 255)
+    d.line([0, 111, dx - 15, 111], fill=gold)       # filete de dentro
+    d.line([dx - 15, 73, dx - 15, 111], fill=gold)
+    d.line([dx - 15, 73, dx + 15, 73], fill=gold)
+    d.line([dx + 15, 73, dx + 15, 144], fill=gold)
+    d.line([0, 144, dx + 15, 144], fill=gold)
+    # quadradinhos: pela linha do meio até a curva e subindo até a porta
+    for x in range(6, dx - 6, 12):
+        d.rectangle([x, 124, x + 5, 129], fill=gold)
+    for y in range(124, 78, -12):
+        d.rectangle([dx - 3, y, dx + 2, y + 5], fill=gold)
+    # Rodapé escuro e sombra da parede no chão.
+    d.rectangle([0, 62, W, 63], fill=(70, 44, 34, 255))
+    for k in range(3):
+        a = np.array(m.ground)
+        a[64 + k, :, :3] = (a[64 + k, :, :3] * (0.72 + 0.1 * k)).astype(np.uint8)
+        m.ground = Image.fromarray(a)
+    # Na parede: janelinha, relógio, ganchos de chave e a porta dos fundos.
+    m.thing('janelinha', 60, 50, kind='parede')
+    m.thing('janelinha', 230, 50, kind='parede')
+    m.thing('relogio', 150, 34, kind='parede')
+    m.thing('ganchos', dx - 46, 40, kind='parede')
+    m.thing_c('porta_fundos', dx, 64, kind='parede')
+    # Coisas no chão: perto da porta, tudo que se usa para sair.
+    m.thing_c('cabideiro', dx + 36, 74, pe=6)
+    m.thing_c('guarda_chuva', dx + 56, 76, pe=5)
+    m.thing_c('sapateira', dx - 46, 80, pe=8)
+    m.thing_c('banco_hall', 150, 82, pe=6)
+    m.thing_c('vaso_flor', 104, 80, pe=6)
+    m.thing_c('vaso_flor', W - 16, 150, pe=6)
+    m.thing_c('potinhos', 40, 176, kind='tapete')
+    m.thing('capacho', dx - 14, 80, kind='tapete')
+    # Saídas: quarto (borda da esquerda) e a porta dos fundos.
+    m.doors.append(('sala', 'de_hall', 0, 64, 8, H - 64))
+    m.doors.append(('quintal', 'de_hall', dx - 12, 54, 24, 14))
+    m.points.append(('de_sala', 24, 128))
+    m.points.append(('entrada', 24, 128))
+    m.points.append(('de_quintal', dx, 92))
+    m.write()
     return m
 
 # --- Quintal -------------------------------------------------------------------
@@ -426,9 +618,9 @@ def quintal():
     # A boca fica aberta até o fundo; a pedra em volta, não.
     m.free(mx - 12, top + 6, mx + 12, f1 + 4)
     # Portas e pontos.
-    m.doors.append(('sala', 'de_quintal', door[0] - 14, house_base - 6, 28, 10))
+    m.doors.append(('hall', 'de_quintal', door[0] - 14, house_base - 6, 28, 10))
     m.doors.append(('caverna', 'de_quintal', mx - 12, top + 4, 24, f1 - top - 10))
-    m.points.append(('de_sala', door[0], house_base + 24))
+    m.points.append(('de_hall', door[0], house_base + 24))
     m.points.append(('entrada', door[0], house_base + 24))
     m.points.append(('de_caverna', mx, f1 + 16))
     m.highs = getattr(t, 'highs', [])
@@ -570,5 +762,6 @@ def caverna():
     return m
 
 if __name__ == '__main__':
+    hall()
     quintal()
     caverna()

@@ -285,7 +285,10 @@ mapas são grandes, com câmera que segue o gato, e foram gerados por script no
 estilo que o jogo pede: formas orgânicas, desníveis, barrancos e muita
 vegetação (geradores em `tools/mundo` e `tools/rivera`).
 
-- **Quintal dos fundos (saída da direita):** varal, lenha, horta largada,
+- **Hall dos fundos (saída da direita):** no estilo do corredor, com
+  cabideiro, sapateira, banco, os potinhos do gato, ganchos de chave e a
+  porta dos fundos com vidro, que dá no quintal.
+- **Quintal dos fundos:** varal, lenha, horta largada,
   laguinho e mata em volta. No morro de pedra, meio escondida no mato, fica a
   boca de uma **caverna**: lá dentro é pedra e escuro (só clareia em volta do
   gato, dos cristais e dos cogumelos) e, no fundo, uma grade de ferro trancada
