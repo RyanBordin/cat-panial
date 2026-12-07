@@ -251,8 +251,8 @@ casa ele não sai sozinho.
   desliga o controle.
 - **Menus:** o menu principal (Jogar, Passear em Rivera, Prismo,
   Quarto, Configurações, Sair) abre com a casinha. O Esc abre a pausa
-  (Continuar, Voltar para casa ou Passear em Rivera, Prismo, Quarto,
-  Bolinha, Configurações, Menu principal). Em **Prismo** você muda o nome e a
+  (Continuar, Voltar para o quarto ou Voltar para a aventura e Passear em
+  Rivera, Prismo, Quarto, Bolinha, Configurações, Menu principal). Em **Prismo** você muda o nome e a
   pelagem do gato; em **Configurações** ficam os controles e as opções.
 - **Editor do quarto:** em Quarto dá para arrumar os móveis do jeito que
   quiser: pegar, arrastar, espelhar, mudar o tamanho, trazer móveis novos do
@@ -296,7 +296,12 @@ vegetação (geradores em `tools/mundo` e `tools/rivera`).
   A Baixada pobre fica na beira do rio, a Praça Grande (chafariz, feira e
   comércios em volta) fica no meio, o Alto dos Lírios rico e as Oficinas ficam
   nos terraços e a Prefeitura fica no topo do morro. Também dá para ir direto
-  pelo menu: **Passear em Rivera** e **Voltar para casa**.
+  pelo menu: **Passear em Rivera** e **Voltar para o quarto**.
+- **Save da aventura:** fora de casa, Esc > **Voltar para o quarto** guarda o
+  mapa e o ponto onde o gato estava (em `%APPDATA%\Prismo\aventura.txt`).
+  No quarto, Esc (ou o menu principal) > **Voltar para a aventura** leva o gato
+  de volta para lá, com os monstros do mapa nascendo de novo. Fechar o jogo
+  fora de casa também salva. Desmaiar não salva: o save continua o último.
 
 ### O povo de Rivera
 

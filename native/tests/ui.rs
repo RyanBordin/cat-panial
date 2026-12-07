@@ -15,6 +15,7 @@ fn settings() -> Settings {
         name: "Prismo".into(),
         in_city: false,
         has_city: false,
+        has_save: false,
     }
 }
 

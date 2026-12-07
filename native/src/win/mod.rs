@@ -400,6 +400,19 @@ fn room_path(name: &str) -> Option<PathBuf> {
     })
 }
 
+/// A aventura salva (mapa e ponto onde o gato parou).
+fn save_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Prismo").join("aventura.txt"))
+}
+
+fn write_save(save: &Option<crate::casa::Save>) {
+    let (Some(p), Some(s)) = (save_path(), save) else { return };
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, s.to_text());
+}
+
 fn config_path() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Prismo").join("prismo-config.json"))
 }
@@ -1351,6 +1364,13 @@ impl App {
                 }
                 self.handle_events();
                 if self.quit {
+                    // Fechando o jogo fora de casa: guarda onde parou.
+                    if let Some(h) = self.house.as_ref() {
+                        let here = h.here();
+                        if here.is_some() {
+                            write_save(&here);
+                        }
+                    }
                     CloseHandle(timer);
                     return;
                 }
@@ -1529,6 +1549,10 @@ impl App {
                 h.set_layout(&l);
             }
         }
+        // A aventura salva (para "Voltar para a aventura").
+        h.save = save_path()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|t| crate::casa::Save::from_text(&t));
         self.casa_hwnd = casinha::create(
             self.hinst,
             self.tray_icon,
@@ -1728,6 +1752,7 @@ impl App {
             name: c.name.clone(),
             in_city: self.house.as_ref().map_or(false, |h| h.in_city()),
             has_city: crate::casa::House::has_city(),
+            has_save: self.house.as_ref().map_or(false, |h| h.can_resume()),
         }
     }
 
@@ -1830,9 +1855,24 @@ impl App {
                     if let Some(h) = self.house.as_mut() {
                         if h.in_city() {
                             h.go_home();
+                            write_save(&h.save);
                         } else if h.go_city() {
                             // Na cidade o jogo é controlar o gato.
                             control = !h.manual;
+                        }
+                    }
+                    if control {
+                        self.toggle_control();
+                    }
+                }
+                crate::ui::Action::Adventure => {
+                    let mut control = false;
+                    if let Some(h) = self.house.as_mut() {
+                        if h.resume() {
+                            control = !h.manual;
+                        } else {
+                            h.notice =
+                                Some(("Não deu para voltar para a aventura.".to_string(), 2.6));
                         }
                     }
                     if control {
