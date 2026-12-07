@@ -22,6 +22,8 @@ PACK = os.environ.get('PIXELARTPACK', os.path.join(HERE, '..', '..', 'pixelartpa
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(PACK, 'mapas')
 os.makedirs(OUT, exist_ok=True)
 T = 16
+# Importado (pelo fundos.py), só lê as peças: não regrava os arquivos daqui.
+WRITE = __name__ == '__main__'
 
 SUN = 'Raven Fantasy - 2D PixelArt Tileset and Sprites - Sun City/All Tileset/32x32.png'
 GARDEN = 'pack2 (2).png'
@@ -137,7 +139,8 @@ def write_extra():
         im.alpha_composite(p, (x, 0))
         P[n] = ('mapas/mundo-pecas.png', x, 0, p.size[0], p.size[1])
         x += p.size[0] + 1
-    im.save(os.path.join(OUT, 'mundo-pecas.png'))
+    if WRITE:
+        im.save(os.path.join(OUT, 'mundo-pecas.png'))
     _sheets['mapas/mundo-pecas.png'] = im
 write_extra()
 
@@ -161,7 +164,8 @@ def write_objs():
         s.append(f' <tile id="{i}" x="{x}" y="{y}" width="{w}" height="{h}">\n  <properties>\n   <property name="nome" value="{n}"/>\n  </properties>\n  <image source="{rel}" width="{im.size[0]}" height="{im.size[1]}"/>\n </tile>')
     s.append('</tileset>')
     open(os.path.join(OUT, 'mundo-objetos.tsx'), 'w').write('\n'.join(s) + '\n')
-write_objs()
+if WRITE:
+    write_objs()
 
 # --- Um mapa -----------------------------------------------------------------
 class Map:
@@ -173,6 +177,9 @@ class Map:
         self.objs = []      # (nome, peça, x, y_base, tipo, pe)
         self.points = []    # (nome, x, y)
         self.doors = []     # (destino, chegada, x, y, w, h)
+        self.props = {}     # propriedades extras do mapa
+        # A folha de objetos (fundos.py usa a sua).
+        self.objs_file, self.obj_first, self.og, self.pieces = 'mundo-objetos.tsx', OBJ_FIRST, og, P
 
     def stamp(self, img, x, y):
         self.ground.alpha_composite(img, (int(x), int(y)))
@@ -193,7 +200,7 @@ class Map:
         self.objs.append((name or n, n, int(x), int(yb), kind, pe))
 
     def thing_c(self, n, cx, yb, pe=None, name=None, kind='chao'):
-        self.thing(n, cx - P[n][3] // 2, yb, pe, name, kind)
+        self.thing(n, cx - self.pieces[n][3] // 2, yb, pe, name, kind)
 
     def write(self):
         # Corta o chão em blocos; os iguais viram o mesmo bloco.
@@ -234,10 +241,17 @@ class Map:
             return oid[0] - 1
         s = ['<?xml version="1.0" encoding="UTF-8"?>',
              f'<map version="1.10" tiledversion="1.11.0" orientation="orthogonal" renderorder="right-down" width="{self.cols}" height="{self.rows}" tilewidth="{T}" tileheight="{T}" infinite="0" nextlayerid="6" nextobjectid="NEXTOBJ">']
+        props = dict(self.props)
         if self.camera:
-            s += [' <properties>', f'  <property name="camera" type="int" value="{self.camera}"/>', ' </properties>']
+            props['camera'] = self.camera
+        if props:
+            s.append(' <properties>')
+            for k, v in props.items():
+                kind = ' type="int"' if isinstance(v, int) else ''
+                s.append(f'  <property name="{k}"{kind} value="{v}"/>')
+            s.append(' </properties>')
         s += [f' <tileset firstgid="1" source="{self.name}-chao.tsx"/>',
-              f' <tileset firstgid="{OBJ_FIRST}" source="mundo-objetos.tsx"/>']
+              f' <tileset firstgid="{self.obj_first}" source="{self.objs_file}"/>']
         s.append(f' <layer id="1" name="chao" width="{self.cols}" height="{self.rows}">\n  <data encoding="csv">\n{csv(grid + 1)}\n</data>\n </layer>')
         col = np.where(self.solid, blk + 1, 0)
         s.append(f' <layer id="2" name="bloqueio" width="{self.cols}" height="{self.rows}" opacity="0.6">\n  <data encoding="csv">\n{csv(col)}\n</data>\n </layer>')
@@ -246,11 +260,11 @@ class Map:
             for nm, n, x, yb, kind, pe in sorted(self.objs, key=lambda o: o[3]):
                 if kind not in kinds:
                     continue
-                w, h = P[n][3], P[n][4]
+                w, h = self.pieces[n][3], self.pieces[n][4]
                 if pe is not None:
-                    out.append(f'  <object id="{nid()}" name="{nm}" type="{kind}" gid="{og(n)}" x="{x}" y="{yb}" width="{w}" height="{h}">\n   <properties>\n    <property name="pe" type="int" value="{pe}"/>\n   </properties>\n  </object>')
+                    out.append(f'  <object id="{nid()}" name="{nm}" type="{kind}" gid="{self.og(n)}" x="{x}" y="{yb}" width="{w}" height="{h}">\n   <properties>\n    <property name="pe" type="int" value="{pe}"/>\n   </properties>\n  </object>')
                 else:
-                    out.append(f'  <object id="{nid()}" name="{nm}" type="{kind}" gid="{og(n)}" x="{x}" y="{yb}" width="{w}" height="{h}"/>')
+                    out.append(f'  <object id="{nid()}" name="{nm}" type="{kind}" gid="{self.og(n)}" x="{x}" y="{yb}" width="{w}" height="{h}"/>')
             out.append(' </objectgroup>')
             s.append('\n'.join(out))
         out = [' <objectgroup id="5" name="gato">']
@@ -744,7 +758,8 @@ def rivera_gate():
     if os.path.exists(p) and 'name="floresta"' not in open(p).read():
         print('aviso: rode tools/rivera/gen.py para o portão de Rivera levar à floresta')
 
-corredor()
-jardim()
-floresta()
-rivera_gate()
+if __name__ == '__main__':
+    corredor()
+    jardim()
+    floresta()
+    rivera_gate()

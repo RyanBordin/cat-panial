@@ -150,7 +150,7 @@ class Terrain:
                 self.img[y + 1, x, :3] = dark
 
     # --- alturas ----------------------------------------------------------
-    def cliffs(self, earth, rim_light, outline=(46, 40, 44)):
+    def cliffs(self, earth, rim_light, outline=(46, 40, 44), stone_col=(150, 142, 132), natural=False):
         """Desenha as paredes onde a altura cai indo para baixo, o contorno
         dos lados e de cima e a beirada clara do alto. Marca o que não dá
         para atravessar (menos onde há escada)."""
@@ -171,17 +171,25 @@ class Terrain:
         # Cores da parede de terra (ou pedra).
         rr = random.Random(self.seed + 31)
         col_noise = noise(W, H, 10, self.seed + 33, 1)
+        rock_noise = noise(W, H, 7, self.seed + 35, 2) if natural else None
         for y, x in zip(*np.nonzero(face & ~stairs)):
             k = dist[y, x]
             st = self.stone[y, x]
-            base = earth if not st else (150, 142, 132)
+            base = earth if not st else stone_col
             if k <= 2:
                 c = shade(base, 1.18)            # beirada iluminada
             elif k >= CLIFF - 1:
                 c = shade(base, 0.62)            # pé da parede (sombra)
             else:
                 f = 0.86 + 0.22 * col_noise[y, x]
-                if st:
+                if st and natural:
+                    # rocha bruta: lascas e veios, sem fiadas
+                    f = 0.72 + 0.5 * rock_noise[y, x]
+                    if rock_noise[y, x] > 0.62 and rock_noise[y - 1, x] <= 0.62:
+                        f = 1.3
+                    elif (x * 7 + (x // 9) * 13) % 23 == 0 and k > 4:
+                        f = 0.6
+                elif st:
                     # pedras: fiadas desencontradas
                     row = (k - 3) // 6
                     if (k - 3) % 6 == 0 or (x + row * 7) % 14 == 0:
