@@ -25,11 +25,17 @@ Ele não atrapalha: não rouba o foco de nenhum programa, não aparece na barra
 de programas abertos e, no Windows, os cliques passam direto pelo espaço
 vazio em volta dele. Só o próprio gatinho é clicável.
 
+E o Prismo tem uma casa. Abrindo o exe, abre a casinha dele: um quartinho em
+pixel art onde ele vive, brinca com a bolinha e dorme na caminha. Pegando o
+controle (Tab), vira um jogo: o Prismo sai do quarto, passa pelo corredor e
+pelo jardim, enfrenta monstros na floresta com espada, escudo e arco e chega
+em **Rivera**, uma cidade enorme cheia de gente, gatos e segredos.
+
 ## Baixar e usar
 
 Vá em [Releases](../../releases) e baixe o `Prismo-x.x.x.exe` (Windows
-10 e 11). É um arquivo só, de menos de 1 MB, que roda sem instalar: é só
-abrir. Para ele abrir junto com o computador, marque **Abrir com o Windows**
+10 e 11). É um arquivo só, de uns 9 MB (os mapas vão dentro dele), que roda
+sem instalar: é só abrir. Para ele abrir junto com o computador, marque **Abrir com o Windows**
 no menu.
 
 Na primeira vez, o Windows pode mostrar "O Windows protegeu o computador",
@@ -229,7 +235,7 @@ casa ele não sai sozinho.
 - **Origem dos quadros da casinha:** os `r_*` foram tirados da folha de sprites de um jogo gratuito do itch.io (s_cat, s_cat_run e s_cat_sleep) que o Ryan indicou como livre. **Antes da Steam:** guardar aqui o link da página e o texto da licença; se a licença não permitir uso comercial, trocar por quadros próprios.
 - **Controlar o gato:** botão "Controlar o gato" no alto da casinha (ou Tab;
   Esc para soltar). Anda com WASD ou setas (Shift corre), clicando no chão ele
-  vai até lá, e Ctrl deita, levanta ou dorme na caminha (perto
+  vai até lá, e Ctrl (ou E) deita, levanta ou dorme na caminha (perto
   dela). O gato sempre olha para o mouse (bate e mira para ele). Espaço rola, estilo Dark Souls: nada machuca o gato no começo da
   rolada. Combate: clique esquerdo bate com a espada, segurar o botão
   direito levanta o escudo (não toma dano), segurar F mira o arco para o
@@ -239,6 +245,14 @@ casa ele não sai sozinho.
   gatilho direito (ou RB) corre, A rola, Y é a ação, X bate, B segura o
   escudo, gatilho esquerdo mira (analógico direito aponta) e Start liga e
   desliga o controle.
+- **Menus:** o menu principal (Jogar, Passear em Rivera, Prismo,
+  Quarto, Configurações, Sair) abre com a casinha. O Esc abre a pausa
+  (Continuar, Voltar para casa ou Passear em Rivera, Prismo, Quarto,
+  Bolinha, Configurações, Menu principal). Em **Prismo** você muda o nome e a
+  pelagem do gato; em **Configurações** ficam os controles e as opções.
+- **Editor do quarto:** em Quarto dá para arrumar os móveis do jeito que
+  quiser: pegar, arrastar, espelhar, mudar o tamanho, trazer móveis novos do
+  catálogo, desfazer e restaurar o quarto original.
 - Fechar a casinha com o gato dentro fecha o jogo. Abrindo junto com o
   Windows (`--pc`), o gato vai direto para a tela.
 
@@ -258,6 +272,52 @@ Ele lê os mapas direto de `pixelartpack/mapas` (ao lado do exe ou até 3 pastas
 acima) e recarrega quando você salva no Tiled. O exe normal leva os mapas
 dentro dele. Outra pasta de mapas: `PRISMO_MAPAS=caminho`. Sem os mapas ou sem o
 pacote de gatos, o exe funciona como antes, sem a casinha.
+
+## Fora de casa: o mundo do Prismo
+
+Controlando o gato, a saída pela esquerda do quarto leva para o mundo. Os
+mapas são grandes, com câmera que segue o gato, e foram gerados por script no
+estilo que o jogo pede: formas orgânicas, desníveis, barrancos e muita
+vegetação (geradores em `tools/mundo` e `tools/rivera`).
+
+- **Corredor de molduras:** o caminho do quarto para fora. As molduras vão
+  guardar conquistas secretas.
+- **Jardim cercado:** flores, laguinho, horta e o portão para a floresta.
+- **Floresta:** árvores, pedras, barrancos e os primeiros **monstros**
+  (gosma, goblin, esqueleto, zumbi, ogro e encapuzado), cada um com o seu
+  jeito de atacar. Cada golpe tira um pedaço das setas de vida; sem vidas, o
+  gato desmaia e acorda em casa. A floresta tem bifurcações: uma leva a
+  Rivera e as outras (praia, pântano, deserto) ainda estão fechadas.
+- **Rivera:** uma cidade de encosta cortada por um rio, com 5 níveis de altura.
+  A Baixada pobre fica na beira do rio, a Praça Grande (chafariz, feira e
+  comércios em volta) fica no meio, o Alto dos Lírios rico e as Oficinas ficam
+  nos terraços e a Prefeitura fica no topo do morro. Também dá para ir direto
+  pelo menu: **Passear em Rivera** e **Voltar para casa**.
+
+### O povo de Rivera
+
+A cidade é bem povoada: **51 moradores com papel** (prefeito, guardas,
+padeira, feirantes, ferreiro, pescadores, mendigo que sabe tudo...), mais **40
+passantes** andando pelas ruas e **14 gatos**.
+
+- Os NPCs são minimalistas, do tamanho do Prismo: cabeça sem olhos,
+  bracinhos e perninhas de 1 pixel, andar em 4 quadros e respirando quando
+  parados. Cada um é montado por peças (cabelo, camisa, calça ou saia,
+  acessório) com as cores de Rivera, de pardos a loiros, e o papel escolhe a
+  roupa. O visual de cada um é sempre o mesmo. As regras ficam em
+  `tools/npcs` e o código em `native/src/povo.rs`.
+- Comerciantes e guardas ficam no lugar deles; os outros andam pelo bairro e
+  os passantes atravessam a cidade.
+- Chegando perto, o morador para, olha para o Prismo e mostra um balãozinho.
+  Com **E** (ou Ctrl, ou Y no controle) ele fala, e muitas falas são pistas
+  dos segredos da cidade.
+- Os gatos usam o desenho do Prismo em outras pelagens e cada um tem o seu
+  jeito: o bando da Baixada anda atrás do chefe, o gato da biblioteca e o do
+  prefeito dormem o tempo todo, o da padaria fica no balcão e os da praça
+  passeiam. Dizem que existe um gato secreto...
+
+Os pontos de cada morador, gato e bicho ficam na camada `povoar` do
+`rivera.tmx` (`npc_<papel>`, `gato_<nome>`, `bicho_<nome>`).
 
 ## Estrutura do projeto
 

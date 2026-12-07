@@ -251,7 +251,7 @@ const CONTROLS: [(&str, &str); 10] = [
     ("Andar", "WASD ou setas"),
     ("Correr", "Shift (segurar)"),
     ("Rolar", "Espaço (só o laranja)"),
-    ("Ação", "Ctrl (sentar, deitar)"),
+    ("Ação", "Ctrl ou E (sentar, falar)"),
     ("Espada", "Clique esquerdo"),
     ("Escudo", "Botão direito"),
     ("Arco", "F (mira no mouse)"),

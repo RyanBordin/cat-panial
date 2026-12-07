@@ -1919,9 +1919,71 @@ pub fn render_world(house: &House, look: &Look, out: &mut Vec<u32>) {
             }
         })
         .collect();
+    sprites.extend(povo_sprites(house, look.scale));
     let blink = house.hit_cool > 0.0 && (house.hit_cool * 14.0) as i64 % 2 == 1;
     let cat = (!blink).then_some(&house.cat);
     render_view_with(&house.room, cat, look, house.view(), &mut sprites, out);
+}
+
+/// O povo que aparece na câmera (NPCs e gatos), com o balãozinho de quem
+/// está do lado do Prismo.
+pub fn povo_sprites(house: &House, scale: i32) -> Vec<Sprite> {
+    let (vx, vy, w, h) = house.view();
+    let m = 40.0;
+    house
+        .povo
+        .gente
+        .iter()
+        .filter(|p| {
+            p.x > (vx as f64) - m
+                && p.x < (vx + w) as f64 + m
+                && p.y > (vy as f64) - m
+                && p.y < (vy + h) as f64 + m * 2.0
+        })
+        .map(|p| {
+            let (x, y) = (p.x.round() as i32, p.y.round() as i32);
+            let mut px: Vec<(i32, i32, u32, f64)> = p
+                .pixels(scale)
+                .into_iter()
+                .map(|(dx, dy, c)| (x + dx, y + dy, c, 1.0))
+                .collect();
+            // Sombrinha no chão.
+            for dx in -4i32..=4 {
+                px.insert(0, (x + dx, y + 1, 0x000000, 0.18));
+            }
+            if p.perto && !p.is_gato() {
+                let top = y - p.altura(scale) - 3;
+                balao(&mut px, x, top);
+            }
+            Sprite { depth: y, px }
+        })
+        .collect()
+}
+
+/// Balãozinho de fala com três pontinhos, com a ponta embaixo em (x, y).
+fn balao(px: &mut Vec<(i32, i32, u32, f64)>, x: i32, y: i32) {
+    const ROW: [&str; 8] = [
+        ".#########.",
+        "#.........#",
+        "#.........#",
+        "#..x.x.x..#",
+        "#.........#",
+        ".####.####.",
+        "....#.#....",
+        ".....#.....",
+    ];
+    let (x0, y0) = (x - 5, y - ROW.len() as i32);
+    for (ry, row) in ROW.iter().enumerate() {
+        for (rx, ch) in row.chars().enumerate() {
+            let c = match ch {
+                '#' => 0x2b2135,
+                'x' => 0x2b2135,
+                '.' if ry > 0 && ry < 5 && rx > 0 && rx < 10 => 0xfbf2e4,
+                _ => continue,
+            };
+            px.push((x0 + rx as i32, y0 + ry as i32, c, 1.0));
+        }
+    }
 }
 
 pub fn render_view_with(
@@ -2067,6 +2129,8 @@ pub struct House {
     parked: Option<Parked>,
     /// Monstros do mapa (os da floresta).
     pub mobs: Vec<crate::monstros::Mob>,
+    /// O povo do mapa: NPCs e outros gatos (os de Rivera).
+    pub povo: crate::povo::Povo,
     /// Depois de apanhar, o gato pisca e não apanha de novo (segundos).
     pub hit_cool: f64,
     /// Aviso no meio da tela: texto e quanto tempo falta. "%n" vira o
@@ -2214,6 +2278,7 @@ impl House {
             cam: (0.0, 0.0),
             parked: None,
             mobs: Vec::new(),
+            povo: Default::default(),
             hit_cool: 0.0,
             notice: None,
             fade: 0.0,
@@ -2344,6 +2409,7 @@ impl House {
                 let _ = p.watch;
             }
             self.mobs.clear();
+            self.povo = Default::default();
             self.hud.refill();
             self.enter_at(arrive);
             self.arrived();
@@ -2373,6 +2439,7 @@ impl House {
         }
         self.enter_at(arrive);
         self.spawn_mobs();
+        self.povo = crate::povo::Povo::do_mapa(&self.room);
         self.arrived();
         true
     }
@@ -2545,6 +2612,19 @@ impl House {
         }
     }
 
+    /// Tecla de ação do lado de alguém da cidade: ele fala (aviso em cima).
+    fn talk(&mut self) -> bool {
+        let Some(i) = self
+            .povo
+            .mais_perto(self.cat.x, self.cat.y, crate::povo::CONVERSA)
+        else {
+            return false;
+        };
+        let p = &self.povo.gente[i];
+        self.notice = Some((format!("{}: {}", p.nome, p.fala), 4.5));
+        true
+    }
+
     /// Sem vidas: desmaia e acorda em casa, com as vidas cheias.
     fn faint(&mut self) {
         let home = self.home_name;
@@ -2555,7 +2635,11 @@ impl House {
 
     /// Algo mexendo na tela sem o gato mexer (monstros, aviso, fade).
     pub fn animating(&self) -> bool {
-        !self.mobs.is_empty() || self.fade > 0.0 || self.notice.is_some() || self.hit_cool > 0.0
+        !self.mobs.is_empty()
+            || !self.povo.is_empty()
+            || self.fade > 0.0
+            || self.notice.is_some()
+            || self.hit_cool > 0.0
     }
 
     /// Exe de teste: se o mapa mudou no disco, lê de novo, e o gato fica
@@ -2635,6 +2719,9 @@ impl House {
             c.guarding = false;
             c.aiming = None;
         }
+        if self.manual && inp.action && self.talk() {
+            inp.action = false;
+        }
         while dt > 1e-6 {
             let d = dt.min(0.05);
             if self.manual {
@@ -2651,6 +2738,8 @@ impl House {
             self.step_arrows(d);
             self.step_ball(d);
             self.step_mobs(d);
+            self.povo
+                .step(&self.room, Some((self.cat.x, self.cat.y)), d);
             self.check_doors();
             self.follow_cam(d, false);
             self.hit_cool = (self.hit_cool - d).max(0.0);
