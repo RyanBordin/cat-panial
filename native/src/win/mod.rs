@@ -2057,9 +2057,9 @@ impl App {
         }
         let down = |vk: u16| (unsafe { GetAsyncKeyState(vk as i32) } as u16) & 0x8000 != 0;
         let any = |vks: &[u16]| vks.iter().any(|&v| down(v));
-        // Tab liga/desliga, Esc desliga, Ctrl é a ação (sentar, deitar,
-        // dormir), Espaço rola.
-        let now = [down(0x09), down(0x1B), down(0x11), down(0x20)];
+        // Tab liga/desliga, Esc desliga, Ctrl ou E é a ação (sentar,
+        // deitar, dormir, falar com quem está do lado), Espaço rola.
+        let now = [down(0x09), down(0x1B), down(0x11) || down(0x45), down(0x20)];
         let prev = self.keys_prev;
         let hit = |i: usize| now[i] && !prev[i];
         let (toggle, stop, action, roll) = (hit(0), hit(1), hit(2), hit(3));
