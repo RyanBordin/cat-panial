@@ -96,7 +96,7 @@ def rust():
     for n, w, h, v, d, e in artes:
         L.append(f'    Arte {{ nome: "{n}", w: {w}, h: {h}, vento: &{v}, sacode_d: &{d}, sacode_e: &{e} }},')
     L.append('];')
-    open(os.path.join(NATIVE, 'cenario_dados.rs'), 'w').write('\n'.join(L) + '\n')
+    open(os.path.join(NATIVE, 'cenario_dados.rs'), 'w', encoding='utf-8').write('\n'.join(L) + '\n')
     return len(artes), len(frames), len(raw), len(blob), len(pal)
 
 
