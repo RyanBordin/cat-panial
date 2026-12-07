@@ -441,18 +441,23 @@ def hall():
     d = ImageDraw.Draw(m.ground)
     # Tapete do corredor, do quarto até a porta, virando para cima no fim.
     dx = W - 72                     # meio da porta dos fundos
-    d.rectangle([0, 104, dx + 22, 151], fill=(92, 48, 52, 255))
-    d.rectangle([0, 107, dx + 19, 148], fill=(150, 62, 60, 255))
-    d.rectangle([dx - 22, 66, dx + 22, 151], fill=(92, 48, 52, 255))
-    d.rectangle([dx - 19, 69, dx + 19, 148], fill=(150, 62, 60, 255))
-    for x in range(6, dx - 20, 12):
-        d.rectangle([x, 124, x + 5, 129], fill=(206, 166, 98, 255))
-    for y in range(76, 100, 12):
-        d.rectangle([dx - 3, y, dx + 2, y + 5], fill=(206, 166, 98, 255))
-    d.line([0, 111, dx - 19, 111], fill=(206, 166, 98, 255))
-    d.line([0, 144, dx + 15, 144], fill=(206, 166, 98, 255))
-    d.line([dx - 15, 73, dx - 15, 111], fill=(206, 166, 98, 255))
-    d.line([dx + 15, 73, dx + 15, 144], fill=(206, 166, 98, 255))
+    # Primeiro a borda escura do L inteiro, depois o vermelho, depois o
+    # dourado: a curva fica sem emenda.
+    for x0, y0, x1, y1 in [(0, 104, dx + 22, 151), (dx - 22, 66, dx + 22, 151)]:
+        d.rectangle([x0, y0, x1, y1], fill=(92, 48, 52, 255))
+    for x0, y0, x1, y1 in [(0, 107, dx + 19, 148), (dx - 19, 69, dx + 19, 148)]:
+        d.rectangle([x0, y0, x1, y1], fill=(150, 62, 60, 255))
+    gold = (206, 166, 98, 255)
+    d.line([0, 111, dx - 15, 111], fill=gold)       # filete de dentro
+    d.line([dx - 15, 73, dx - 15, 111], fill=gold)
+    d.line([dx - 15, 73, dx + 15, 73], fill=gold)
+    d.line([dx + 15, 73, dx + 15, 144], fill=gold)
+    d.line([0, 144, dx + 15, 144], fill=gold)
+    # quadradinhos: pela linha do meio até a curva e subindo até a porta
+    for x in range(6, dx - 6, 12):
+        d.rectangle([x, 124, x + 5, 129], fill=gold)
+    for y in range(124, 78, -12):
+        d.rectangle([dx - 3, y, dx + 2, y + 5], fill=gold)
     # Rodapé escuro e sombra da parede no chão.
     d.rectangle([0, 62, W, 63], fill=(70, 44, 34, 255))
     for k in range(3):
