@@ -25,13 +25,16 @@ struct Screen {
     /// mostrando outra tela).
     aw: i32,
     ah: i32,
+    /// Quantos pixels da imagem mostrada valem um pixel do mapa (a imagem
+    /// do jogo pode vir ampliada para o texto do aviso ficar nítido).
+    k: i32,
     /// Tela cheia: onde a janela estava e a barra de cima guardada.
     saved: Option<(RECT, HMENU)>,
 }
 
 thread_local! {
     static SCREEN: RefCell<Screen> = const {
-        RefCell::new(Screen { px: Vec::new(), w: 0, h: 0, cat: None, aw: 0, ah: 0, saved: None })
+        RefCell::new(Screen { px: Vec::new(), w: 0, h: 0, cat: None, k: 1, aw: 0, ah: 0, saved: None })
     };
 }
 
@@ -156,6 +159,7 @@ pub fn to_map(hwnd: HWND, x: i32, y: i32) -> (f64, f64) {
     SCREEN.with(|s| {
         let s = s.borrow();
         let (k, ox, oy, _, _) = fit(cw, ch, s.w, s.h);
+        let k = k * s.k.max(1) as f64;
         ((x - ox) as f64 / k, (y - oy) as f64 / k)
     })
 }
@@ -165,7 +169,7 @@ pub fn zoom(hwnd: HWND) -> f64 {
     let (cw, ch) = client(hwnd);
     SCREEN.with(|s| {
         let s = s.borrow();
-        fit(cw, ch, s.w, s.h).0
+        fit(cw, ch, s.w, s.h).0 * s.k.max(1) as f64
     })
 }
 
@@ -197,13 +201,28 @@ pub fn screen_point_inside(hwnd: HWND, sx: i32, sy: i32) -> Option<(f64, f64)> {
         let (mx, my) = to_map(hwnd, p.x, p.y);
         SCREEN.with(|s| {
             let s = s.borrow();
-            (mx >= 0.0 && my >= 0.0 && mx < s.w as f64 && my < s.h as f64).then_some((mx, my))
+            let k = s.k.max(1) as f64;
+            (mx >= 0.0 && my >= 0.0 && mx < s.w as f64 / k && my < s.h as f64 / k)
+                .then_some((mx, my))
         })
     }
 }
 
 /// Troca o desenho mostrado e pede para repintar.
 pub fn show(hwnd: HWND, px: &[u32], w_: i32, h_: i32, cat: Option<(i32, i32, i32, i32)>) {
+    show_scaled(hwnd, px, w_, h_, cat, 1);
+}
+
+/// Como `show`, com a imagem já ampliada `k` vezes (o mouse continua em
+/// pixels do mapa).
+pub fn show_scaled(
+    hwnd: HWND,
+    px: &[u32],
+    w_: i32,
+    h_: i32,
+    cat: Option<(i32, i32, i32, i32)>,
+    k: i32,
+) {
     SCREEN.with(|s| {
         let mut s = s.borrow_mut();
         s.px.clear();
@@ -211,6 +230,7 @@ pub fn show(hwnd: HWND, px: &[u32], w_: i32, h_: i32, cat: Option<(i32, i32, i32
         s.w = w_;
         s.h = h_;
         s.cat = cat;
+        s.k = k.max(1);
     });
     unsafe { InvalidateRect(hwnd, null(), 0) };
 }

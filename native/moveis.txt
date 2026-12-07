@@ -1,7 +1,7 @@
 # Móveis do editor do quarto: recortes das folhas compradas (pasta
 # pixelartpack, fora do Git). Só as coordenadas ficam aqui.
 # folha;x;y;largura;altura;categoria
-# Categorias: B = camas, S = sofás e cadeiras, M = mesas, A = armários e estantes, C = cozinha e banheiro, P = plantas, D = enfeites, T = tapetes, W = parede
+# Categorias: B = camas, S = sofás e cadeiras, M = mesas, A = armários e estantes, C = cozinha e banheiro, P = plantas, D = enfeites, T = tapetes, W = parede, U = botões da tela (não aparecem no editor)
 ccsample.png;4;8;39;65;B
 dpack02.png;131;33;26;30;B
 dpack02.png;199;65;18;30;B
@@ -775,3 +775,7 @@ packb.png;211;395;26;16;W
 packb.png;226;417;28;14;W
 packb.png;226;434;28;13;W
 packb.png;8;448;16;31;W
+free.png;192;0;16;16;U
+free.png;208;0;16;16;U
+free.png;224;0;16;16;U
+free.png;240;0;16;16;U

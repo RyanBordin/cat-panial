@@ -126,6 +126,9 @@ pub struct UiInput {
     pub back: bool,
     pub del: bool,
     pub rotate: bool,
+    /// + e - (tamanho do móvel no editor).
+    pub bigger: bool,
+    pub smaller: bool,
     pub undo: bool,
     pub save: bool,
     pub backspace: bool,
@@ -582,14 +585,7 @@ impl Ui {
     /// desenhado (pixels do mapa); a tela `c` tem o tamanho de
     /// `canvas_size`.
     pub fn draw(&mut self, c: &mut Canvas, room: &[u32], house: &House, s: &Settings, look: &Look) {
-        let (mw, mh) = (house.room.data.w, house.room.data.h);
-        // O quarto ampliado.
-        for y in 0..mh * ZOOM {
-            let row = &room[((y / ZOOM) * mw) as usize..((y / ZOOM) * mw + mw) as usize];
-            for x in 0..mw * ZOOM {
-                c.px[(y * c.w + x) as usize] = row[(x / ZOOM) as usize] & 0xff_ffff;
-            }
-        }
+        upscale(c, room, house.room.data.w, house.room.data.h);
         if self.screen() == Some(Screen::Editor) {
             self.editor.draw(c, house);
             return;
@@ -670,6 +666,81 @@ impl Ui {
     }
 }
 
+/// O quarto (pixels do mapa) ampliado ZOOM vezes na tela `c`.
+pub fn upscale(c: &mut Canvas, room: &[u32], mw: i32, mh: i32) {
+    for y in 0..(mh * ZOOM).min(c.h) {
+        let row = &room[((y / ZOOM) * mw) as usize..((y / ZOOM) * mw + mw) as usize];
+        for x in 0..(mw * ZOOM).min(c.w) {
+            c.px[(y * c.w + x) as usize] = row[(x / ZOOM) as usize] & 0xff_ffff;
+        }
+    }
+}
+
+// --- O aviso de como jogar ---------------------------------------------
+
+fn hint_texts(name: &str, manual: bool) -> (String, &'static str) {
+    if manual {
+        ("Soltar".to_string(), "Tab  (Esc abre o menu)")
+    } else {
+        (
+            format!("Clique aqui para controlar o {name}"),
+            "ou aperte Tab  (Esc abre o menu)",
+        )
+    }
+}
+
+/// Onde fica o aviso do canto de cima (pixels da tela ampliada).
+pub fn hint_rect(name: &str, manual: bool) -> (i32, i32, i32, i32) {
+    let (a, b) = hint_texts(name, manual);
+    let w = text_w(&a, 1).max(text_w(b, 1));
+    (4, 4, 40 + w + 8, 36)
+}
+
+pub fn in_rect(r: (i32, i32, i32, i32), x: f64, y: f64) -> bool {
+    x >= r.0 as f64 && y >= r.1 as f64 && x < (r.0 + r.2) as f64 && y < (r.1 + r.3) as f64
+}
+
+/// O botão de jogar (ou de soltar, controlando) com o aviso ao lado, no
+/// canto de cima à esquerda.
+pub fn draw_hint(c: &mut Canvas, name: &str, manual: bool, hover: bool) {
+    let r = hint_rect(name, manual);
+    let (a, b) = hint_texts(name, manual);
+    // Fundo escuro para ler em cima de qualquer parede.
+    c.fill(r.0, r.1, r.2, r.3, PANEL, if hover { 0.92 } else { 0.72 });
+    if hover {
+        c.frame(r.0, r.1, r.2, r.3, EDGE);
+    }
+    // Botões do pacote de interface: tocar e pausar, solto e apertado.
+    let key = match (manual, hover) {
+        (false, false) => "free:192:0",
+        (false, true) => "free:208:0",
+        (true, false) => "free:224:0",
+        (true, true) => "free:240:0",
+    };
+    let (bx, by) = (r.0 + 2, r.1 + 2);
+    if let Some(i) = casa::piece_by_key(key) {
+        let px = casa::piece_pixels(i);
+        let (w, h) = (PIECES[i].w, PIECES[i].h);
+        for y in 0..h {
+            for x in 0..w {
+                let p = px[(y * w + x) as usize];
+                if p != 0 {
+                    c.fill(bx + x * 2, by + y * 2, 2, 2, p & 0xff_ffff, 1.0);
+                }
+            }
+        }
+    } else {
+        // Sem o pacote: um quadrado com um triângulo.
+        c.fill(bx, by, 32, 32, HOT, 1.0);
+        for i in 0..10 {
+            c.fill(bx + 12 + i, by + 6 + i, 1, 20 - 2 * i, DARK, 1.0);
+        }
+    }
+    let ink = if manual { DIM } else { INK };
+    c.text_shadow(bx + 38, by + 3, &a, if hover { EDGE } else { ink }, 1);
+    c.text_shadow(bx + 38, by + 17, b, DIM, 1);
+}
+
 // --- O editor do quarto --------------------------------------------------
 
 /// Um móvel na mão (seguindo o mouse).
@@ -677,6 +748,7 @@ impl Ui {
 struct Held {
     src: Src,
     flip: bool,
+    size: u16,
     /// Onde o mouse segura, em relação ao canto do móvel (pixels do mapa).
     dx: i32,
     dy: i32,
@@ -783,19 +855,46 @@ impl Editor {
         }
     }
 
-    fn size_of(src: Src, house: &House) -> (i32, i32) {
-        match src {
+    fn size_of(src: Src, size: u16, house: &House) -> (i32, i32) {
+        let (w, h) = match src {
             Src::Map(i) => {
                 let o = &house.room.data.objects[i];
                 (o.w, o.h)
             }
             Src::Piece(i) => (PIECES[i].w, PIECES[i].h),
+        };
+        casa::scaled(w, h, size)
+    }
+
+    /// Muda o tamanho do móvel na mão, ou do que está embaixo do mouse
+    /// (esse fica com o pé no mesmo lugar).
+    fn resize(&mut self, house: &mut House, up: bool) {
+        if let Some(h) = self.held.as_mut() {
+            let (w0, h0) = Self::size_of(h.src, h.size, house);
+            h.size = casa::next_size(h.size, up);
+            let (w1, h1) = Self::size_of(h.src, h.size, house);
+            h.dx = h.dx * w1 / w0.max(1);
+            h.dy = h.dy * h1 / h0.max(1);
+        } else if let Some(i) = self.hover {
+            let mut l = house.room.layout();
+            let p = l.0[i];
+            let size = casa::next_size(p.size, up);
+            if size == p.size {
+                return;
+            }
+            self.remember(house);
+            let (w0, h0) = Self::size_of(p.src, p.size, house);
+            let (w1, h1) = Self::size_of(p.src, size, house);
+            l.0[i].size = size;
+            l.0[i].x = p.x + (w0 - w1) / 2;
+            l.0[i].y = p.y + h0 - h1;
+            house.set_layout(&l);
         }
     }
 
     /// Onde o móvel na mão ficaria agora (canto, pixels do mapa).
     fn held_spot(h: &Held, house: &House, mx: f64, my: f64) -> (i32, i32) {
-        let (w, hh) = Self::size_of(h.src, house);
+        let (w, hh) = Self::size_of(h.src, h.size, house);
         let (rw, rh) = (house.room.data.w, house.room.data.h);
         let x = (mx / ZOOM as f64).floor() as i32 - h.dx;
         let y = (my / ZOOM as f64).floor() as i32 - h.dy;
@@ -811,6 +910,7 @@ impl Editor {
             x,
             y,
             flip: h.flip,
+            size: h.size,
         });
         house.set_layout(&l);
     }
@@ -857,6 +957,13 @@ impl Editor {
         } else {
             None
         };
+        // Rodinha no quarto (ou + e -): tamanho do móvel.
+        if inp.wheel != 0 && in_room {
+            self.resize(house, inp.wheel > 0);
+        }
+        if inp.bigger || inp.smaller {
+            self.resize(house, inp.bigger);
+        }
         if inp.undo {
             self.held = None;
             if let Some(l) = self.undo.pop() {
@@ -866,7 +973,7 @@ impl Editor {
         }
         if inp.rotate {
             if let Some(h) = self.held.as_mut() {
-                let (w, _) = Self::size_of(h.src, house);
+                let (w, _) = Self::size_of(h.src, h.size, house);
                 h.flip = !h.flip;
                 h.dx = w - 1 - h.dx;
             } else if let Some(i) = self.hover {
@@ -927,6 +1034,7 @@ impl Editor {
                     self.held = Some(Held {
                         src: p.src,
                         flip: p.flip,
+                        size: p.size,
                         dx: px - p.x,
                         dy: py - p.y,
                         from: Some(p),
@@ -952,6 +1060,7 @@ impl Editor {
                         self.held = Some(Held {
                             src: Src::Piece(i),
                             flip: false,
+                            size: 100,
                             dx: PIECES[i].w / 2,
                             dy: PIECES[i].h - 2,
                             from: None,
@@ -1041,18 +1150,17 @@ impl Editor {
         // O móvel na mão, onde vai ficar.
         if let Some(h) = self.held {
             let (x, y) = Self::held_spot(&h, house, self.mouse.0, self.mouse.1);
-            let (w, hh) = Self::size_of(h.src, house);
-            let px: Vec<u32> = match h.src {
-                Src::Piece(i) => self.thumb(i).clone(),
-                Src::Map(i) => {
-                    let o = &house.room.data.objects[i];
-                    casa::unpack(o.px, house.room.data.pal, (o.w * o.h) as usize)
-                }
+            let p = Placed {
+                src: h.src,
+                x,
+                y,
+                flip: h.flip,
+                size: h.size,
             };
+            let (w, hh, px) = casa::placed_pixels(house.room.data, &p);
             for yy in 0..hh {
                 for xx in 0..w {
-                    let sx = if h.flip { w - 1 - xx } else { xx };
-                    let p = px[(yy * w + sx) as usize];
+                    let p = px[(yy * w + xx) as usize];
                     if p != 0 {
                         c.fill(
                             (x + xx) * ZOOM,
@@ -1066,6 +1174,10 @@ impl Editor {
                 }
             }
             c.frame(x * ZOOM - 1, y * ZOOM - 1, w * ZOOM + 2, hh * ZOOM + 2, HOT);
+            if h.size != 100 {
+                let t = format!("{}%", h.size);
+                c.text_shadow(x * ZOOM, (y * ZOOM - 14).max(0), &t, INK, 1);
+            }
         }
         // A barra.
         c.fill(0, y0, cw, c.h - y0, PANEL, 1.0);
@@ -1142,10 +1254,15 @@ impl Editor {
             .last()
             .copied()
             .unwrap_or((0, 0, 0, 0));
-        let hint = "R espelha  Del apaga  Ctrl+Z";
+        let hint = "Ctrl+Z desfaz";
         let tw = text_w(hint, 1);
         if last.0 + last.2 + 8 + tw < cw {
             c.text(cw - tw - 6, y0 + BUTTONS_Y + 4, hint, DIM, 1);
         }
+        // As teclas do quarto, numa faixa logo acima da barra.
+        let keys = "Rodinha ou +/-: tamanho    R: espelha    Delete: apaga";
+        let tw = text_w(keys, 1);
+        c.fill(0, y0 - 16, cw, 16, PANEL, 0.7);
+        c.text(((cw - tw) / 2).max(2), y0 - 13, keys, INK, 1);
     }
 }

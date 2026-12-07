@@ -433,7 +433,8 @@ fn espada_escudo_e_flecha() {
     assert!(h.arrows.is_empty());
 }
 
-/// O gato olha para o mouse: anda de costas para ele e bate para o lado dele.
+/// O mouse só vira o gato no clique: andando, ele olha para onde anda; o
+/// golpe vai para o lado do mouse.
 #[test]
 fn olha_e_bate_para_o_lado_do_mouse() {
     let Some(mut h) = House::new() else { return };
@@ -449,7 +450,7 @@ fn olha_e_bate_para_o_lado_do_mouse() {
             },
         );
     }
-    assert_eq!(h.cat.face, -1);
+    assert_eq!(h.cat.face, 1, "virou pro mouse sem clicar");
     h.step(
         0.02,
         &casa::Input {
@@ -475,6 +476,17 @@ fn olha_e_bate_para_o_lado_do_mouse() {
             0.02,
             &casa::Input {
                 look: Some((40.0, 0.0)),
+                ..Default::default()
+            },
+        );
+    }
+    assert_eq!(h.cat.face, -1, "virou pro mouse parado");
+    for _ in 0..10 {
+        h.step(
+            0.02,
+            &casa::Input {
+                dx: 1.0,
+                look: mouse_left,
                 ..Default::default()
             },
         );
