@@ -14,8 +14,12 @@ pub struct RoomData {
     pub tile: i32,
     pub cols: i32,
     pub rows: i32,
+    /// Largura da câmera (pixels do mapa) dita no mapa, ou 0.
+    pub camera: i32,
     pub pal: &'static [u32],
+    /// Quadradinhos diferentes do fundo (RLE) e qual vai em cada lugar.
     pub bg: &'static [u8],
+    pub bg_map: &'static [u16],
     pub solid: &'static [u8],
     pub objects: &'static [ObjData],
     pub points: &'static [(&'static str, i32, i32)],
@@ -101,6 +105,11 @@ pub mod ao_vivo {
         Box::leak(v.into_boxed_slice())
     }
 
+    /// A pasta tem o mapa `name`?
+    pub fn exists(name: &str) -> bool {
+        folder().map_or(false, |d| d.join(format!("{name}.tmx")).exists())
+    }
+
     /// Lê o mapa `name` da pasta. Cada leitura fica na memória até o fim
     /// (é só para testar mapas).
     pub fn load(name: &str) -> Option<(&'static RoomData, Watch)> {
@@ -140,8 +149,10 @@ pub mod ao_vivo {
             tile: m.tile,
             cols: m.cols,
             rows: m.rows,
+            camera: m.camera,
             pal: leak(m.pal),
             bg: leak(m.bg),
+            bg_map: leak(m.bg_map),
             solid: leak(m.solid),
             objects: leak(objects),
             points: leak(m.points.into_iter().map(|(n, x, y)| (s(n), x, y)).collect()),
@@ -172,6 +183,72 @@ pub fn unpack(data: &[u8], pal: &[u32], n: usize) -> Vec<u32> {
 
 /// Lado de cada célula da grade de caminhos, em pixels do mapa.
 pub const CELL: i32 = 4;
+
+/// Lado dos quadradinhos do fundo (o mesmo do build).
+pub const BLOCK: i32 = 16;
+
+/// O fundo do mapa em quadradinhos: cada um diferente fica uma vez só na
+/// memória (a cidade tem milhões de pixels, mas pouca coisa diferente).
+pub struct Bg {
+    pub w: i32,
+    pub h: i32,
+    bw: i32,
+    map: &'static [u16],
+    px: Vec<u32>,
+}
+
+impl Bg {
+    pub fn new(data: &RoomData) -> Bg {
+        let n = data
+            .bg_map
+            .iter()
+            .map(|&i| i as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let px = unpack(data.bg, data.pal, n * (BLOCK * BLOCK) as usize);
+        Bg {
+            w: data.w,
+            h: data.h,
+            bw: (data.w + BLOCK - 1) / BLOCK,
+            map: data.bg_map,
+            px,
+        }
+    }
+
+    /// Pixel do fundo (0xFF_RRGGBB, ou 0 vazio).
+    pub fn at(&self, x: i32, y: i32) -> u32 {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h {
+            return 0;
+        }
+        let b = self.map[((y / BLOCK) * self.bw + x / BLOCK) as usize] as usize;
+        self.px[b * (BLOCK * BLOCK) as usize + ((y % BLOCK) * BLOCK + x % BLOCK) as usize]
+    }
+
+    /// Copia uma linha do fundo (de x0, n pixels) para `out`, sem o alfa.
+    fn row(&self, x0: i32, y: i32, out: &mut [u32]) {
+        let n = out.len() as i32;
+        if y < 0 || y >= self.h {
+            out.fill(0);
+            return;
+        }
+        let mut x = x0;
+        while x < x0 + n {
+            let i = (x - x0) as usize;
+            if x < 0 || x >= self.w {
+                out[i] = 0;
+                x += 1;
+                continue;
+            }
+            let b = self.map[((y / BLOCK) * self.bw + x / BLOCK) as usize] as usize;
+            let base = b * (BLOCK * BLOCK) as usize + ((y % BLOCK) * BLOCK) as usize;
+            let k = (BLOCK - x % BLOCK).min(x0 + n - x);
+            for j in 0..k {
+                out[i + j as usize] = self.px[base + (x % BLOCK + j) as usize] & 0xff_ffff;
+            }
+            x += k;
+        }
+    }
+}
 
 /// Um móvel do editor (recorte de uma folha comprada).
 pub struct PieceData {
@@ -413,12 +490,19 @@ impl Obj {
 
 pub struct Room {
     pub data: &'static RoomData,
-    pub bg: Vec<u32>,
+    pub bg: Bg,
     pub objs: Vec<Obj>,
     pub gw: i32,
     pub gh: i32,
     pub free: Vec<bool>,
+    /// Móveis perto de cada pedaço de NEAR x NEAR pixels (para não olhar
+    /// todos os objetos da cidade a cada passo).
+    near: Vec<Vec<u32>>,
+    nw: i32,
 }
+
+/// Lado dos pedaços do índice de móveis.
+const NEAR: i32 = 64;
 
 fn is_bed(name: &str) -> bool {
     name.starts_with("caminha")
@@ -487,7 +571,7 @@ impl Room {
     }
 
     pub fn with_layout(data: &'static RoomData, layout: &Layout) -> Room {
-        let bg = unpack(data.bg, data.pal, (data.w * data.h) as usize);
+        let bg = Bg::new(data);
         let (gw, gh) = (data.w / CELL, data.h / CELL);
         let mut room = Room {
             data,
@@ -496,6 +580,8 @@ impl Room {
             gw,
             gh,
             free: Vec::new(),
+            near: Vec::new(),
+            nw: 1,
         };
         room.set_layout(layout);
         room
@@ -531,6 +617,20 @@ impl Room {
                 }
             }
         }
+        // Índice dos móveis por pedaço do mapa (com uma folga em volta).
+        self.nw = (self.data.w + NEAR - 1) / NEAR;
+        let nh = (self.data.h + NEAR - 1) / NEAR;
+        self.near = vec![Vec::new(); (self.nw * nh) as usize];
+        for (i, o) in self.objs.iter().enumerate() {
+            let (x0, y0) = ((o.x - 8).max(0) / NEAR, (o.y - 8).max(0) / NEAR);
+            let x1 = ((o.x + o.w + 8) / NEAR).min(self.nw - 1);
+            let y1 = ((o.y + o.h + 8) / NEAR).min(nh - 1);
+            for cy in y0..=y1 {
+                for cx in x0..=x1 {
+                    self.near[(cy * self.nw + cx) as usize].push(i as u32);
+                }
+            }
+        }
         self.free = vec![false; (self.gw * self.gh) as usize];
         for cy in 0..self.gh {
             for cx in 0..self.gw {
@@ -554,6 +654,21 @@ impl Room {
                 })
                 .collect(),
         )
+    }
+
+    /// Os móveis que podem estar em (x, y) (folga de 8 px).
+    fn near(&self, x: i32, y: i32) -> impl Iterator<Item = &Obj> {
+        let k = if x < 0 || y < 0 || x >= self.data.w || y >= self.data.h {
+            usize::MAX
+        } else {
+            ((y / NEAR) * self.nw + x / NEAR) as usize
+        };
+        self.near
+            .get(k)
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .map(move |&i| &self.objs[i as usize])
     }
 
     /// O móvel desenhado por cima no ponto (índice em `objs`).
@@ -582,7 +697,7 @@ impl Room {
     pub fn blocks_point(&self, x: f64, y: f64) -> bool {
         let (x, y) = (x.round() as i32, y.round() as i32);
         self.solid_tile(x, y)
-            || self.objs.iter().any(|o| {
+            || self.near(x, y).any(|o| {
                 o.foot.map_or(false, |(x0, y0, x1, y1)| {
                     x >= x0 && x < x1 && y >= y0 && y < y1
                 })
@@ -594,7 +709,7 @@ impl Room {
     pub fn blocks_ball(&self, x: f64, y: f64) -> bool {
         let (x, y) = (x.round() as i32, y.round() as i32);
         self.solid_tile(x, y)
-            || self.objs.iter().any(|o| {
+            || self.near(x, y).any(|o| {
                 o.foot.is_some() && x >= o.x && x < o.x + o.w && y >= o.y && y < o.y + o.h + 2
             })
     }
@@ -630,7 +745,7 @@ impl Room {
                 return false;
             }
         }
-        !self.objs.iter().any(|o| {
+        !self.near(x, y).any(|o| {
             o.foot.map_or(false, |(x0, y0, x1, y1)| {
                 x + HALF > x0 && x - HALF < x1 && y + 1 > y0 && y - 2 < y1
             })
@@ -1736,10 +1851,30 @@ impl Look<'_> {
 
 /// Desenha o cômodo com o gato em `out` (0xRRGGBB, w x h do mapa).
 pub fn render(room: &Room, cat: Option<&Cat>, look: &Look, out: &mut Vec<u32>) {
-    let (w, h) = (room.data.w, room.data.h);
+    render_view(room, cat, look, (0, 0, room.data.w, room.data.h), out);
+}
+
+/// Desenha só o pedaço `view` (x, y, largura, altura, em pixels do mapa)
+/// do cômodo com o gato: é o que a câmera mostra num mapa grande.
+pub fn render_view(
+    room: &Room,
+    cat: Option<&Cat>,
+    look: &Look,
+    view: (i32, i32, i32, i32),
+    out: &mut Vec<u32>,
+) {
+    let (vx, vy, w, h) = view;
     out.clear();
-    out.extend(room.bg.iter().map(|&p| p & 0xff_ffff));
+    out.resize((w * h) as usize, 0);
+    for y in 0..h {
+        room.bg.row(
+            vx,
+            vy + y,
+            &mut out[(y * w) as usize..((y + 1) * w) as usize],
+        );
+    }
     let put = |out: &mut Vec<u32>, x: i32, y: i32, c: u32| {
+        let (x, y) = (x - vx, y - vy);
         if x >= 0 && y >= 0 && x < w && y < h {
             out[(y * w + x) as usize] = c;
         }
@@ -1757,7 +1892,7 @@ pub fn render(room: &Room, cat: Option<&Cat>, look: &Look, out: &mut Vec<u32>) {
                 put(out, x0 + dx, y0 + dy, c);
             }
             for (dx, dy, c, a) in sword_pixels(cat, frame, look.scale) {
-                let (x, y) = (x0 + dx, y0 + dy);
+                let (x, y) = (x0 + dx - vx, y0 + dy - vy);
                 if x >= 0 && y >= 0 && x < w && y < h {
                     let i = (y * w + x) as usize;
                     out[i] = blend(out[i], c, a);
@@ -1765,18 +1900,25 @@ pub fn render(room: &Room, cat: Option<&Cat>, look: &Look, out: &mut Vec<u32>) {
             }
         }
     };
-    let mut order: Vec<&Obj> = room.objs.iter().collect();
+    // Só o que aparece na câmera.
+    let mut order: Vec<&Obj> = room
+        .objs
+        .iter()
+        .filter(|o| o.x < vx + w && o.x + o.w > vx && o.y < vy + h && o.y + o.h > vy)
+        .collect();
     order.sort_by_key(|o| o.depth);
     for o in order {
         if !cat_drawn && feet < o.depth {
             draw_cat(out);
             cat_drawn = true;
         }
-        for y in 0..o.h {
-            for x in 0..o.w {
+        let (ya, yb) = ((vy - o.y).max(0), (vy + h - o.y).min(o.h));
+        let (xa, xb) = ((vx - o.x).max(0), (vx + w - o.x).min(o.w));
+        for y in ya..yb {
+            for x in xa..xb {
                 let p = o.px[(y * o.w + x) as usize];
                 if p != 0 {
-                    put(out, o.x + x, o.y + y, p & 0xff_ffff);
+                    out[((o.y + y - vy) * w + o.x + x - vx) as usize] = p & 0xff_ffff;
                 }
             }
         }
@@ -1820,6 +1962,29 @@ pub struct House {
     /// Indo atrás da bolinha; tempo até refazer o caminho.
     pub chase: bool,
     replan: f64,
+    /// Tamanho da janela da casinha em pixels do mapa (o quarto): a câmera
+    /// de um mapa maior mostra um pedaço com essa proporção.
+    pub screen: (i32, i32),
+    /// Canto de cima da câmera no mapa.
+    pub cam: (f64, f64),
+    /// Na cidade: o quarto guardado para voltar.
+    parked: Option<Parked>,
+}
+
+/// O nome do mapa da cidade (pixelartpack/mapas/rivera.tmx).
+pub const CITY: &str = "rivera";
+
+#[cfg(feature = "mapas-ao-vivo")]
+type Watch = ao_vivo::Watch;
+#[cfg(not(feature = "mapas-ao-vivo"))]
+type Watch = ();
+
+/// O quarto guardado enquanto o gato passeia.
+struct Parked {
+    room: Room,
+    ball: Option<RoomBall>,
+    #[allow(dead_code)]
+    watch: Option<Watch>,
 }
 
 /// A bolinha no chão do quarto: posição no chão, altura (quando quica) e
@@ -1898,36 +2063,33 @@ impl House {
         Some(h)
     }
 
-    fn build() -> Option<House> {
+    /// Os dados de um mapa pelo nome (no exe de teste, lidos da pasta).
+    fn room_data(name: &str, exact: bool) -> Option<(&'static RoomData, Option<Watch>)> {
         #[cfg(feature = "mapas-ao-vivo")]
-        if let Some((data, w)) = ao_vivo::load("sala") {
-            let room = Room::new(data);
-            let cat = Cat::new(&room);
-            return Some(House {
-                room,
-                cat,
-                manual: false,
-                hud: Hud::default(),
-                arrows: Vec::new(),
-                ball: None,
-                needs: crate::mind::Needs::new(),
-                energy: 3,
-                quiet: false,
-                mouse: None,
-                mouse_prev: None,
-                mouse_speed: 0.0,
-                heart: 0.0,
-                awake_for: 0.0,
-                pounce_cool: 0.0,
-                chase: false,
-                replan: 0.0,
-                watch: Some(w),
-            });
+        if ao_vivo::folder().is_some() {
+            if exact && !ao_vivo::exists(name) {
+                return None;
+            }
+            if let Some((data, w)) = ao_vivo::load(name) {
+                return Some((data, Some(w)));
+            }
         }
-        let data = ROOMS.iter().find(|r| r.name == "sala").or(ROOMS.first())?;
+        let data =
+            ROOMS
+                .iter()
+                .find(|r| r.name == name)
+                .or(if exact { None } else { ROOMS.first() })?;
+        Some((data, None))
+    }
+
+    fn build() -> Option<House> {
+        let (data, _w) = Self::room_data("sala", false)?;
         let room = Room::new(data);
         let cat = Cat::new(&room);
         Some(House {
+            screen: (room.data.w, room.data.h),
+            cam: (0.0, 0.0),
+            parked: None,
             room,
             cat,
             manual: false,
@@ -1946,8 +2108,150 @@ impl House {
             chase: false,
             replan: 0.0,
             #[cfg(feature = "mapas-ao-vivo")]
-            watch: None,
+            watch: _w,
         })
+    }
+
+    // --- Câmera e cidade -------------------------------------------------
+
+    /// O que a câmera mostra: (x, y, largura, altura) em pixels do mapa. Um
+    /// mapa que cabe na janela aparece inteiro; um maior (a cidade) mostra
+    /// um pedaço em volta do gato, do tamanho da janela da casinha (ou da
+    /// largura `camera` dita no mapa, com a mesma proporção).
+    pub fn view(&self) -> (i32, i32, i32, i32) {
+        let (w, h) = self.view_size();
+        if (w, h) == (self.room.data.w, self.room.data.h) {
+            return (0, 0, w, h);
+        }
+        (self.cam.0.round() as i32, self.cam.1.round() as i32, w, h)
+    }
+
+    pub fn view_size(&self) -> (i32, i32) {
+        let d = self.room.data;
+        let (sw, sh) = self.screen;
+        if d.camera <= 0 && d.w <= sw && d.h <= sh {
+            return (d.w, d.h);
+        }
+        let vw = if d.camera > 0 { d.camera } else { sw };
+        let vh = ((vw as f64) * sh as f64 / sw.max(1) as f64).round() as i32;
+        (vw.min(d.w), vh.min(d.h))
+    }
+
+    /// Ponto da imagem mostrada (pixels da câmera) para o mapa.
+    pub fn to_world(&self, x: f64, y: f64) -> (f64, f64) {
+        let (vx, vy, _, _) = self.view();
+        (x + vx as f64, y + vy as f64)
+    }
+
+    /// A câmera vai atrás do gato (suave), sem sair do mapa.
+    fn follow_cam(&mut self, dt: f64, snap: bool) {
+        let (vw, vh) = self.view_size();
+        let d = self.room.data;
+        let tx = (self.cat.x - vw as f64 / 2.0).clamp(0.0, (d.w - vw).max(0) as f64);
+        let ty = (self.cat.y - 10.0 - vh as f64 / 2.0).clamp(0.0, (d.h - vh).max(0) as f64);
+        if snap {
+            self.cam = (tx, ty);
+        } else {
+            let k = 1.0 - (-dt * 8.0).exp();
+            self.cam.0 += (tx - self.cam.0) * k;
+            self.cam.1 += (ty - self.cam.1) * k;
+        }
+    }
+
+    /// A câmera ainda está indo atrás do gato?
+    pub fn cam_moving(&self) -> bool {
+        let (vw, vh) = self.view_size();
+        if (vw, vh) == (self.room.data.w, self.room.data.h) {
+            return false;
+        }
+        let d = self.room.data;
+        let tx = (self.cat.x - vw as f64 / 2.0).clamp(0.0, (d.w - vw).max(0) as f64);
+        let ty = (self.cat.y - 10.0 - vh as f64 / 2.0).clamp(0.0, (d.h - vh).max(0) as f64);
+        (tx - self.cam.0).abs() + (ty - self.cam.1).abs() > 0.5
+    }
+
+    /// Está na cidade (fora de casa)?
+    pub fn in_city(&self) -> bool {
+        self.parked.is_some()
+    }
+
+    /// O exe tem a cidade de Rivera?
+    pub fn has_city() -> bool {
+        Self::room_data(CITY, true).is_some()
+    }
+
+    /// Sai de casa e vai passear na cidade: o gato aparece na porta da casa
+    /// dele lá, e o quarto (com a bolinha) fica guardado.
+    pub fn go_city(&mut self) -> bool {
+        if self.in_city() {
+            return true;
+        }
+        let Some((data, _w)) = Self::room_data(CITY, true) else {
+            return false;
+        };
+        let city = Room::new(data);
+        let home = std::mem::replace(&mut self.room, city);
+        let ball = self.ball.take();
+        #[cfg(feature = "mapas-ao-vivo")]
+        let watch = std::mem::replace(&mut self.watch, _w);
+        #[cfg(not(feature = "mapas-ao-vivo"))]
+        let watch = _w;
+        self.parked = Some(Parked {
+            room: home,
+            ball,
+            watch,
+        });
+        self.enter_at("entrada");
+        true
+    }
+
+    /// Volta para casa (o quarto como estava).
+    pub fn go_home(&mut self) {
+        let Some(p) = self.parked.take() else { return };
+        self.room = p.room;
+        self.ball = p.ball;
+        #[cfg(feature = "mapas-ao-vivo")]
+        {
+            self.watch = p.watch;
+        }
+        #[cfg(not(feature = "mapas-ao-vivo"))]
+        let _ = p.watch;
+        self.enter_at("entrada");
+    }
+
+    /// Põe o gato no ponto do mapa (ou no chão livre mais perto), parado.
+    fn enter_at(&mut self, point: &str) {
+        let manual = self.manual;
+        let hud = std::mem::take(&mut self.hud);
+        let face = self.cat.face;
+        self.cat = Cat::new(&self.room);
+        if let Some((x, y)) = self.room.point(point) {
+            if let Some(c) = self.room.nearest_free(x, y) {
+                let (x, y) = Room::center(c);
+                self.cat.x = x;
+                self.cat.y = y;
+            }
+        }
+        self.cat.face = face;
+        self.hud = hud;
+        self.manual = manual;
+        self.arrows.clear();
+        self.chase = false;
+        self.follow_cam(0.0, true);
+    }
+
+    /// Na cidade, o gato que chega na porta de casa entra.
+    fn city_doors(&mut self, up: bool) {
+        if !self.in_city() || !self.manual {
+            return;
+        }
+        if let Some((x, y)) = self.room.point("casa") {
+            let near = (self.cat.x - x).abs() < 12.0 && (self.cat.y - y).abs() < 8.0;
+            // Só entra indo para cima (para a porta).
+            if near && up {
+                self.go_home();
+            }
+        }
     }
 
     /// Exe de teste: se o mapa mudou no disco, lê de novo, e o gato fica
@@ -2042,6 +2346,8 @@ impl House {
             self.arrows.append(&mut self.cat.shots);
             self.step_arrows(d);
             self.step_ball(d);
+            self.city_doors(inp.dy < -0.5);
+            self.follow_cam(d, false);
             dt -= d;
         }
     }
@@ -2747,8 +3053,9 @@ pub fn weapon_pixels(frame: &str, face: i32, scale: i32) -> Vec<(i32, i32, u32)>
 /// Flechas e a mira, por cima da cena.
 pub fn render_fx(house: &House, out: &mut [u32]) {
     render_ball(house, out);
-    let (w, h) = (house.room.data.w, house.room.data.h);
+    let (vx, vy, w, h) = house.view();
     let mut put = |x: i32, y: i32, c: u32, a: f64| {
+        let (x, y) = (x - vx, y - vy);
         if x >= 0 && y >= 0 && x < w && y < h {
             let i = (y * w + x) as usize;
             out[i] = blend(out[i], c, a);
@@ -2968,8 +3275,9 @@ fn pixel_alpha(a: f64) -> f64 {
 
 /// A bolinha do quarto: sombra no chão e a bolinha (vermelha, com brilho).
 pub fn render_ball(house: &House, out: &mut [u32]) {
-    let (w, h) = (house.room.data.w, house.room.data.h);
+    let (vx, vy, w, h) = house.view();
     let mut put = |x: i32, y: i32, c: u32, a: f64| {
+        let (x, y) = (x - vx, y - vy);
         if x >= 0 && y >= 0 && x < w && y < h {
             let i = (y * w + x) as usize;
             out[i] = blend(out[i], c, a);
