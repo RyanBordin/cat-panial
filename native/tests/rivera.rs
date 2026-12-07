@@ -48,9 +48,13 @@ fn passeio_em_rivera() {
         (0.7, -0.7),
         (-0.7, -0.7),
     ];
+    // Sorteio fixo (LCG): uma sequência periódica de direções se anula e
+    // deixa o gato rodando em volta do ponto de partida.
+    let mut seed = 12345u64;
     let mut far = 0.0f64;
     for k in 0..400 {
-        let (dx, dy) = dirs[(k * 7 + k / 3) % dirs.len()];
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let (dx, dy) = dirs[(seed >> 33) as usize % dirs.len()];
         let inp = input(dx, dy, k % 3 == 0);
         for _ in 0..12 {
             h.step(1.0 / 30.0, &inp);
