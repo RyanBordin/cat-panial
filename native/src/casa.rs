@@ -2558,20 +2558,6 @@ impl House {
         !self.mobs.is_empty() || self.fade > 0.0 || self.notice.is_some() || self.hit_cool > 0.0
     }
 
-    /// Na cidade, o gato que chega na porta de casa entra.
-    fn city_doors(&mut self, up: bool) {
-        if !self.in_city() || !self.manual {
-            return;
-        }
-        if let Some((x, y)) = self.room.point("casa") {
-            let near = (self.cat.x - x).abs() < 12.0 && (self.cat.y - y).abs() < 8.0;
-            // Só entra indo para cima (para a porta).
-            if near && up {
-                self.go_home();
-            }
-        }
-    }
-
     /// Exe de teste: se o mapa mudou no disco, lê de novo, e o gato fica
     /// onde estava (ou no chão livre mais perto). Devolve se recarregou.
     pub fn reload_if_changed(&mut self) -> bool {
@@ -2664,7 +2650,6 @@ impl House {
             self.arrows.append(&mut self.cat.shots);
             self.step_arrows(d);
             self.step_ball(d);
-            self.city_doors(inp.dy < -0.5);
             self.step_mobs(d);
             self.check_doors();
             self.follow_cam(d, false);

@@ -89,9 +89,10 @@ fn passeio_em_rivera() {
     assert_eq!(h.view(), (0, 0, screen.0, screen.1));
 }
 
-/// Entrando pela porta de casa na cidade, o gato volta para o quarto.
+/// A porta da casa do Prismo em Rivera é só cenário: encostar nela não
+/// leva de volta para o quarto (o caminho de volta é pela floresta).
 #[test]
-fn porta_de_casa() {
+fn porta_de_casa_nao_teleporta() {
     if !casa::available() || !House::has_city() {
         return;
     }
@@ -103,14 +104,8 @@ fn porta_de_casa() {
     h.cat.y = y + 14.0;
     for _ in 0..60 {
         h.step(1.0 / 30.0, &input(0.0, -1.0, false));
-        if !h.in_city() {
-            return;
-        }
+        assert!(h.in_city(), "a porta de casa levou de volta ao quarto");
     }
-    panic!(
-        "não entrou em casa: gato em ({}, {}), porta em ({x}, {y})",
-        h.cat.x, h.cat.y
-    );
 }
 
 /// Prévia: CIDADE_FILME=pasta grava os quadros (ppm) de um passeio.
