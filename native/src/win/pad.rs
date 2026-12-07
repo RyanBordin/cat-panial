@@ -48,6 +48,8 @@ pub struct PadInput {
     /// Botões apertados agora (só no quadro em que desceram).
     pub action: bool,
     pub roll: bool,
+    /// Segurando A (lá no alto, olhar longe).
+    pub roll_held: bool,
     pub toggle: bool,
     /// Combate: X bate (ou atira mirando), B segura o escudo, gatilho
     /// esquerdo mira (o analógico direito aponta).
@@ -161,6 +163,7 @@ impl Pad {
             run: g.right_trigger > 60 || b & BTN_RB != 0,
             action: pressed & BTN_Y != 0,
             roll: pressed & BTN_A != 0,
+            roll_held: b & BTN_A != 0,
             toggle: pressed & START != 0,
             attack: pressed & BTN_X != 0,
             attack_held: b & BTN_X != 0,

@@ -26,6 +26,9 @@ pub struct RoomData {
     pub points: &'static [(&'static str, i32, i32)],
     /// Passagens para outros mapas.
     pub doors: &'static [DoorData],
+    /// Coisas altas desenhadas no chão (árvores da mata): x, y, largura e
+    /// altura. O gato sobe nelas como nos móveis altos.
+    pub highs: &'static [(i32, i32, i32, i32)],
 }
 
 /// Uma passagem: andando para dentro do retângulo, o gato vai para o mapa
@@ -184,6 +187,7 @@ pub mod ao_vivo {
                     })
                     .collect(),
             ),
+            highs: leak(m.highs),
         }));
         let files = deps
             .into_iter()
@@ -743,6 +747,86 @@ impl Room {
             })
     }
 
+    /// O lugar alto mais perto de (x, y) onde o gato alcança subir: um
+    /// móvel alto (árvore, poste, casa, prédio) ou uma árvore desenhada no
+    /// chão (retângulo `alto` do mapa).
+    pub fn high_near(&self, x: f64, y: f64) -> Option<HighSpot> {
+        // Distância do ponto até o retângulo (0 dentro).
+        let dist = |x0: f64, y0: f64, x1: f64, y1: f64| {
+            let dx = (x0 - x).max(x - x1).max(0.0);
+            let dy = (y0 - y).max(y - y1).max(0.0);
+            dx.hypot(dy)
+        };
+        let near_pt = |x0: f64, y0: f64, x1: f64, y1: f64| (x.clamp(x0, x1), y.clamp(y0, y1));
+        let mut best: Option<(f64, HighSpot)> = None;
+        let mut offer = |d: f64, spot: HighSpot| {
+            if d <= CLIMB_REACH && best.map_or(true, |(b, _)| d < b) {
+                best = Some((d, spot));
+            }
+        };
+        for o in &self.objs {
+            if o.flat || o.h < CLIMB_MIN {
+                continue;
+            }
+            let Some((x0, y0, x1, y1)) = o.foot else {
+                continue;
+            };
+            let d = dist(x0 as f64, y0 as f64, x1 as f64, y1 as f64);
+            if d > CLIMB_REACH {
+                continue;
+            }
+            // O ponto mais alto do meio do desenho: lá vão os pés.
+            let cx = o.w / 2;
+            let mut top = o.h;
+            let mut at = cx;
+            for c in (cx - 3).max(0)..(cx + 4).min(o.w) {
+                if let Some(r) = (0..o.h).find(|&r| o.px[(r * o.w + c) as usize] != 0) {
+                    if r < top {
+                        top = r;
+                        at = c;
+                    }
+                }
+            }
+            if top >= o.h {
+                continue;
+            }
+            let sink = (o.h as f64 * 0.1).clamp(3.0, 12.0);
+            offer(
+                d,
+                HighSpot {
+                    top: ((o.x + at) as f64 + 0.5, (o.y + top) as f64 + sink),
+                    depth: o.depth + 1,
+                    near: near_pt(x0 as f64, y0 as f64, x1 as f64, y1 as f64),
+                    mid: ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0),
+                },
+            );
+        }
+        for &(hx, hy, hw, hh) in self.data.highs {
+            if hh < CLIMB_MIN {
+                continue;
+            }
+            // A copa toda bloqueia: vale chegar perto de qualquer lado.
+            let r = (
+                (hx + 4) as f64,
+                (hy + hh / 3) as f64,
+                (hx + hw - 4) as f64,
+                (hy + hh) as f64,
+            );
+            let d = dist(r.0, r.1, r.2, r.3);
+            let sink = (hh as f64 * 0.18).clamp(6.0, 22.0);
+            offer(
+                d,
+                HighSpot {
+                    top: (hx as f64 + hw as f64 / 2.0, hy as f64 + sink),
+                    depth: hy + hh + 1,
+                    near: near_pt(r.0, r.1, r.2, r.3),
+                    mid: ((r.0 + r.2) / 2.0, (r.1 + r.3) / 2.0),
+                },
+            );
+        }
+        best.map(|b| b.1)
+    }
+
     /// O ponto livre para a bolinha mais perto de (x, y).
     pub fn free_for_ball(&self, x: f64, y: f64) -> (f64, f64) {
         for r in 0..40 {
@@ -1052,7 +1136,52 @@ pub struct Cat {
     /// O que a casinha tem que fazer por causa do gato neste quadro
     /// (estrelas, chuva de flechas, bênção...).
     pub pedidos: Vec<Pedido>,
+    /// Em cima de um lugar alto (árvore, poste, telhado), subindo ou
+    /// descendo.
+    pub perch: Option<Perch>,
 }
+
+/// O gato num lugar alto: subindo (t de 0 a 1), lá em cima, ou pulando de
+/// volta para o chão.
+#[derive(Clone, Copy, Debug)]
+pub struct Perch {
+    /// Onde os pés ficam lá em cima.
+    pub top: (f64, f64),
+    /// De onde subiu (desce para perto daqui).
+    pub base: (f64, f64),
+    /// Ordem de desenho: logo na frente do que ele subiu.
+    pub depth: i32,
+    /// Subindo: 0 a 1 (1 = lá em cima).
+    pub t: f64,
+    /// Tempo sentado lá em cima.
+    pub sat: f64,
+    /// Pulando para baixo: progresso (0 a 1) e onde cai.
+    pub down: Option<(f64, (f64, f64))>,
+}
+
+/// Um lugar alto perto do gato: o ponto lá em cima e a ordem de desenho.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HighSpot {
+    pub top: (f64, f64),
+    pub depth: i32,
+    /// Ponto mais perto do pé da coisa e o meio dele (para ver se o gato
+    /// está correndo na direção dela).
+    pub near: (f64, f64),
+    pub mid: (f64, f64),
+}
+
+/// Altura mínima (pixels do mapa) de um móvel para o gato subir nele: umas
+/// duas vezes o gato.
+pub const CLIMB_MIN: i32 = 40;
+/// Quão perto do pé da coisa o gato precisa estar para subir.
+const CLIMB_REACH: f64 = 14.0;
+/// Tempo subindo e pulando de volta (segundos).
+pub const CLIMB_TIME: f64 = 0.45;
+pub const DROP_TIME: f64 = 0.38;
+/// Lá em cima, segurando Espaço: velocidade da câmera (pixels do mapa por
+/// segundo) e até onde ela vai (em telas, para cada lado).
+const LOOK_SPEED: f64 = 260.0;
+const LOOK_REACH: f64 = 1.25;
 
 /// Disparadas curtas das classes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1146,6 +1275,10 @@ pub struct Input {
     /// Para onde o mouse (ou o analógico direito) aponta, relativo ao gato:
     /// o gato olha para lá e bate para lá.
     pub look: Option<(f64, f64)>,
+    /// Segurando Espaço (ou A): lá no alto, a direção move a câmera.
+    pub look_hold: bool,
+    /// Analógico direito do controle (lá no alto também move a câmera).
+    pub stick2: Option<(f64, f64)>,
 }
 
 /// Velocidades (pixels do mapa por segundo) e quanto acelera e freia.
@@ -1282,6 +1415,7 @@ impl Cat {
             gotas: 0,
             gotas_dano: 0.0,
             pedidos: Vec::new(),
+            perch: None,
         }
     }
 
@@ -2031,7 +2165,8 @@ impl Cat {
 
     /// Nada machuca o gato no começo da rolada.
     pub fn invulnerable(&self) -> bool {
-        (self.roll > 0.0 && ROLL_TIME - self.roll < ROLL_IFRAMES)
+        self.perch.is_some()
+            || (self.roll > 0.0 && ROLL_TIME - self.roll < ROLL_IFRAMES)
             || (self.dash > 0.0 && self.dash_len - self.dash < self.dash_inv)
             || self.pao > 0.0
     }
@@ -2039,6 +2174,20 @@ impl Cat {
     /// Sumido na sombra (os monstros não veem).
     pub fn hidden(&self) -> bool {
         self.invis > 0.0
+    }
+
+    /// Em cima de algo (ou subindo/descendo): os monstros não alcançam.
+    pub fn up_high(&self) -> bool {
+        self.perch.is_some()
+    }
+
+    /// Linha usada para saber o que fica na frente do gato: os pés, ou a
+    /// coisa alta em que ele está.
+    pub fn draw_depth(&self) -> i32 {
+        match self.perch {
+            Some(p) => p.depth,
+            None => self.y.round() as i32,
+        }
     }
 
     /// Direção da mira: o mouse (da altura da boca), para onde anda, ou a
@@ -2365,6 +2514,24 @@ impl Cat {
 
     /// Nome do quadro para agora.
     pub fn frame(&self) -> &'static str {
+        if let Some(p) = self.perch {
+            if let Some((k, _)) = p.down {
+                return if k < 0.25 {
+                    "r_run2"
+                } else if k < 0.8 {
+                    "r_run4"
+                } else {
+                    "r_run6"
+                };
+            }
+            if p.t < 1.0 {
+                return RUN[((p.t * 9.0) as usize) % 6];
+            }
+            if p.sat > 9.0 {
+                return if (p.sat % 4.0) < 0.5 { "loaf2" } else { "loaf" };
+            }
+            return SIT;
+        }
         if self.pao > 0.0 {
             return "loaf";
         }
@@ -2633,11 +2800,11 @@ pub fn render_view_with(
             out[(y * w + x) as usize] = c;
         }
     };
-    let feet = cat.map_or(i32::MAX, |c| c.y.round() as i32);
+    let feet = cat.map_or(i32::MAX, |c| c.draw_depth());
     let mut cat_drawn = cat.is_none();
     let draw_cat = |out: &mut Vec<u32>| {
         if let Some(cat) = cat {
-            let (x0, y0) = (cat.x.round() as i32, feet);
+            let (x0, y0) = (cat.x.round() as i32, cat.y.round() as i32);
             let frame = cat.frame();
             // Sumido na sombra: só um vulto.
             let alpha = if cat.hidden() { 0.3 } else { 1.0 };
@@ -2782,6 +2949,12 @@ pub struct House {
     /// Onde a aventura parou da última vez que o gato voltou para o quarto
     /// pelo menu (para voltar depois do mesmo ponto).
     pub save: Option<Save>,
+    /// Lá no alto, olhando longe: quanto a câmera saiu de cima do gato.
+    pub look_off: (f64, f64),
+    /// Tem um lugar alto do lado (a setinha em cima do gato).
+    pub climb_hint: bool,
+    /// Botão de descer (direito do mouse ou B) no quadro anterior.
+    prev_cancel: bool,
 }
 
 /// O que as habilidades das classes deixam no mapa.
@@ -2845,7 +3018,9 @@ impl Save {
     pub fn from_text(text: &str) -> Option<Save> {
         let (mut map, mut x, mut y, mut face) = (None, None, None, 1);
         for line in text.lines() {
-            let Some((k, v)) = line.split_once('=') else { continue };
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
             let v = v.trim();
             match k.trim() {
                 "mapa" if !v.is_empty() => map = Some(v.to_string()),
@@ -3015,6 +3190,9 @@ impl House {
             has_backyard: Self::map_exists(BACKYARD),
             fx: Efeitos::default(),
             save: None,
+            look_off: (0.0, 0.0),
+            climb_hint: false,
+            prev_cancel: false,
             room,
             cat,
             manual: false,
@@ -3070,10 +3248,7 @@ impl House {
 
     /// A câmera vai atrás do gato (suave), sem sair do mapa.
     fn follow_cam(&mut self, dt: f64, snap: bool) {
-        let (vw, vh) = self.view_size();
-        let d = self.room.data;
-        let tx = (self.cat.x - vw as f64 / 2.0).clamp(0.0, (d.w - vw).max(0) as f64);
-        let ty = (self.cat.y - 10.0 - vh as f64 / 2.0).clamp(0.0, (d.h - vh).max(0) as f64);
+        let (tx, ty) = self.cam_target();
         if snap {
             self.cam = (tx, ty);
         } else {
@@ -3089,10 +3264,200 @@ impl House {
         if (vw, vh) == (self.room.data.w, self.room.data.h) {
             return false;
         }
-        let d = self.room.data;
-        let tx = (self.cat.x - vw as f64 / 2.0).clamp(0.0, (d.w - vw).max(0) as f64);
-        let ty = (self.cat.y - 10.0 - vh as f64 / 2.0).clamp(0.0, (d.h - vh).max(0) as f64);
+        let (tx, ty) = self.cam_target();
         (tx - self.cam.0).abs() + (ty - self.cam.1).abs() > 0.5
+    }
+
+    /// Onde a câmera quer ficar: em volta do gato, mais o quanto ele está
+    /// olhando longe lá do alto, sem sair do mapa.
+    fn cam_target(&self) -> (f64, f64) {
+        let (vw, vh) = self.view_size();
+        let d = self.room.data;
+        let (ox, oy) = self.look_off;
+        let tx = (self.cat.x + ox - vw as f64 / 2.0).clamp(0.0, (d.w - vw).max(0) as f64);
+        let ty = (self.cat.y + oy - 10.0 - vh as f64 / 2.0).clamp(0.0, (d.h - vh).max(0) as f64);
+        (tx, ty)
+    }
+
+    // --- Lugares altos ---------------------------------------------------
+
+    /// Sobe no lugar alto do lado (se tiver e o gato estiver livre).
+    pub fn climb(&mut self) -> bool {
+        let c = &self.cat;
+        if c.perch.is_some() || c.roll > 0.0 || c.dash > 0.0 || c.pao > 0.0 || c.atk > 0.0 {
+            return false;
+        }
+        let Some(spot) = self.room.high_near(c.x, c.y) else {
+            return false;
+        };
+        let c = &mut self.cat;
+        if (spot.top.0 - c.x).abs() > 1.0 {
+            c.face = if spot.top.0 > c.x { 1 } else { -1 };
+        }
+        c.perch = Some(Perch {
+            top: spot.top,
+            base: (c.x, c.y),
+            depth: spot.depth,
+            t: 0.0,
+            sat: 0.0,
+            down: None,
+        });
+        c.vx = 0.0;
+        c.vy = 0.0;
+        c.moving = false;
+        c.running = false;
+        c.guarding = false;
+        c.aiming = None;
+        c.charge = None;
+        c.path.clear();
+        c.trans.clear();
+        c.set_act(Act::Sit);
+        true
+    }
+
+    /// Correndo de encontro a algo alto: sobe.
+    fn run_climb(&mut self, inp: &Input) -> bool {
+        let n = inp.dx.hypot(inp.dy);
+        if !inp.run || n < 0.5 {
+            return false;
+        }
+        let (dx, dy) = (inp.dx / n, inp.dy / n);
+        let c = &self.cat;
+        let Some(spot) = self.room.high_near(c.x, c.y) else {
+            return false;
+        };
+        // Indo para o pé dela (ou, encostado, para o meio dela).
+        let toward = |p: (f64, f64)| {
+            let (vx, vy) = (p.0 - c.x, p.1 - c.y);
+            let m = vx.hypot(vy);
+            m > 0.5 && (vx * dx + vy * dy) / m > 0.4
+        };
+        if !(toward(spot.near) || toward(spot.mid) || toward(spot.top)) {
+            return false;
+        }
+        self.climb()
+    }
+
+    /// Pula de volta para o chão, perto de onde subiu.
+    pub fn climb_down(&mut self) {
+        let Some(p) = self.cat.perch.as_mut() else {
+            return;
+        };
+        if p.down.is_some() {
+            return;
+        }
+        let land = self
+            .room
+            .nearest_free(p.base.0, p.base.1)
+            .map(Room::center)
+            .unwrap_or(p.base);
+        // Ainda subindo: desce dali mesmo.
+        p.top = (self.cat.x, self.cat.y);
+        p.t = 1.0;
+        p.down = Some((0.0, land));
+        if (land.0 - self.cat.x).abs() > 1.0 {
+            self.cat.face = if land.0 > self.cat.x { 1 } else { -1 };
+        }
+    }
+
+    /// Desce na hora (largou o controle, trocou de mapa...).
+    fn drop_now(&mut self) {
+        if let Some(p) = self.cat.perch.take() {
+            let land = self
+                .room
+                .nearest_free(p.base.0, p.base.1)
+                .map(Room::center)
+                .unwrap_or(p.base);
+            self.cat.x = land.0;
+            self.cat.y = land.1;
+        }
+    }
+
+    /// Subindo, sentado lá em cima olhando longe, ou pulando para baixo.
+    fn step_perch(&mut self, inp: &Input, dt: f64) {
+        let Some(mut p) = self.cat.perch else {
+            return;
+        };
+        self.cat.clock += dt;
+        self.cat.moving = false;
+        if let Some((k, land)) = p.down {
+            let k = (k + dt / DROP_TIME).min(1.0);
+            // Pulo em arco: sobe um pouquinho e cai.
+            let e = k * k;
+            self.cat.x = p.top.0 + (land.0 - p.top.0) * k;
+            self.cat.y = p.top.1 + (land.1 - p.top.1) * e - (k * std::f64::consts::PI).sin() * 8.0;
+            if k >= 1.0 {
+                self.cat.perch = None;
+                self.cat.x = land.0;
+                self.cat.y = land.1;
+                self.cat.still = 0.0;
+                self.cat.set_act(Act::Sit);
+                return;
+            }
+            p.down = Some((k, land));
+            self.cat.perch = Some(p);
+            return;
+        }
+        if p.t < 1.0 {
+            p.t = (p.t + dt / CLIMB_TIME).min(1.0);
+            // Sobe rápido no começo e assenta no fim.
+            let e = 1.0 - (1.0 - p.t) * (1.0 - p.t);
+            self.cat.x = p.base.0 + (p.top.0 - p.base.0) * e;
+            self.cat.y =
+                p.base.1 + (p.top.1 - p.base.1) * e - (p.t * std::f64::consts::PI).sin() * 6.0;
+            self.cat.perch = Some(p);
+            return;
+        }
+        self.cat.x = p.top.0;
+        self.cat.y = p.top.1;
+        // Segurando Espaço (ou A): a direção leva a câmera para longe. O
+        // analógico direito também. Solto, a câmera volta para o gato.
+        let mut dir = (0.0, 0.0);
+        if inp.look_hold {
+            dir = (inp.dx, inp.dy);
+        }
+        if let Some((sx, sy)) = inp.stick2 {
+            dir.0 += sx;
+            dir.1 += sy;
+        }
+        let n = dir.0.hypot(dir.1);
+        if n > 1.0 {
+            dir = (dir.0 / n, dir.1 / n);
+        }
+        if n > 0.05 {
+            let (vw, vh) = self.view_size();
+            let (mx, my) = (vw as f64 * LOOK_REACH, vh as f64 * LOOK_REACH);
+            self.look_off.0 = (self.look_off.0 + dir.0 * LOOK_SPEED * dt).clamp(-mx, mx);
+            self.look_off.1 = (self.look_off.1 + dir.1 * LOOK_SPEED * dt).clamp(-my, my);
+            if dir.0.abs() > 0.3 {
+                self.cat.face = if dir.0 > 0.0 { 1 } else { -1 };
+            }
+            p.sat = 0.0;
+        } else if !inp.look_hold && inp.dx.abs() > 0.3 {
+            // Sem Espaço, as setas só viram o gato lá em cima.
+            self.cat.face = if inp.dx > 0.0 { 1 } else { -1 };
+            p.sat = 0.0;
+        } else {
+            p.sat += dt;
+        }
+        self.cat.perch = Some(p);
+    }
+
+    /// A câmera volta para cima do gato quando ninguém está olhando longe.
+    fn settle_look(&mut self, inp: &Input, dt: f64) {
+        let looking = self
+            .cat
+            .perch
+            .map_or(false, |p| p.t >= 1.0 && p.down.is_none())
+            && (inp.look_hold || inp.stick2.is_some());
+        if !looking {
+            let k = 1.0 - (-dt * 4.0).exp();
+            self.look_off.0 -= self.look_off.0 * k;
+            self.look_off.1 -= self.look_off.1 * k;
+            if self.look_off.0.abs() + self.look_off.1.abs() < 0.3 {
+                self.look_off = (0.0, 0.0);
+            }
+        }
     }
 
     /// Está na cidade (fora de casa)?
@@ -3140,10 +3505,9 @@ impl House {
     /// Tem aventura salva para voltar (e o mapa dela existe)?
     pub fn can_resume(&self) -> bool {
         self.parked.is_none()
-            && self
-                .save
-                .as_ref()
-                .map_or(false, |s| s.map != self.home_name && Self::map_exists(&s.map))
+            && self.save.as_ref().map_or(false, |s| {
+                s.map != self.home_name && Self::map_exists(&s.map)
+            })
     }
 
     /// Volta para a aventura: o gato aparece no mapa salvo, onde estava (ou
@@ -3152,7 +3516,9 @@ impl House {
         if !self.can_resume() {
             return false;
         }
-        let Some(s) = self.save.clone() else { return false };
+        let Some(s) = self.save.clone() else {
+            return false;
+        };
         if !self.go_to(&s.map, "entrada") {
             return false;
         }
@@ -3227,6 +3593,7 @@ impl House {
     }
 
     fn arrived(&mut self) {
+        self.look_off = (0.0, 0.0);
         self.fade = 0.45;
         self.door_cool = 0.5;
         self.hit_cool = 0.0;
@@ -3334,7 +3701,7 @@ impl House {
     /// O gato (controlado) entrou numa passagem: vai para o outro mapa. Se
     /// o caminho ainda não existe, avisa.
     fn check_doors(&mut self) {
-        if !self.manual || self.door_cool > 0.0 {
+        if !self.manual || self.door_cool > 0.0 || self.cat.up_high() {
             return;
         }
         let (x, y) = (self.cat.x, self.cat.y);
@@ -3374,7 +3741,7 @@ impl House {
         }
         let (cx, cy) = (self.cat.x, self.cat.y);
         // Só vão atrás do gato quando alguém está jogando.
-        let target = (self.manual && !self.cat.hidden()).then_some((cx, cy));
+        let target = (self.manual && !self.cat.hidden() && !self.cat.up_high()).then_some((cx, cy));
         for m in &mut self.mobs {
             m.step(&self.room, target, dt);
         }
@@ -3715,6 +4082,29 @@ impl House {
         if self.manual && inp.action && self.talk() {
             inp.action = false;
         }
+        // Lugares altos: correndo (Shift, ou RT) na direção de algo alto,
+        // o gato sobe; botão direito (ou B) desce.
+        let cancel = inp.guard && !self.prev_cancel;
+        self.prev_cancel = inp.guard;
+        if self.manual {
+            if self.cat.perch.is_some() {
+                if cancel {
+                    self.climb_down();
+                }
+                inp.action = false;
+                inp.guard = false;
+                inp.attack = false;
+                inp.roll = false;
+            } else if self.run_climb(&inp) {
+                inp.action = false;
+                inp.roll = false;
+                inp.attack = false;
+            }
+        }
+        self.climb_hint = self.manual
+            && self.cat.perch.is_none()
+            && self.cat.roll <= 0.0
+            && self.room.high_near(self.cat.x, self.cat.y).is_some();
         // Congelado pelo acerto: só a tela treme e as faíscas voam.
         if self.hitstop > 0.0 {
             let d = dt.min(self.hitstop);
@@ -3733,7 +4123,9 @@ impl House {
                 continue;
             }
             self.step_fx(d);
-            if self.manual {
+            if self.manual && self.cat.perch.is_some() {
+                self.step_perch(&inp, d);
+            } else if self.manual {
                 self.cat.step_player(&self.room, &inp, d);
                 inp.action = false;
                 inp.roll = false;
@@ -3752,6 +4144,7 @@ impl House {
             self.povo
                 .step(&self.room, Some((self.cat.x, self.cat.y)), d);
             self.check_doors();
+            self.settle_look(&inp, d);
             self.follow_cam(d, false);
             self.hit_cool = (self.hit_cool - d).max(0.0);
             self.door_cool = (self.door_cool - d).max(0.0);
@@ -4542,6 +4935,10 @@ impl House {
 
     /// Liga ou desliga o controle. Soltando, ele volta a viver sozinho.
     pub fn set_manual(&mut self, on: bool) {
+        if !on {
+            self.drop_now();
+            self.look_off = (0.0, 0.0);
+        }
         self.manual = on;
         self.cat.still = 0.0;
         self.cat.moving = false;
@@ -4968,6 +5365,29 @@ pub fn render_fx(house: &House, out: &mut [u32]) {
                 if ch == b'#' {
                     for (ox, oy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                         put(hx + x as i32 * 2 + ox, hy + y as i32 * 2 + oy, 0xff5c7a, a);
+                    }
+                }
+            }
+        }
+    }
+    // Dá para subir aqui: uma setinha para cima em cima da cabeça.
+    if house.climb_hint && house.heart <= 0.0 {
+        let c = &house.cat;
+        let bob = ((house.fx_clock * 4.0).sin() * 1.5).round() as i32;
+        let (hx, hy) = (
+            (c.x - 5.0).round() as i32,
+            (c.y - 30.0).round() as i32 + bob,
+        );
+        for (y, r) in ["..#..", ".###.", "##.##"].iter().enumerate() {
+            for (x, ch) in r.bytes().enumerate() {
+                if ch == b'#' {
+                    for (ox, oy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        put(
+                            hx + x as i32 * 2 + ox,
+                            hy + y as i32 * 2 + oy,
+                            0xffffff,
+                            0.8,
+                        );
                     }
                 }
             }
