@@ -237,7 +237,11 @@ casa ele não sai sozinho.
   Esc para soltar). Anda com WASD ou setas (Shift corre), clicando no chão ele
   vai até lá, e Ctrl (ou E) deita, levanta ou dorme na caminha (perto
   dela). O gato sempre olha para o mouse (bate e mira para ele). Espaço rola, estilo Dark Souls: nada machuca o gato no começo da
-  rolada. Combate: clique esquerdo bate com a espada, segurar o botão
+  rolada. Combate: clique esquerdo bate com a espada (clicando de novo no
+  meio do golpe sai um combo de três: corte, volta e um golpe pesado que joga
+  o monstro longe; o acerto congela um instante, treme a tela e solta
+  faíscas, e a espada pega exatamente onde o rastro aparece; Espaço no fim
+  do golpe corta a volta e rola), segurar o botão
   direito levanta o escudo (não toma dano), segurar F mira o arco para o
   mouse e o clique atira a flecha (crava na parede ou no móvel). Controlando,
   o mouse é do combate: para pegar o gato e tirar da casa, solte o controle

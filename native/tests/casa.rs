@@ -530,11 +530,8 @@ fn espada_bate_em_todas_as_direcoes() {
             );
         }
         let frame = h.cat.frame();
-        if dy < -0.85 {
-            assert_eq!(frame, "r_bstand", "{k}");
-        } else if dy > 0.85 {
-            assert_eq!(frame, "r_fstand", "{k}");
-        } else if dy < -0.6 {
+        assert!(frame.starts_with("r_atk"), "{k}: {frame} (sempre de lado)");
+        if dy < -0.6 {
             assert!(frame.starts_with("r_atkU"), "{k}: {frame}");
         } else if dy > 0.6 {
             assert!(frame.starts_with("r_atkD"), "{k}: {frame}");
@@ -543,14 +540,20 @@ fn espada_bate_em_todas_as_direcoes() {
         }
         let px = casa::sword_pixels(&h.cat, frame, 2);
         assert!(!px.is_empty(), "{k}: sem espada");
-        let (m, _) = casa::mouth_of(frame, h.cat.face, 2).unwrap_or((0, 0));
-        let _ = m;
-        let b = h.cat.sword_box().expect("sem área");
-        let (bx, by) = (
-            (b.0 + b.2) / 2.0 - h.cat.x,
-            (b.1 + b.3) / 2.0 - (h.cat.y - 10.0),
+        // A espada alcança na direção do golpe, até a ponta da lâmina, e
+        // não muito além.
+        let sw = h.cat.sword().expect("sem espada");
+        let (px, py) = (h.cat.x + sw.ox, h.cat.y + sw.oy);
+        let at = |r: f64| (px + dx * r, py + dy * r);
+        let near = at(sw.blade * 0.8);
+        assert!(
+            h.cat.sword_reaches(near.0, near.1),
+            "{k}: não pega na frente"
         );
-        assert!(bx * dx + by * dy > 10.0, "{k}: área para o lado errado");
+        let far = at(sw.blade + 12.0);
+        assert!(!h.cat.sword_reaches(far.0, far.1), "{k}: pega longe demais");
+        let back = at(-sw.blade * 0.8);
+        assert!(!h.cat.sword_reaches(back.0, back.1), "{k}: pega atrás");
     }
 }
 
@@ -619,10 +622,10 @@ fn golpes() {
     std::fs::write(path, s).unwrap();
 }
 
-/// Andando para cima o gato aparece de costas; para baixo, de frente; na
-/// diagonal continua como estava; de lado, de lado.
+/// Andando para cima ou para baixo o gato continua de lado (sem a visão de
+/// cima), e parado senta de lado.
 #[test]
-fn anda_de_frente_e_de_costas() {
+fn anda_sempre_de_lado() {
     let Some(mut h) = House::new() else { return };
     h.set_manual(true);
     let go = |h: &mut House, dx: f64, dy: f64, n: usize| {
@@ -637,24 +640,98 @@ fn anda_de_frente_e_de_costas() {
             );
         }
     };
-    // Começa no meio da sala, longe das paredes.
     let (w, hh) = (h.room.data.w as f64, h.room.data.h as f64);
     h.put_cat(w * 0.45, hh * 0.6);
-    go(&mut h, 0.0, -1.0, 15);
-    if h.cat.moving {
-        assert_eq!(h.cat.view, casa::View::Back);
-        assert!(h.cat.frame().starts_with("r_bwalk"), "{}", h.cat.frame());
+    for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (0.7, 0.7), (-1.0, 0.0)] {
+        go(&mut h, dx, dy, 12);
+        let f = h.cat.frame();
+        assert!(!f.starts_with("r_f") && !f.starts_with("r_b"), "{f}");
     }
-    go(&mut h, 0.0, 1.0, 12);
-    assert_eq!(h.cat.view, casa::View::Front);
-    assert!(h.cat.frame().starts_with("r_fwalk"), "{}", h.cat.frame());
-    go(&mut h, 0.7, 0.7, 6);
-    assert_eq!(h.cat.view, casa::View::Front);
-    go(&mut h, 1.0, 0.0, 15);
-    assert_eq!(h.cat.view, casa::View::Side);
     go(&mut h, 0.0, 1.0, 10);
     go(&mut h, 0.0, 0.0, 30);
-    assert_eq!(h.cat.frame(), "r_fsit");
+    assert_eq!(h.cat.frame(), "r_walk1");
+}
+
+/// Combo: apertando de novo no meio do golpe, emenda o segundo e o
+/// terceiro; o terceiro é mais forte; depois recomeça do primeiro.
+#[test]
+fn combo_de_tres_golpes() {
+    let Some(mut h) = House::new() else { return };
+    h.set_manual(true);
+    let (w, hh) = (h.room.data.w as f64, h.room.data.h as f64);
+    h.put_cat(w * 0.45, hh * 0.6);
+    let atk = casa::Input {
+        attack: true,
+        look: Some((40.0, -12.0)),
+        ..Default::default()
+    };
+    let idle = casa::Input {
+        look: Some((40.0, -12.0)),
+        ..Default::default()
+    };
+    let mut seen = Vec::new();
+    let mut swings = Vec::new();
+    for i in 0..60 {
+        // Aperta a cada 0,1 s (o jogador martelando o botão).
+        h.step(0.02, if i % 5 == 0 { &atk } else { &idle });
+        if h.cat.attack_phase().is_some() && !swings.contains(&h.cat.swing) {
+            swings.push(h.cat.swing);
+            seen.push(h.cat.combo);
+        }
+    }
+    assert_eq!(&seen[..3], &[0, 1, 2], "{seen:?}");
+    if seen.len() > 3 {
+        assert_eq!(seen[3], 0, "{seen:?}");
+    }
+    // Sem apertar de novo, volta ao primeiro golpe.
+    for _ in 0..40 {
+        h.step(0.02, &idle);
+    }
+    h.step(0.02, &atk);
+    assert_eq!(h.cat.combo, 0);
+}
+
+/// Acertar um monstro congela um instante, treme a tela e solta faíscas;
+/// cada golpe pega uma vez só no mesmo monstro.
+#[test]
+fn acerto_tem_peso() {
+    let Some(mut h) = House::new() else { return };
+    h.set_manual(true);
+    let (w, hh) = (h.room.data.w as f64, h.room.data.h as f64);
+    h.put_cat(w * 0.45, hh * 0.6);
+    let (cx, cy) = (h.cat.x, h.cat.y);
+    let mut m = prismo::monstros::Mob::new(prismo::monstros::Kind::Esqueleto, cx + 20.0, cy);
+    m.hp = 10;
+    h.mobs.push(m);
+    let atk = casa::Input {
+        attack: true,
+        look: Some((40.0, -12.0)),
+        ..Default::default()
+    };
+    h.step(0.01, &atk);
+    let mut froze = false;
+    let mut sparks = false;
+    for _ in 0..40 {
+        h.step(0.01, &casa::Input::default());
+        froze |= h.hitstop > 0.0;
+        sparks |= !h.sparks.is_empty();
+    }
+    assert!(froze && sparks, "acerto sem peso");
+    assert!(h.mobs[0].hp == 9, "hp {}", h.mobs[0].hp);
+    // Um monstro bem longe (fora da lâmina) não apanha (o ogro dormindo,
+    // que não sai do lugar).
+    let mut h2 = House::new().unwrap();
+    h2.set_manual(true);
+    h2.put_cat(w * 0.45, hh * 0.6);
+    let (cx, cy) = (h2.cat.x, h2.cat.y);
+    let mut m = prismo::monstros::Mob::new(prismo::monstros::Kind::Ogro, cx + 60.0, cy);
+    m.hp = 10;
+    h2.mobs.push(m);
+    h2.step(0.01, &atk);
+    for _ in 0..40 {
+        h2.step(0.01, &casa::Input::default());
+    }
+    assert_eq!(h2.mobs[0].hp, 10, "pegou longe demais");
 }
 
 /// Prévia: andando e correndo nas 8 direções (CASA_OITO=pasta).
@@ -872,5 +949,75 @@ fn bolinha_entra_e_sai_do_quarto() {
     if !b.carried {
         assert!(h.ball_at(bx, by));
         assert!(!h.ball_at(bx + 20.0, by));
+    }
+}
+
+/// Prévia: o combo de três golpes num monstro parado (CASA_COMBO=pasta).
+#[test]
+#[ignore]
+fn combo_filme() {
+    let Ok(dir) = std::env::var("CASA_COMBO") else {
+        return;
+    };
+    prismo::rng::seed(3);
+    let mut h = House::new().unwrap();
+    h.set_manual(true);
+    let (w, hh) = (h.room.data.w as f64, h.room.data.h as f64);
+    h.put_cat(w * 0.35, hh * 0.65);
+    let pal = [0xf08a2cu32; 3];
+    let look = casa::Look {
+        table: prismo::layout::Table::simple(),
+        pal: &pal,
+        scale: 2,
+    };
+    let mut buf = Vec::new();
+    let mut n = 0;
+    for round in 0..2 {
+        let (cx, cy) = (h.cat.x, h.cat.y);
+        let mut m = prismo::monstros::Mob::new(prismo::monstros::Kind::Zumbi, cx + 26.0, cy);
+        m.hp = 30;
+        h.mobs.clear();
+        h.mobs.push(m);
+        for k in 0..70 {
+            let m = &h.mobs[0];
+            let (mx, my) = (m.x, m.y);
+            let inp = casa::Input {
+                attack: k % 6 == 0 && k < 40,
+                look: Some((
+                    mx - h.cat.x,
+                    my - 10.0 - h.cat.y + if round == 1 { 20.0 } else { 0.0 },
+                )),
+                ..Default::default()
+            };
+            h.hud.refill();
+            h.hit_cool = 1.0;
+            h.step(1.0 / 30.0, &inp);
+            h.hit_cool = 0.0;
+            if h.mobs.is_empty() {
+                break;
+            }
+            let (vx, vy, vw, vh) = h.view();
+            casa::render_world(&h, &look, &mut buf);
+            // O monstro (sem o pacote, um bloco no lugar do corpo).
+            for m in &h.mobs {
+                let b = m.body();
+                let c = if m.flash > 0.0 { 0xffffff } else { 0x5a8a3c };
+                for y in b.1 as i32..b.3 as i32 {
+                    for x in b.0 as i32..b.2 as i32 {
+                        let (x, y) = (x - vx, y - vy);
+                        if x >= 0 && y >= 0 && x < vw && y < vh {
+                            buf[(y * vw + x) as usize] = c;
+                        }
+                    }
+                }
+            }
+            casa::render_fx(&h, &mut buf);
+            let mut s = format!("P6 {vw} {vh} 255\n").into_bytes();
+            for p in &buf {
+                s.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
+            }
+            std::fs::write(format!("{dir}/f{n:04}.ppm"), s).unwrap();
+            n += 1;
+        }
     }
 }
