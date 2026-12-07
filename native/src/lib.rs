@@ -13,6 +13,7 @@ pub mod layout;
 pub mod mind;
 pub mod monstros;
 pub mod pack;
+pub mod povo;
 pub mod rng;
 pub mod ui;
 pub mod world;
