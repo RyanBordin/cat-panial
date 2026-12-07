@@ -11,6 +11,8 @@ license = "MIT"
 mapas-ao-vivo = ["dep:png", "dep:roxmltree"]
 
 [dependencies]
+# Os fundos dos mapas grandes (floresta, jardim) vão comprimidos no exe.
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 png = { version = "0.17", optional = true }
 roxmltree = { version = "0.20", optional = true }
 
@@ -44,6 +46,7 @@ panic = "abort"
 strip = true
 
 [build-dependencies]
+miniz_oxide = "0.8"
 embed-resource = "2"
 png = "0.17"
 roxmltree = "0.20"

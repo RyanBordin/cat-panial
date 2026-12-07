@@ -23,6 +23,20 @@ pub struct RoomData {
     pub solid: &'static [u8],
     pub objects: &'static [ObjData],
     pub points: &'static [(&'static str, i32, i32)],
+    /// Passagens para outros mapas.
+    pub doors: &'static [DoorData],
+}
+
+/// Uma passagem: andando para dentro do retângulo, o gato vai para o mapa
+/// `dest` e aparece no ponto `arrive` de lá.
+#[derive(Clone, Copy, Debug)]
+pub struct DoorData {
+    pub dest: &'static str,
+    pub arrive: &'static str,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
 }
 
 pub struct ObjData {
@@ -57,7 +71,7 @@ mod leitor;
 /// recarregam quando algum arquivo deles muda.
 #[cfg(feature = "mapas-ao-vivo")]
 pub mod ao_vivo {
-    use super::{leitor, ObjData, RoomData};
+    use super::{leitor, DoorData, ObjData, RoomData};
     use std::path::PathBuf;
     use std::time::SystemTime;
 
@@ -156,6 +170,19 @@ pub mod ao_vivo {
             solid: leak(m.solid),
             objects: leak(objects),
             points: leak(m.points.into_iter().map(|(n, x, y)| (s(n), x, y)).collect()),
+            doors: leak(
+                m.doors
+                    .into_iter()
+                    .map(|(d, a, x, y, w, h)| DoorData {
+                        dest: s(d),
+                        arrive: s(a),
+                        x,
+                        y,
+                        w,
+                        h,
+                    })
+                    .collect(),
+            ),
         }));
         let files = deps
             .into_iter()
@@ -205,7 +232,8 @@ impl Bg {
             .map(|&i| i as usize + 1)
             .max()
             .unwrap_or(0);
-        let px = unpack(data.bg, data.pal, n * (BLOCK * BLOCK) as usize);
+        let raw = miniz_oxide::inflate::decompress_to_vec(data.bg).unwrap_or_default();
+        let px = unpack(&raw, data.pal, n * (BLOCK * BLOCK) as usize);
         Bg {
             w: data.w,
             h: data.h,
@@ -767,7 +795,7 @@ impl Room {
             && self.free[(c.1 * self.gw + c.0) as usize]
     }
 
-    fn center(c: (i32, i32)) -> (f64, f64) {
+    pub fn center(c: (i32, i32)) -> (f64, f64) {
         (
             (c.0 * CELL + CELL / 2) as f64,
             (c.1 * CELL + CELL / 2) as f64,
@@ -1863,7 +1891,59 @@ pub fn render_view(
     view: (i32, i32, i32, i32),
     out: &mut Vec<u32>,
 ) {
+    render_view_with(room, cat, look, view, &mut [], out);
+}
+
+/// Algo desenhado junto com os móveis, na ordem da profundidade (a linha
+/// do chão): os monstros. Pixels já no lugar do mapa, com opacidade.
+pub struct Sprite {
+    pub depth: i32,
+    pub px: Vec<(i32, i32, u32, f64)>,
+}
+
+/// O mundo como a câmera vê: o cômodo, o gato (piscando depois de
+/// apanhar) e os monstros.
+pub fn render_world(house: &House, look: &Look, out: &mut Vec<u32>) {
+    let mut sprites: Vec<Sprite> = house
+        .mobs
+        .iter()
+        .map(|m| {
+            let (x, y) = (m.x.round() as i32, m.y.round() as i32);
+            Sprite {
+                depth: y,
+                px: m
+                    .pixels()
+                    .into_iter()
+                    .map(|(dx, dy, c, a)| (x + dx, y + dy, c, a))
+                    .collect(),
+            }
+        })
+        .collect();
+    let blink = house.hit_cool > 0.0 && (house.hit_cool * 14.0) as i64 % 2 == 1;
+    let cat = (!blink).then_some(&house.cat);
+    render_view_with(&house.room, cat, look, house.view(), &mut sprites, out);
+}
+
+pub fn render_view_with(
+    room: &Room,
+    cat: Option<&Cat>,
+    look: &Look,
+    view: (i32, i32, i32, i32),
+    sprites: &mut [Sprite],
+    out: &mut Vec<u32>,
+) {
+    sprites.sort_by_key(|s| s.depth);
+    let mut next_sprite = 0;
     let (vx, vy, w, h) = view;
+    let draw_sprite = |out: &mut Vec<u32>, s: &Sprite| {
+        for &(x, y, c, a) in &s.px {
+            let (x, y) = (x - vx, y - vy);
+            if x >= 0 && y >= 0 && x < w && y < h {
+                let i = (y * w + x) as usize;
+                out[i] = if a >= 1.0 { c } else { blend(out[i], c, a) };
+            }
+        }
+    };
     out.clear();
     out.resize((w * h) as usize, 0);
     for y in 0..h {
@@ -1908,6 +1988,14 @@ pub fn render_view(
         .collect();
     order.sort_by_key(|o| o.depth);
     for o in order {
+        while next_sprite < sprites.len() && sprites[next_sprite].depth < o.depth {
+            if !cat_drawn && feet <= sprites[next_sprite].depth {
+                draw_cat(out);
+                cat_drawn = true;
+            }
+            draw_sprite(out, &sprites[next_sprite]);
+            next_sprite += 1;
+        }
         if !cat_drawn && feet < o.depth {
             draw_cat(out);
             cat_drawn = true;
@@ -1922,6 +2010,14 @@ pub fn render_view(
                 }
             }
         }
+    }
+    while next_sprite < sprites.len() {
+        if !cat_drawn && feet <= sprites[next_sprite].depth {
+            draw_cat(out);
+            cat_drawn = true;
+        }
+        draw_sprite(out, &sprites[next_sprite]);
+        next_sprite += 1;
     }
     if !cat_drawn {
         draw_cat(out);
@@ -1967,12 +2063,30 @@ pub struct House {
     pub screen: (i32, i32),
     /// Canto de cima da câmera no mapa.
     pub cam: (f64, f64),
-    /// Na cidade: o quarto guardado para voltar.
+    /// Fora de casa: o quarto guardado para voltar.
     parked: Option<Parked>,
+    /// Monstros do mapa (os da floresta).
+    pub mobs: Vec<crate::monstros::Mob>,
+    /// Depois de apanhar, o gato pisca e não apanha de novo (segundos).
+    pub hit_cool: f64,
+    /// Aviso no meio da tela: texto e quanto tempo falta. "%n" vira o
+    /// nome do gato.
+    pub notice: Option<(String, f64)>,
+    /// A tela escurece um pouco ao trocar de mapa (segundos que faltam).
+    pub fade: f64,
+    /// Pausa depois de chegar num mapa, antes de outra passagem valer.
+    door_cool: f64,
+    /// O quarto (o primeiro mapa) e se existe o corredor que sai dele.
+    home_name: &'static str,
+    has_corridor: bool,
 }
 
 /// O nome do mapa da cidade (pixelartpack/mapas/rivera.tmx).
 pub const CITY: &str = "rivera";
+/// O corredor que sai do quarto pela esquerda.
+pub const CORRIDOR: &str = "corredor";
+/// Quanto tempo o gato fica sem apanhar depois de um golpe.
+pub const HIT_COOL: f64 = 1.1;
 
 #[cfg(feature = "mapas-ao-vivo")]
 type Watch = ao_vivo::Watch;
@@ -2082,6 +2196,15 @@ impl House {
         Some((data, None))
     }
 
+    /// O exe tem o mapa `name`? (Sem ler o mapa.)
+    pub fn map_exists(name: &str) -> bool {
+        #[cfg(feature = "mapas-ao-vivo")]
+        if ao_vivo::folder().is_some() {
+            return ao_vivo::exists(name);
+        }
+        ROOMS.iter().any(|r| r.name == name)
+    }
+
     fn build() -> Option<House> {
         let (data, _w) = Self::room_data("sala", false)?;
         let room = Room::new(data);
@@ -2090,6 +2213,13 @@ impl House {
             screen: (room.data.w, room.data.h),
             cam: (0.0, 0.0),
             parked: None,
+            mobs: Vec::new(),
+            hit_cool: 0.0,
+            notice: None,
+            fade: 0.0,
+            door_cool: 0.0,
+            home_name: data.name,
+            has_corridor: Self::map_exists(CORRIDOR),
             room,
             cat,
             manual: false,
@@ -2177,46 +2307,101 @@ impl House {
 
     /// O exe tem a cidade de Rivera?
     pub fn has_city() -> bool {
-        Self::room_data(CITY, true).is_some()
+        Self::map_exists(CITY)
     }
 
     /// Sai de casa e vai passear na cidade: o gato aparece na porta da casa
     /// dele lá, e o quarto (com a bolinha) fica guardado.
     pub fn go_city(&mut self) -> bool {
-        if self.in_city() {
-            return true;
-        }
-        let Some((data, _w)) = Self::room_data(CITY, true) else {
-            return false;
-        };
-        let city = Room::new(data);
-        let home = std::mem::replace(&mut self.room, city);
-        let ball = self.ball.take();
-        #[cfg(feature = "mapas-ao-vivo")]
-        let watch = std::mem::replace(&mut self.watch, _w);
-        #[cfg(not(feature = "mapas-ao-vivo"))]
-        let watch = _w;
-        self.parked = Some(Parked {
-            room: home,
-            ball,
-            watch,
-        });
-        self.enter_at("entrada");
-        true
+        self.go_to(CITY, "entrada")
     }
 
     /// Volta para casa (o quarto como estava).
     pub fn go_home(&mut self) {
-        let Some(p) = self.parked.take() else { return };
-        self.room = p.room;
-        self.ball = p.ball;
-        #[cfg(feature = "mapas-ao-vivo")]
-        {
-            self.watch = p.watch;
+        let home = self.home_name;
+        self.go_to(home, "entrada");
+    }
+
+    /// O nome do mapa onde o gato está.
+    pub fn place(&self) -> &'static str {
+        self.room.data.name
+    }
+
+    /// Vai para o mapa `dest` e aparece no ponto `arrive` de lá. Saindo de
+    /// casa, o quarto (com a bolinha) fica guardado; voltando, ele volta
+    /// como estava e as vidas enchem. Devolve se o mapa existe.
+    pub fn go_to(&mut self, dest: &str, arrive: &str) -> bool {
+        let home = self.home_name;
+        if dest == home || (dest == "sala" && self.parked.is_some()) {
+            if let Some(p) = self.parked.take() {
+                self.room = p.room;
+                self.ball = p.ball;
+                #[cfg(feature = "mapas-ao-vivo")]
+                {
+                    self.watch = p.watch;
+                }
+                #[cfg(not(feature = "mapas-ao-vivo"))]
+                let _ = p.watch;
+            }
+            self.mobs.clear();
+            self.hud.refill();
+            self.enter_at(arrive);
+            self.arrived();
+            return true;
         }
+        if self.room.data.name == dest {
+            self.enter_at(arrive);
+            self.arrived();
+            return true;
+        }
+        let Some((data, _w)) = Self::room_data(dest, true) else {
+            return false;
+        };
+        let room = Room::new(data);
+        let old = std::mem::replace(&mut self.room, room);
+        #[cfg(feature = "mapas-ao-vivo")]
+        let watch = std::mem::replace(&mut self.watch, _w);
         #[cfg(not(feature = "mapas-ao-vivo"))]
-        let _ = p.watch;
-        self.enter_at("entrada");
+        let watch = _w;
+        if self.parked.is_none() {
+            let ball = self.ball.take();
+            self.parked = Some(Parked {
+                room: old,
+                ball,
+                watch,
+            });
+        }
+        self.enter_at(arrive);
+        self.spawn_mobs();
+        self.arrived();
+        true
+    }
+
+    fn arrived(&mut self) {
+        self.fade = 0.45;
+        self.door_cool = 0.5;
+        self.hit_cool = 0.0;
+    }
+
+    /// Os monstros nascem nos pontos `m_<tipo>` do mapa.
+    fn spawn_mobs(&mut self) {
+        self.mobs = self
+            .room
+            .data
+            .points
+            .iter()
+            .filter_map(|&(n, x, y)| {
+                let k = crate::monstros::Kind::from_point(n)?;
+                // Nasce sempre em chão livre (o ponto do mapa pode cair
+                // rente a uma árvore ou barranco).
+                let (mut x, mut y) = (x as f64, y as f64);
+                if !self.room.open_at(x.round() as i32, y.round() as i32) {
+                    let c = self.room.nearest_free(x, y)?;
+                    (x, y) = Room::center(c);
+                }
+                Some(crate::monstros::Mob::new(k, x, y))
+            })
+            .collect();
     }
 
     /// Põe o gato no ponto do mapa (ou no chão livre mais perto), parado.
@@ -2225,14 +2410,30 @@ impl House {
         let hud = std::mem::take(&mut self.hud);
         let face = self.cat.face;
         self.cat = Cat::new(&self.room);
-        if let Some((x, y)) = self.room.point(point) {
+        let spot = self.room.point(point).or_else(|| {
+            // O quarto não tem ponto para quem chega do corredor: entra
+            // pela esquerda, no meio do chão.
+            if self.room.data.name == self.home_name && point == "de_corredor" {
+                Some((12.0, self.room.data.h as f64 * 0.62))
+            } else {
+                self.room.point("entrada")
+            }
+        });
+        if let Some((x, y)) = spot {
             if let Some(c) = self.room.nearest_free(x, y) {
                 let (x, y) = Room::center(c);
                 self.cat.x = x;
                 self.cat.y = y;
             }
         }
-        self.cat.face = face;
+        // Chegando pela esquerda olha para a direita, e vice-versa.
+        self.cat.face = if self.cat.x < 40.0 {
+            1
+        } else if self.cat.x > self.room.data.w as f64 - 40.0 {
+            -1
+        } else {
+            face
+        };
         self.hud = hud;
         self.manual = manual;
         self.arrows.clear();
@@ -2240,18 +2441,121 @@ impl House {
         self.follow_cam(0.0, true);
     }
 
-    /// Na cidade, o gato que chega na porta de casa entra.
-    fn city_doors(&mut self, up: bool) {
-        if !self.in_city() || !self.manual {
+    /// As passagens do mapa. O quarto ganha uma na parede da esquerda
+    /// (para o corredor), sem precisar mexer no mapa dele.
+    pub fn doors(&self) -> Vec<DoorData> {
+        let mut v = self.room.data.doors.to_vec();
+        if self.room.data.name == self.home_name
+            && self.has_corridor
+            && !v.iter().any(|d| d.dest == CORRIDOR)
+        {
+            v.push(DoorData {
+                dest: CORRIDOR,
+                arrive: "de_sala",
+                x: 0,
+                y: 0,
+                w: 9,
+                h: self.room.data.h,
+            });
+        }
+        v
+    }
+
+    /// O gato (controlado) entrou numa passagem: vai para o outro mapa. Se
+    /// o caminho ainda não existe, avisa.
+    fn check_doors(&mut self) {
+        if !self.manual || self.door_cool > 0.0 {
             return;
         }
-        if let Some((x, y)) = self.room.point("casa") {
-            let near = (self.cat.x - x).abs() < 12.0 && (self.cat.y - y).abs() < 8.0;
-            // Só entra indo para cima (para a porta).
-            if near && up {
-                self.go_home();
+        let (x, y) = (self.cat.x, self.cat.y);
+        let Some(d) = self.doors().into_iter().find(|d| {
+            x >= d.x as f64 - 1.0
+                && x <= (d.x + d.w) as f64 + 1.0
+                && y >= d.y as f64 - 1.0
+                && y <= (d.y + d.h) as f64 + 1.0
+        }) else {
+            return;
+        };
+        if !self.go_to(d.dest, d.arrive) {
+            let place = match d.dest {
+                "praia" => "a praia",
+                "pantano" => "o pântano",
+                "deserto" => "o deserto",
+                _ => "lá",
+            };
+            self.notice = Some((format!("O caminho para {place} ainda está fechado."), 2.6));
+            self.door_cool = 2.0;
+        }
+    }
+
+    /// Monstros: andam, apanham da espada e das flechas, e machucam o gato
+    /// que encostar neles. Sem vidas, o gato desmaia e acorda em casa.
+    fn step_mobs(&mut self, dt: f64) {
+        if self.mobs.is_empty() {
+            return;
+        }
+        let (cx, cy) = (self.cat.x, self.cat.y);
+        // Só vão atrás do gato quando alguém está jogando.
+        let target = self.manual.then_some((cx, cy));
+        for m in &mut self.mobs {
+            m.step(&self.room, target, dt);
+        }
+        if let Some((x0, y0, x1, y1)) = self.cat.sword_box() {
+            for m in &mut self.mobs {
+                let b = m.body();
+                if b.0 < x1 && b.2 > x0 && b.1 < y1 && b.3 > y0 {
+                    m.hit(cx, cy, 170.0);
+                }
             }
         }
+        for a in &mut self.arrows {
+            if a.stuck > 0.0 || a.life <= 0.0 {
+                continue;
+            }
+            if let Some(m) = self
+                .mobs
+                .iter_mut()
+                .find(|m| m.alive() && (a.x - m.x).abs() < 9.0 && (a.y - m.y).abs() < 8.0)
+            {
+                if m.hit(a.x - a.vx * 0.05, a.y - a.vy * 0.05, 130.0) {
+                    a.life = 0.0;
+                }
+            }
+        }
+        self.arrows.retain(|a| a.life > 0.0 || a.stuck > 0.0);
+        if self.manual {
+            if let Some(i) = self.mobs.iter().position(|m| m.touches(cx, cy)) {
+                let (mx, my) = (self.mobs[i].x, self.mobs[i].y);
+                let dmg = self.mobs[i].damage();
+                if self.hurt_by(dmg) {
+                    // Empurrão para longe do monstro.
+                    let (dx, dy) = (cx - mx, cy - my);
+                    let d = dx.hypot(dy).max(1e-6);
+                    self.cat.vx = dx / d * 150.0;
+                    self.cat.vy = dy / d * 150.0;
+                    self.mobs[i].bounce(cx, cy);
+                } else if self.cat.guarding {
+                    self.mobs[i].bounce(cx, cy);
+                }
+            }
+        }
+        self.mobs.retain(|m| !m.gone());
+        if self.hud.lives == 0 {
+            self.faint();
+        }
+    }
+
+    /// Sem vidas: desmaia e acorda em casa, com as vidas cheias.
+    fn faint(&mut self) {
+        let home = self.home_name;
+        self.go_to(home, "entrada");
+        self.fade = 1.2;
+        self.notice = Some(("%n desmaiou e acordou em casa.".to_string(), 3.5));
+    }
+
+    /// Algo mexendo na tela sem o gato mexer (monstros, aviso, fade).
+    pub fn animating(&self) -> bool {
+        !self.mobs.is_empty() || self.fade > 0.0 || self.notice.is_some() || self.hit_cool > 0.0
     }
 
     /// Exe de teste: se o mapa mudou no disco, lê de novo, e o gato fica
@@ -2346,8 +2650,18 @@ impl House {
             self.arrows.append(&mut self.cat.shots);
             self.step_arrows(d);
             self.step_ball(d);
-            self.city_doors(inp.dy < -0.5);
+            self.step_mobs(d);
+            self.check_doors();
             self.follow_cam(d, false);
+            self.hit_cool = (self.hit_cool - d).max(0.0);
+            self.door_cool = (self.door_cool - d).max(0.0);
+            self.fade = (self.fade - d).max(0.0);
+            if let Some((_, t)) = self.notice.as_mut() {
+                *t -= d;
+                if *t <= 0.0 {
+                    self.notice = None;
+                }
+            }
             dt -= d;
         }
     }
@@ -2774,10 +3088,16 @@ impl House {
     /// Dano: tira uma vida, menos no meio da rolada ou com o escudo
     /// levantado. Devolve se machucou.
     pub fn hurt(&mut self) -> bool {
-        if self.cat.invulnerable() || self.cat.guarding {
+        self.hurt_by(2)
+    }
+
+    /// Dano de `halves` meias setas (a gosma tira meia, o ogro duas).
+    pub fn hurt_by(&mut self, halves: u8) -> bool {
+        if self.cat.invulnerable() || self.cat.guarding || self.hit_cool > 0.0 {
             return false;
         }
-        self.hud.hurt();
+        self.hud.hurt_by(halves);
+        self.hit_cool = HIT_COOL;
         true
     }
 
@@ -2852,6 +3172,8 @@ const LOSS_ORDER: [usize; 4] = [RIGHT, DOWN, LEFT, UP];
 #[derive(Clone, Debug)]
 pub struct Hud {
     pub lives: u8,
+    /// A próxima seta a apagar já perdeu metade (dano de meia vida).
+    pub cracked: bool,
     /// Brilho de cada seta, de 0 a 1.
     pub glow: [f64; 4],
 }
@@ -2860,6 +3182,7 @@ impl Default for Hud {
     fn default() -> Self {
         Hud {
             lives: MAX_LIVES,
+            cracked: false,
             glow: [0.0; 4],
         }
     }
@@ -2872,11 +3195,33 @@ impl Hud {
     }
 
     pub fn hurt(&mut self) {
-        self.lives = self.lives.saturating_sub(1);
+        self.hurt_by(2);
+    }
+
+    /// Perde `halves` meias setas.
+    pub fn hurt_by(&mut self, halves: u8) {
+        let total = (self.lives as i32 * 2 - self.cracked as i32 - halves as i32).max(0);
+        self.lives = ((total + 1) / 2) as u8;
+        self.cracked = total % 2 == 1;
     }
 
     pub fn heal(&mut self) {
-        self.lives = (self.lives + 1).min(MAX_LIVES);
+        if self.cracked {
+            self.cracked = false;
+        } else {
+            self.lives = (self.lives + 1).min(MAX_LIVES);
+        }
+    }
+
+    /// Enche tudo.
+    pub fn refill(&mut self) {
+        self.lives = MAX_LIVES;
+        self.cracked = false;
+    }
+
+    /// A seta que está pela metade, se tem.
+    pub fn cracked_key(&self) -> Option<usize> {
+        (self.cracked && self.lives > 0).then(|| LOSS_ORDER[(MAX_LIVES - self.lives) as usize])
     }
 
     /// Acende na hora a seta apertada e apaga devagar a que soltou.
@@ -2895,7 +3240,7 @@ impl Hud {
 
     /// Resumo do que está na tela (para só redesenhar quando muda).
     pub fn key(&self) -> u32 {
-        let mut k = self.lives as u32;
+        let mut k = self.lives as u32 * 2 + self.cracked as u32;
         for g in self.glow {
             k = k * 16 + (g * 15.0).round() as u32;
         }
@@ -2952,6 +3297,7 @@ pub fn render_hud(hud: &Hud, w: i32, h: i32, out: &mut [u32]) {
     for k in 0..4 {
         let (kx, ky) = at[k];
         let alive = hud.alive(k);
+        let half = hud.cracked_key() == Some(k);
         let g = if alive { hud.glow[k] } else { 0.0 };
         // Brilho em volta da tecla acesa.
         if g > 0.0 {
@@ -2969,6 +3315,9 @@ pub fn render_hud(hud: &Hud, w: i32, h: i32, out: &mut [u32]) {
                 let (px, py) = (kx + x as i32, ky + y as i32);
                 let edge = c == b'#';
                 let face = !edge && x > 0 && x < 8 && y > 0 && y < 8;
+                // Pela metade: a parte de cima da tecla já apagou.
+                let alive = alive && !(half && y < 5);
+                let g = if alive { g } else { 0.0 };
                 let (col, a) = if !alive {
                     (
                         DEAD,
@@ -3119,6 +3468,13 @@ pub fn render_fx(house: &House, out: &mut [u32]) {
             for (ox, oy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                 put(x.floor() as i32 + ox, y.floor() as i32 + oy, 0xffffff, a);
             }
+        }
+    }
+    // Ao trocar de mapa a tela vem do escuro.
+    if house.fade > 0.0 {
+        let a = (house.fade / 0.45).min(1.0) * 0.9;
+        for p in out.iter_mut() {
+            *p = blend(*p, 0x0b0d12, a);
         }
     }
 }

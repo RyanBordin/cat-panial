@@ -151,6 +151,7 @@ name = "prismo"
 version = "3.0.1"
 dependencies = [
  "embed-resource",
+ "miniz_oxide 0.8.9",
  "png",
  "roxmltree",
  "windows-sys 0.59.0",

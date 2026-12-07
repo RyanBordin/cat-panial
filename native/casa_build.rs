@@ -249,6 +249,9 @@ pub struct Built {
     /// Nome, tipo, x, y, largura, altura, pé e pixels (RLE).
     pub objs: Vec<(String, String, i32, i32, i32, i32, i32, Vec<u8>)>,
     pub points: Vec<(String, i32, i32)>,
+    /// Passagens para outro mapa: destino, ponto de chegada lá, x, y,
+    /// largura e altura (retângulos do tipo `porta`).
+    pub doors: Vec<(String, String, i32, i32, i32, i32)>,
 }
 
 /// Lado dos quadradinhos do fundo. Mapas grandes (a cidade) repetem muito
@@ -326,6 +329,7 @@ fn build_map(path: &Path, deps: &mut Vec<PathBuf>, images: &mut Images) -> Optio
     let mut solid = vec![0u8; (mw * mh) as usize];
     let mut objs: Vec<Obj> = Vec::new();
     let mut points: Vec<(String, i32, i32)> = Vec::new();
+    let mut doors: Vec<(String, String, i32, i32, i32, i32)> = Vec::new();
     for layer in map.children() {
         if attr::<u32>(layer, "visible") == Some(0) {
             continue;
@@ -385,7 +389,28 @@ fn build_map(path: &Path, deps: &mut Vec<PathBuf>, images: &mut Images) -> Optio
                 let x: f64 = attr(o, "x").unwrap_or(0.0);
                 let y: f64 = attr(o, "y").unwrap_or(0.0);
                 let Some(gid) = attr::<u32>(o, "gid") else {
-                    points.push((name, x.round() as i32, y.round() as i32));
+                    if kind == "porta" {
+                        // Passagem: o nome é o mapa de destino.
+                        let arrive = o
+                            .descendants()
+                            .filter(|p| p.has_tag_name("property"))
+                            .find(|p| p.attribute("name") == Some("chegada"))
+                            .and_then(|p| p.attribute("value"))
+                            .unwrap_or("entrada")
+                            .to_string();
+                        let w: f64 = attr(o, "width").unwrap_or(16.0);
+                        let h: f64 = attr(o, "height").unwrap_or(16.0);
+                        doors.push((
+                            name,
+                            arrive,
+                            x.round() as i32,
+                            y.round() as i32,
+                            w.round() as i32,
+                            h.round() as i32,
+                        ));
+                    } else {
+                        points.push((name, x.round() as i32, y.round() as i32));
+                    }
                     continue;
                 };
                 let Some((ts, local)) = find(gid) else {
@@ -460,7 +485,8 @@ fn build_map(path: &Path, deps: &mut Vec<PathBuf>, images: &mut Images) -> Optio
         cols: mw,
         rows: mh,
         camera,
-        bg: rle(&uniq),
+        // Comprimido (deflate): o exe fica bem menor com mapas detalhados.
+        bg: miniz_oxide::deflate::compress_to_vec(&rle(&uniq), 9),
         bg_map,
         objs: objs
             .iter()
@@ -480,6 +506,7 @@ fn build_map(path: &Path, deps: &mut Vec<PathBuf>, images: &mut Images) -> Optio
         pal: pal.colors,
         solid,
         points,
+        doors,
     })
 }
 
@@ -513,6 +540,13 @@ fn code(m: &Built, out_dir: &Path) -> String {
     s.push_str("], points: &[");
     for (n, x, y) in &m.points {
         let _ = write!(s, "({n:?}, {x}, {y}),");
+    }
+    s.push_str("], doors: &[");
+    for (dest, arrive, x, y, w, h) in &m.doors {
+        let _ = write!(
+            s,
+            "DoorData {{ dest: {dest:?}, arrive: {arrive:?}, x: {x}, y: {y}, w: {w}, h: {h} }},"
+        );
     }
     s.push_str("] }");
     s
@@ -624,6 +658,105 @@ pub fn generate_pieces(list: &Path, sheets: &Path, out: &Path) -> Vec<PathBuf> {
         "pub static PIECE_PAL: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/moveis_pal.bin\"));\n\
          pub static PIECE_PX: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/moveis_px.bin\"));\n\
          pub static PIECES: &[PieceData] = &[\n",
+    );
+    code.push_str(&items);
+    code.push_str("];\n");
+    std::fs::write(out, code).unwrap();
+    deps
+}
+
+/// Os monstros comprados (pixelartpack/Monsters/Monsters/<nome>/rotations,
+/// uma imagem para cada uma das 8 direções). Cada um é cortado no menor
+/// retângulo que cabe todas as direções, com os pés embaixo no meio. Gera
+/// `monstros.rs` (paleta única e RLE, como os móveis). Sem a pasta, nenhum.
+pub fn generate_mobs(dir: &Path, out: &Path) -> Vec<PathBuf> {
+    const NAMES: [&str; 6] = ["slime", "goblin", "skeleton", "zombie", "ogre", "monster"];
+    const DIRS: [&str; 8] = [
+        "east",
+        "south-east",
+        "south",
+        "south-west",
+        "west",
+        "north-west",
+        "north",
+        "north-east",
+    ];
+    let mut deps = vec![dir.to_path_buf()];
+    let mut pal: Vec<u32> = vec![0];
+    let mut index: HashMap<u32, u16> = HashMap::new();
+    let mut px: Vec<u8> = Vec::new();
+    let mut items = String::new();
+    for name in NAMES {
+        let imgs: Vec<Option<Img>> = DIRS
+            .iter()
+            .map(|d| {
+                let p = dir.join(name).join("rotations").join(format!("{d}.png"));
+                deps.push(p.clone());
+                decode(&p)
+            })
+            .collect();
+        if imgs.iter().any(|i| i.is_none()) {
+            continue;
+        }
+        let imgs: Vec<Img> = imgs.into_iter().flatten().collect();
+        // Retângulo que cabe todas as direções.
+        let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+        for im in &imgs {
+            for y in 0..im.h {
+                for x in 0..im.w {
+                    if im.rgba[((y * im.w + x) * 4 + 3) as usize] >= 128 {
+                        x0 = x0.min(x);
+                        y0 = y0.min(y);
+                        x1 = x1.max(x);
+                        y1 = y1.max(y);
+                    }
+                }
+            }
+        }
+        if x1 < x0 {
+            continue;
+        }
+        let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+        for (k, im) in imgs.iter().enumerate() {
+            let mut idx = Vec::with_capacity((w * h) as usize);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let i = ((y * im.w + x) * 4) as usize;
+                    let p = &im.rgba[i..i + 4];
+                    idx.push(if p[3] < 128 {
+                        0
+                    } else {
+                        let c = (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32;
+                        *index.entry(c).or_insert_with(|| {
+                            pal.push(c);
+                            (pal.len() - 1).min(u16::MAX as usize) as u16
+                        })
+                    });
+                }
+            }
+            let data = rle(&idx);
+            let _ = writeln!(
+                items,
+                "MobSprite {{ name: {name:?}, dir: {k}, w: {w}, h: {h}, start: {}, len: {} }},",
+                px.len(),
+                data.len()
+            );
+            px.extend_from_slice(&data);
+        }
+    }
+    let dirp = out.parent().unwrap();
+    let pal_bytes: Vec<u8> = pal
+        .iter()
+        .flat_map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8])
+        .collect();
+    std::fs::write(dirp.join("monstros_pal.bin"), pal_bytes).unwrap();
+    std::fs::write(dirp.join("monstros_px.bin"), &px).unwrap();
+    let mut code =
+        String::from("// Gerado pelo build.rs a partir de pixelartpack/Monsters. Não editar.\n");
+    code.push_str(
+        "pub static MOB_PAL: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/monstros_pal.bin\"));\n\
+         pub static MOB_PX: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/monstros_px.bin\"));\n\
+         pub static MOB_SPRITES: &[MobSprite] = &[\n",
     );
     code.push_str(&items);
     code.push_str("];\n");

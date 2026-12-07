@@ -1601,6 +1601,7 @@ impl App {
         // Bolinha rolando ou o gato brincando também pedem o ritmo rápido.
         let walking = h.cat.walking()
             || h.cam_moving()
+            || h.animating()
             || h.chase
             || !h.cat.trans.is_empty()
             || h.heart > 0.0
@@ -1627,6 +1628,7 @@ impl App {
         );
         // Flechas voando e a mira mudam sem o gato mudar: sempre redesenha.
         let fx = !h.arrows.is_empty()
+            || h.animating()
             || h.cat.aiming.is_some()
             || h.heart > 0.0
             || h.ball.as_ref().map_or(false, |b| {
@@ -1663,7 +1665,7 @@ impl App {
         let (w_, h_) = h.view_size();
         let view = h.view();
         if self.home {
-            crate::casa::render_view(&h.room, Some(&h.cat), &look, view, &mut self.casa_fb);
+            crate::casa::render_world(h, &look, &mut self.casa_fb);
             crate::casa::render_fx(h, &mut self.casa_fb);
             if !self.ui.active() {
                 crate::casa::render_hud(&h.hud, w_, h_, &mut self.casa_fb);
@@ -1700,6 +1702,10 @@ impl App {
             };
             crate::ui::upscale(&mut c, &self.casa_fb, w_, h_);
             crate::ui::draw_hint(&mut c, &self.config.name, h.manual, self.hint_hover);
+            if let Some((t, left)) = &h.notice {
+                let text = t.replace("%n", &self.config.name);
+                crate::ui::draw_notice(&mut c, &text, (left / 0.5).min(1.0));
+            }
             casinha::show_scaled(self.casa_hwnd, &self.ui_fb, cw, ch, Some(b), z);
         } else {
             casinha::show(self.casa_hwnd, &self.casa_fb, w_, h_, None);
