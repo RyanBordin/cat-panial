@@ -1,4 +1,4 @@
-// Os fundos de casa: quarto → (direita) quintal → caverna escura, com a
+// Os fundos de casa: quarto → (direita) hall → quintal → caverna escura, com a
 // grade trancada lá no fundo.
 use prismo::casa::{self, House};
 
@@ -11,7 +11,10 @@ fn input(dx: f64, dy: f64) -> casa::Input {
 }
 
 fn has_backyard() -> bool {
-    casa::available() && House::map_exists("quintal") && House::map_exists("caverna")
+    casa::available()
+        && House::map_exists("hall")
+        && House::map_exists("quintal")
+        && House::map_exists("caverna")
 }
 
 /// Anda (controlado, pelo caminho livre) até a passagem para `dest`,
@@ -69,16 +72,19 @@ fn do_quarto_ate_a_grade_da_caverna_e_de_volta() {
     let doors = h.doors();
     let right = doors
         .iter()
-        .find(|d| d.dest == "quintal")
-        .expect("sem porta para o quintal");
+        .find(|d| d.dest == "hall")
+        .expect("sem porta para o hall");
     let left = doors
         .iter()
         .find(|d| d.dest == "corredor")
         .expect("sem porta para o corredor");
     assert!(right.x > left.x);
+    assert!(walk_rec(&mut h, "hall", &mut |_| {}));
+    assert_eq!(h.place(), "hall");
+    assert!(h.in_city(), "fora do quarto, o quarto fica guardado");
+    // Do hall, a porta dos fundos dá no quintal.
     assert!(walk_rec(&mut h, "quintal", &mut |_| {}));
     assert_eq!(h.place(), "quintal");
-    assert!(h.in_city(), "fora de casa, o quarto fica guardado");
     assert!(!h.dark(), "o quintal é de dia");
     assert!(walk_rec(&mut h, "caverna", &mut |_| {}));
     assert_eq!(h.place(), "caverna");
@@ -94,6 +100,8 @@ fn do_quarto_ate_a_grade_da_caverna_e_de_volta() {
     }
     assert!(walk_rec(&mut h, "quintal", &mut |_| {}));
     assert_eq!(h.place(), "quintal");
+    assert!(walk_rec(&mut h, "hall", &mut |_| {}));
+    assert_eq!(h.place(), "hall");
     assert!(walk_rec(&mut h, "sala", &mut |_| {}));
     assert_eq!(h.place(), "sala");
     assert!(
@@ -182,6 +190,7 @@ fn filme_fundos() {
         std::fs::write(format!("{dir}/f{n:04}.ppm"), s).unwrap();
         n += 1;
     };
+    walk_rec(&mut h, "hall", &mut rec);
     walk_rec(&mut h, "quintal", &mut rec);
     walk_rec(&mut h, "caverna", &mut rec);
     walk_rec(&mut h, "caverna_funda", &mut rec);

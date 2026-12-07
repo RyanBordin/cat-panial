@@ -2776,7 +2776,7 @@ pub struct House {
     /// O quarto (o primeiro mapa) e se existe o corredor que sai dele.
     home_name: &'static str,
     has_corridor: bool,
-    has_backyard: bool,
+    has_back_hall: bool,
     /// Efeitos das habilidades no mundo.
     pub fx: Efeitos,
     /// Onde a aventura parou da última vez que o gato voltou para o quarto
@@ -2868,8 +2868,9 @@ impl Save {
 pub const CITY: &str = "rivera";
 /// O corredor que sai do quarto pela esquerda.
 pub const CORRIDOR: &str = "corredor";
-/// O quintal dos fundos, que sai do quarto pela direita.
-pub const BACKYARD: &str = "quintal";
+/// O hall de entrada dos fundos, que sai do quarto pela direita (e dá no
+/// quintal).
+pub const BACK_HALL: &str = "hall";
 /// Para lá da grade da caverna (ainda trancada: falta a chave de Rivera).
 pub const DEEP_CAVE: &str = "caverna_funda";
 /// Quanto tempo o gato fica sem apanhar depois de um golpe.
@@ -3012,7 +3013,7 @@ impl House {
             door_cool: 0.0,
             home_name: data.name,
             has_corridor: Self::map_exists(CORRIDOR),
-            has_backyard: Self::map_exists(BACKYARD),
+            has_back_hall: Self::map_exists(BACK_HALL),
             fx: Efeitos::default(),
             save: None,
             room,
@@ -3265,7 +3266,7 @@ impl House {
             // pela esquerda, no meio do chão.
             if self.room.data.name == self.home_name && point == "de_corredor" {
                 Some((12.0, self.room.data.h as f64 * 0.62))
-            } else if self.room.data.name == self.home_name && point == "de_quintal" {
+            } else if self.room.data.name == self.home_name && point == "de_hall" {
                 Some((
                     self.room.data.w as f64 - 12.0,
                     self.room.data.h as f64 * 0.62,
@@ -3314,13 +3315,13 @@ impl House {
                 h: self.room.data.h,
             });
         }
-        // E outra na da direita, para o quintal dos fundos.
+        // E outra na da direita, para o hall dos fundos.
         if self.room.data.name == self.home_name
-            && self.has_backyard
-            && !v.iter().any(|d| d.dest == BACKYARD)
+            && self.has_back_hall
+            && !v.iter().any(|d| d.dest == BACK_HALL)
         {
             v.push(DoorData {
-                dest: BACKYARD,
+                dest: BACK_HALL,
                 arrive: "de_sala",
                 x: self.room.data.w - 9,
                 y: 0,
