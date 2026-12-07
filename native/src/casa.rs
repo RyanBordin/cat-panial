@@ -235,14 +235,72 @@ pub enum Src {
     Piece(usize),
 }
 
-/// Um móvel no quarto, como o editor guarda: o que é, onde e se está
-/// espelhado.
+/// Um móvel no quarto, como o editor guarda: o que é, onde, se está
+/// espelhado e o tamanho (em %, 100 = o tamanho da folha).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Placed {
     pub src: Src,
     pub x: i32,
     pub y: i32,
     pub flip: bool,
+    pub size: u16,
+}
+
+/// Os tamanhos que o editor oferece (em %).
+pub const SIZES: [u16; 10] = [50, 60, 75, 90, 100, 125, 150, 200, 250, 300];
+
+/// O tamanho seguinte (ou anterior) da lista.
+pub fn next_size(size: u16, up: bool) -> u16 {
+    let i = SIZES
+        .iter()
+        .position(|&s| s >= size)
+        .unwrap_or(SIZES.len() - 1);
+    if up {
+        if SIZES[i] > size {
+            SIZES[i]
+        } else {
+            SIZES[(i + 1).min(SIZES.len() - 1)]
+        }
+    } else {
+        SIZES[i.saturating_sub(1)]
+    }
+}
+
+/// Largura e altura de um móvel em `size`%.
+pub fn scaled(w: i32, h: i32, size: u16) -> (i32, i32) {
+    let k = size as i32;
+    (((w * k + 50) / 100).max(1), ((h * k + 50) / 100).max(1))
+}
+
+/// Os pixels de um móvel como ele fica no quarto (espelhado e no tamanho):
+/// largura, altura e pixels.
+pub fn placed_pixels(data: &RoomData, p: &Placed) -> (i32, i32, Vec<u32>) {
+    let (w, h, mut px) = match p.src {
+        Src::Map(i) => {
+            let o = &data.objects[i];
+            (o.w, o.h, unpack(o.px, data.pal, (o.w * o.h) as usize))
+        }
+        Src::Piece(i) => (PIECES[i].w, PIECES[i].h, piece_pixels(i)),
+    };
+    if p.flip {
+        for row in px.chunks_mut(w.max(1) as usize) {
+            row.reverse();
+        }
+    }
+    if p.size == 100 || p.size == 0 {
+        return (w, h, px);
+    }
+    // Pixel art: amplia e reduz pegando o pixel mais perto.
+    let (nw, nh) = scaled(w, h, p.size);
+    let mut out = Vec::with_capacity((nw * nh) as usize);
+    for y in 0..nh {
+        let sy = ((y * h) / nh).min(h - 1);
+        for x in 0..nw {
+            let sx = ((x * w) / nw).min(w - 1);
+            out.push(px[(sy * w + sx) as usize]);
+        }
+    }
+    (nw, nh, out)
 }
 
 /// A arrumação do quarto (a ordem é a ordem em que foram postos).
@@ -261,6 +319,7 @@ impl Layout {
                     x: o.x,
                     y: o.y,
                     flip: false,
+                    size: 100,
                 })
                 .collect(),
         )
@@ -270,10 +329,12 @@ impl Layout {
     pub fn to_text(&self) -> String {
         let mut s = String::from("prismo-quarto 1\n");
         for p in &self.0 {
-            let f = p.flip as u8;
+            let (f, z) = (p.flip as u8, p.size);
             match p.src {
-                Src::Map(i) => s.push_str(&format!("m {i} {} {} {f}\n", p.x, p.y)),
-                Src::Piece(i) => s.push_str(&format!("p {} {} {} {f}\n", PIECES[i].key, p.x, p.y)),
+                Src::Map(i) => s.push_str(&format!("m {i} {} {} {f} {z}\n", p.x, p.y)),
+                Src::Piece(i) => {
+                    s.push_str(&format!("p {} {} {} {f} {z}\n", PIECES[i].key, p.x, p.y))
+                }
             }
         }
         s
@@ -310,6 +371,11 @@ impl Layout {
                 x,
                 y,
                 flip: f[4] == "1",
+                size: f
+                    .get(5)
+                    .and_then(|z| z.parse::<u16>().ok())
+                    .unwrap_or(100)
+                    .clamp(SIZES[0], SIZES[SIZES.len() - 1]),
             });
         }
         Some(Layout(out))
@@ -324,6 +390,7 @@ pub struct Obj {
     pub w: i32,
     pub h: i32,
     pub flip: bool,
+    pub size: u16,
     pub px: Vec<u32>,
     /// Retângulo do chão que ele ocupa (x0, y0, x1, y1), se ocupa.
     pub foot: Option<(i32, i32, i32, i32)>,
@@ -358,28 +425,28 @@ fn is_bed(name: &str) -> bool {
 }
 
 fn make_obj(data: &'static RoomData, p: &Placed) -> Obj {
-    let (name, kind, w, h, map_foot, mut px, cat) = match p.src {
+    let (name, kind, w0, h0, map_foot, cat) = match p.src {
         Src::Map(i) => {
             let o = &data.objects[i];
-            let px = unpack(o.px, data.pal, (o.w * o.h) as usize);
-            (o.name, o.kind, o.w, o.h, o.foot, px, 0u8)
+            (o.name, o.kind, o.w, o.h, o.foot, 0u8)
         }
         Src::Piece(i) => {
             let d = &PIECES[i];
             let name = if d.cat == b'B' { "caminha" } else { "movel" };
-            (name, "chao", d.w, d.h, -1, piece_pixels(i), d.cat)
+            (name, "chao", d.w, d.h, -1, d.cat)
         }
     };
-    if p.flip {
-        for row in px.chunks_mut(w.max(1) as usize) {
-            row.reverse();
-        }
-    }
+    let (w, h, px) = placed_pixels(data, p);
+    let map_foot = if map_foot > 0 {
+        ((map_foot * h + h0 / 2) / h0.max(1)).max(1)
+    } else {
+        map_foot
+    };
     let (x, y) = (p.x, p.y);
     let bed = is_bed(name);
     let flat = cat == b'T' || cat == b'W';
     // Enfeite pequeno: não ocupa o chão (pode ir em cima da mesa).
-    let small = matches!(cat, b'D' | b'P') && w.max(h) <= 20;
+    let small = matches!(cat, b'D' | b'P') && w0.max(h0) <= 20;
     let foot = if bed || flat || small || kind == "livre" {
         None
     } else {
@@ -406,6 +473,7 @@ fn make_obj(data: &'static RoomData, p: &Placed) -> Obj {
         w,
         h,
         flip: p.flip,
+        size: p.size,
         px,
         foot,
         depth,
@@ -482,6 +550,7 @@ impl Room {
                     x: o.x,
                     y: o.y,
                     flip: o.flip,
+                    size: o.size,
                 })
                 .collect(),
         )
@@ -1194,14 +1263,10 @@ impl Cat {
         self.shot_cool = (self.shot_cool - dt).max(0.0);
         self.shot = (self.shot - dt).max(0.0);
         self.guarding = false;
-        // Olha para o mouse (fora da rolada e do golpe, que já têm lado).
+        // O mouse só vira o gato no clique (bater ou atirar): andando, ele
+        // olha para onde anda.
         let look = inp.look.filter(|l| l.0.abs() > 1.5);
-        self.looking = look.is_some();
-        if let Some(l) = look {
-            if self.roll <= 0.0 && self.atk <= 0.0 {
-                self.face = l.0.signum() as i32;
-            }
-        }
+        self.looking = false;
         if self.roll > 0.0 {
             self.aiming = None;
             self.step_roll(room, dt);

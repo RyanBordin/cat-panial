@@ -297,13 +297,15 @@ struct App {
     ui: crate::ui::Ui,
     ui_fb: Vec<u32>,
     /// Teclas dos menus no quadro anterior, rodinha, letras e o mouse.
-    ui_keys: [bool; 12],
+    ui_keys: [bool; 14],
     ui_wheel: i32,
     ui_chars: Vec<char>,
     ui_click: bool,
     ui_release: bool,
     ui_rclick: bool,
     ui_held: bool,
+    /// Mouse em cima do aviso "Clique aqui para controlar".
+    hint_hover: bool,
     /// "Abrir com o Windows" (ler o registro a cada quadro é caro).
     autostart_on: bool,
     /// O último desenho mostrado (posição, quadro, lado), para não repintar à toa.
@@ -501,13 +503,14 @@ impl App {
             casa_fb: Vec::new(),
             ui: crate::ui::Ui::new(),
             ui_fb: Vec::new(),
-            ui_keys: [true; 12],
+            ui_keys: [true; 14],
             ui_wheel: 0,
             ui_chars: Vec::new(),
             ui_click: false,
             ui_release: false,
             ui_rclick: false,
             ui_held: false,
+            hint_hover: false,
             autostart_on: autostart_enabled(),
             casa_last: None,
             pad: pad::Pad::new(),
@@ -1626,7 +1629,17 @@ impl App {
             || h.ball.as_ref().map_or(false, |b| {
                 b.carried || b.speed() > 0.0 || b.z > 0.0 || b.vz != 0.0
             });
-        if self.casa_last == Some(key) && !fx && !self.ui.active() {
+        // Mouse entrou ou saiu do aviso de controlar: redesenha.
+        let hover = self.home && !self.ui.active() && {
+            let c = cursor_pos();
+            let mut pt = POINT { x: c.0, y: c.1 };
+            unsafe { windows_sys::Win32::Graphics::Gdi::ScreenToClient(self.casa_hwnd, &mut pt) };
+            let (cw, ch) = casinha::client(self.casa_hwnd);
+            pt.x >= 0 && pt.y >= 0 && pt.x < cw && pt.y < ch && self.over_hint(pt.x, pt.y)
+        };
+        let hover_changed = hover != self.hint_hover;
+        self.hint_hover = hover;
+        if self.casa_last == Some(key) && !fx && !self.ui.active() && !hover_changed {
             return;
         }
         self.casa_last = Some(key);
@@ -1669,8 +1682,20 @@ impl App {
             self.ui.draw(&mut c, &self.casa_fb, h, &s, &look);
             casinha::show(self.casa_hwnd, &self.ui_fb, cw, ch, None);
         } else if self.home {
+            // Ampliado 2x, com o aviso de como jogar no canto de cima.
             let b = crate::casa::cat_box(&h.cat, &look);
-            casinha::show(self.casa_hwnd, &self.casa_fb, w_, h_, Some(b));
+            let z = crate::ui::ZOOM;
+            let (cw, ch) = (w_ * z, h_ * z);
+            self.ui_fb.clear();
+            self.ui_fb.resize((cw * ch) as usize, 0);
+            let mut c = crate::ui::Canvas {
+                px: &mut self.ui_fb,
+                w: cw,
+                h: ch,
+            };
+            crate::ui::upscale(&mut c, &self.casa_fb, w_, h_);
+            crate::ui::draw_hint(&mut c, &self.config.name, h.manual, self.hint_hover);
+            casinha::show_scaled(self.casa_hwnd, &self.ui_fb, cw, ch, Some(b), z);
         } else {
             casinha::show(self.casa_hwnd, &self.casa_fb, w_, h_, None);
         }
@@ -1715,6 +1740,8 @@ impl App {
             down(0x53),
             down(0x08),
             false,
+            down(0xBB) || down(0x6B),
+            down(0xBD) || down(0x6D),
         ];
         let prev = self.ui_keys;
         self.ui_keys = now;
@@ -1729,7 +1756,7 @@ impl App {
         if !self.ui.active() {
             if hit(5) && self.house.is_some() {
                 self.ui.open(crate::ui::Screen::Pause);
-                self.ui_keys = [true; 12];
+                self.ui_keys = [true; 14];
                 self.casa_last = None;
                 self.draw_house_now();
             }
@@ -1763,6 +1790,8 @@ impl App {
             back: hit(5),
             del: hit(6),
             rotate: hit(7) && !ctrl,
+            bigger: hit(12),
+            smaller: hit(13),
             undo: hit(8) && ctrl,
             save: hit(9) && ctrl,
             backspace: hit(10),
@@ -1778,7 +1807,7 @@ impl App {
         for a in acts {
             match a {
                 crate::ui::Action::Resume => {
-                    self.ui_keys = [true; 12];
+                    self.ui_keys = [true; 14];
                     self.keys_prev = [true; 4];
                 }
                 crate::ui::Action::Quit => self.quit = true,
@@ -1841,6 +1870,13 @@ impl App {
         if !self.home {
             return;
         }
+        // O aviso do canto: começa (ou para) de controlar o gato.
+        if self.over_hint(x, y) {
+            self.toggle_control();
+            self.casa_last = None;
+            self.draw_house_now();
+            return;
+        }
         // Controlando, o botão esquerdo é a espada (ou o tiro do arco).
         if self.house.as_ref().map_or(false, |h| h.manual) {
             self.click_attack = true;
@@ -1900,6 +1936,20 @@ impl App {
     /// fica no PC.
     /// O mouse dentro da casinha, no mapa (None se está fora ou se outra
     /// janela está na frente).
+    /// O ponto da janela (área do desenho) está no aviso de controlar?
+    fn over_hint(&self, x: i32, y: i32) -> bool {
+        let Some(h) = self.house.as_ref() else {
+            return false;
+        };
+        let (mx, my) = casinha::to_map(self.casa_hwnd, x, y);
+        let z = crate::ui::ZOOM as f64;
+        crate::ui::in_rect(
+            crate::ui::hint_rect(&self.config.name, h.manual),
+            mx * z,
+            my * z,
+        )
+    }
+
     fn mouse_in_house(&self) -> Option<(f64, f64)> {
         if self.casa_hwnd.is_null() || !self.casa_visible() {
             return None;

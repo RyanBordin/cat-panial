@@ -34,6 +34,7 @@ fn arrumacao_vai_e_volta_do_texto() {
             x: 30,
             y: 40,
             flip: true,
+            size: 150,
         });
     }
     let t = l2.to_text();
@@ -180,6 +181,19 @@ fn editor_poe_espelha_apaga_e_desfaz() {
     let was = h.room.objs[top].flip;
     at(&mut ui, &mut s, &mut h, &|i| i.rotate = true);
     assert_ne!(h.room.layout().0[top].flip, was);
+    // Rodinha para cima em cima dele: fica maior, com o pé no mesmo lugar.
+    let (w0, h0, bottom) = {
+        let o = &h.room.objs[top];
+        (o.w, o.h, o.y + o.h)
+    };
+    at(&mut ui, &mut s, &mut h, &|i| i.wheel = 120);
+    let o = &h.room.objs[top];
+    assert_eq!(o.size, 125);
+    assert!(o.w > w0 && o.h > h0);
+    assert_eq!(o.y + o.h, bottom);
+    at(&mut ui, &mut s, &mut h, &|i| i.smaller = true);
+    assert_eq!(h.room.objs[top].size, 100);
+    assert_eq!((h.room.objs[top].w, h.room.objs[top].h), (w0, h0));
     at(&mut ui, &mut s, &mut h, &|i| i.del = true);
     assert_eq!(h.room.objs.len(), before);
     at(&mut ui, &mut s, &mut h, &|i| i.undo = true);
@@ -240,6 +254,29 @@ fn previa() {
         }
         std::fs::write(format!("{dir}/{name}.ppm"), out).unwrap();
     };
+    // O jogo com o aviso de como controlar (solto e com o mouse em cima).
+    for (name, manual, hover) in [
+        ("0-aviso", false, false),
+        ("0-aviso-mouse", false, true),
+        ("0-aviso-controlando", true, false),
+    ] {
+        let mut room = Vec::new();
+        casa::render(&h.room, Some(&h.cat), &look, &mut room);
+        let (w, hh) = (h.room.data.w * ZOOM, h.room.data.h * ZOOM);
+        let mut px = vec![0u32; (w * hh) as usize];
+        let mut c = Canvas {
+            px: &mut px,
+            w,
+            h: hh,
+        };
+        prismo::ui::upscale(&mut c, &room, h.room.data.w, h.room.data.h);
+        prismo::ui::draw_hint(&mut c, "Prismo", manual, hover);
+        let mut out = format!("P6 {w} {hh} 255\n").into_bytes();
+        for p in px {
+            out.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, p as u8]);
+        }
+        std::fs::write(format!("{dir}/{name}.ppm"), out).unwrap();
+    }
     ui.open(Screen::Main);
     shot(&mut ui, &h, &s, "1-principal");
     ui.step(&key(|i| i.down = true), &mut s, &mut h);
@@ -269,5 +306,9 @@ fn previa() {
         ..Default::default()
     };
     ui.step(&inp, &mut s, &mut h);
+    let mut big = inp.clone();
+    big.wheel = 120;
+    ui.step(&big, &mut s, &mut h);
+    ui.step(&big, &mut s, &mut h);
     shot(&mut ui, &h, &s, "5-editor");
 }
