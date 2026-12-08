@@ -96,7 +96,7 @@ fn lugar(cw: i32, ch: i32) -> Lugar {
 fn casas(l: &Lugar, aba: Aba, i: usize) -> [(i32, i32, i32, i32); 2] {
     let y = l.ry + i as i32 * RH;
     match aba {
-        Aba::Teclado => [(l.x + 190, y, 116, RH - 2), (l.x + 316, y, 116, RH - 2)],
+        Aba::Teclado => [(l.x + 314, y, 64, RH - 2), (l.x + 382, y, 64, RH - 2)],
         Aba::Controle => [(l.x + 316, y, 56, RH - 2), (l.x + 378, y, 56, RH - 2)],
     }
 }
@@ -327,10 +327,7 @@ impl TelaControles {
             cv.text(r.0 + (r.2 - text_w(nome, 1)) / 2, r.1 + 4, nome, ink, 1);
         }
         // As ações.
-        let lx = match self.aba {
-            Aba::Teclado => l.x + 16,
-            Aba::Controle => l.x + 224,
-        };
+        let lx = l.x + 224;
         for (i, a) in ACOES.iter().enumerate() {
             let y = l.ry + i as i32 * RH;
             let linha = self.linha == i + 1;
@@ -348,6 +345,14 @@ impl TelaControles {
                 let fixo = self.aba == Aba::Teclado && *a == Acao::Menu && k == 0;
                 self.casa(cv, *r, v, sel, fixo);
             }
+        }
+        if self.aba == Aba::Teclado {
+            let destaque = self
+                .acao()
+                .map(|a| c.teclas[a.i()][self.coluna.min(1)])
+                .unwrap_or(0);
+            let pisca = self.t / 15 % 2 == 0;
+            desenha_teclado(cv, l.x + 8, l.ry + 8, 2, destaque, pisca);
         }
         if self.aba == Aba::Controle {
             // Só o botão da casa escolhida pisca (não os dois da ação).
@@ -601,4 +606,46 @@ pub fn desenha_controle_em(
             cv.fill(x + px as i32 * k, y + py as i32 * k, k, k, cor, 1.0);
         }
     }
+}
+
+/// Desenha o teclado e o mouse em (x, y), ampliados `k` vezes, com a tecla
+/// `acesa` piscando (as duas, se ela aparece duas vezes, como o Shift).
+pub fn desenha_teclado(cv: &mut Canvas, x: i32, y: i32, k: i32, acesa: u16, pisca: bool) {
+    use crate::controle_arte as arte;
+    let a = &arte::TECLADO;
+    let chars = arte::CHARS.as_bytes();
+    let idx = |c: u8| chars.iter().position(|&q| q == c);
+    for (py, (linha, tlinha)) in a.px.iter().zip(a.teclas.iter()).enumerate() {
+        for (px, (c, t)) in linha.bytes().zip(tlinha.bytes()).enumerate() {
+            let Some(i) = idx(c) else {
+                continue;
+            };
+            let mut cor = a.cores[i];
+            if pisca && acesa != 0 && t != b'.' {
+                if let Some(j) = idx(t) {
+                    if a.vks[j] == acesa {
+                        cor = aceso_teclado(cor);
+                    }
+                }
+            }
+            cv.fill(x + px as i32 * k, y + py as i32 * k, k, k, cor, 1.0);
+        }
+    }
+}
+
+/// O laranja das teclas acesas (mais forte que no controle: as teclas são
+/// claras).
+fn aceso_teclado(c: u32) -> u32 {
+    let ch = |s: u32| (c >> s & 0xff) as f64;
+    let lum = (ch(16) * 3.0 + ch(8) * 6.0 + ch(0)) / 2550.0;
+    let t = (0.15 + lum * 0.75).min(1.0);
+    let hot = |s: u32| (HOT >> s & 0xff) as f64;
+    let claro = [255.0, 240.0, 200.0];
+    let mut out = 0;
+    for (i, s) in [16u32, 8, 0].into_iter().enumerate() {
+        let lo = hot(s) * 0.55;
+        let hi = hot(s) + (claro[i] - hot(s)) * 0.6;
+        out |= ((lo + (hi - lo) * t).round().clamp(0.0, 255.0) as u32) << s;
+    }
+    out
 }

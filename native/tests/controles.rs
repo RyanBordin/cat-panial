@@ -304,3 +304,35 @@ fn pisca_so_o_botao_da_casa() {
     let segunda = area(desenha(&t));
     assert_ne!(primeira, segunda);
 }
+
+/// Toda tecla padrão (e os botões do mouse) aparece no teclado desenhado
+/// e acende.
+#[test]
+fn teclado_desenhado_acende_as_teclas_padrao() {
+    use prismo::controle_arte::{TECLADO_H, TECLADO_W};
+    use prismo::tela_controles::desenha_teclado;
+    let (w, h) = (TECLADO_W, TECLADO_H);
+    let desenha = |vk: u16| {
+        let mut px = vec![0u32; (w * h) as usize];
+        let mut cv = Canvas {
+            px: &mut px,
+            w,
+            h,
+        };
+        desenha_teclado(&mut cv, 0, 0, 1, vk, true);
+        px
+    };
+    let apagado = desenha(0);
+    let c = Controles::default();
+    for t in c.teclas.iter().flatten().filter(|&&k| k != 0) {
+        let mudou = apagado
+            .iter()
+            .zip(&desenha(*t))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(mudou >= 8, "tecla {t:#x} não acende ({mudou})");
+    }
+    for m in [0x01u16, 0x02, 0x04] {
+        assert_ne!(apagado, desenha(m), "mouse {m:#x}");
+    }
+}

@@ -8,6 +8,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import desenho as d  # noqa: E402
+import teclado as t  # noqa: E402
 
 CHARS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!#$%&()*+,-./:;<=>?@[]^_{|}~"
 PECAS = "abcdefghijklmnop"  # A B X Y LB RB LT RT L3 R3 START BACK UP DOWN LEFT RIGHT
@@ -49,9 +50,47 @@ def emite(nome, pic):
     return "\n".join(out)
 
 
+def emite_teclado(pic):
+    cores, vks = [], []
+    linhas, teclas = [], []
+    for y in range(t.H):
+        lp, lq = "", ""
+        for x in range(t.W):
+            c = pic.c[y][x]
+            if c is None:
+                lp += " "
+                lq += "."
+                continue
+            if c not in cores:
+                cores.append(c)
+            lp += CHARS[cores.index(c)]
+            k = pic.k[y][x]
+            if k == 0 or c == d.INKL:
+                lq += "."
+            else:
+                if k not in vks:
+                    vks.append(k)
+                lq += CHARS[vks.index(k)]
+        linhas.append(lp)
+        teclas.append(lq)
+    assert len(cores) <= len(CHARS) and len(vks) <= len(CHARS)
+    out = ["/// O teclado (65%) e o mouse. `teclas`: a tecla de cada pixel ('.' =",
+           "/// nenhuma; os outros apontam para `vks` na ordem de CHARS).",
+           "#[rustfmt::skip]",
+           "pub const TECLADO: Teclado = Teclado {",
+           "    cores: &[", *[f"        0x{r:02x}{g:02x}{b:02x}," for r, g, b in cores], "    ],",
+           "    vks: &[" + ", ".join(f"0x{v:02x}" for v in vks) + "],",
+           "    px: &["]
+    out += [f'        "{l}",' for l in linhas]
+    out += ["    ],", "    teclas: &["]
+    out += [f'        "{l}",' for l in teclas]
+    out += ["    ],", "};", ""]
+    return "\n".join(out)
+
+
 def main():
     head = f"""//! Gerado por tools/controles/gerar.py (não editar à mão).
-//! Os dois controles da tela de Controles, {d.W} x {d.H} pixels. Arte nossa.
+//! Os dois controles e o teclado da tela de Controles, {d.W} x {d.H} pixels. Arte nossa.
 //! `px`: um caractere por pixel (espaço = vazio; os outros apontam para
 //! `cores` na ordem de CHARS). `pecas`: o botão de cada pixel ('.' = nenhum,
 //! "{PECAS}" = A B X Y LB RB LT RT L3 R3 Start Back cima baixo esquerda
@@ -70,7 +109,19 @@ pub struct Arte {{
 
 """
     head = head.replace("CHARS: &str = '", 'CHARS: &str = "').replace("~'", '~"')
-    src = head + emite("XBOX", d.xbox()) + "\n" + emite("PLAYSTATION", d.ps())
+    head += f"""pub const TECLADO_W: i32 = {t.W};
+pub const TECLADO_H: i32 = {t.H};
+
+pub struct Teclado {{
+    pub cores: &'static [u32],
+    pub vks: &'static [u16],
+    pub px: &'static [&'static str],
+    pub teclas: &'static [&'static str],
+}}
+
+"""
+    src = (head + emite("XBOX", d.xbox()) + "\n" + emite("PLAYSTATION", d.ps()) + "\n"
+           + emite_teclado(t.teclado()))
     with open(os.path.join(RAIZ, "native", "src", "controle_arte.rs"), "w") as f:
         f.write(src)
     if len(sys.argv) > 1:

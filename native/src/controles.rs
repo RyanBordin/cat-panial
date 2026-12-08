@@ -129,7 +129,7 @@ pub const ESC: u16 = 0x1B;
 pub const TECLAS: &[(u16, &str)] = &[
     (0x01, "Mouse esq."),
     (0x02, "Mouse dir."),
-    (0x04, "Mouse meio"),
+    (0x04, "Rodinha"),
     (0x08, "Backspace"),
     (0x09, "Tab"),
     (0x0D, "Enter"),
