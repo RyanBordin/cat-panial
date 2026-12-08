@@ -35,6 +35,9 @@ O gerador foi portado pro Rust com as mesmas peças, poses e pesos de Rivera.
 Cada ponto `npc_<papel>` do mapa vira um NPC (o papel escolhe a roupa, o jeito
 de andar e a fala) e mais 40 passantes andam pela cidade. Os pontos
 `gato_<nome>` viram gatos com o desenho do gato simples em outras pelagens
-(o gato secreto ainda não aparece). O visual de cada um é sorteado a partir
+(o gato secreto ainda não aparece).
+Fora de Rivera, as vilas da praia, do pântano e do deserto sorteiam com a
+paleta e os pesos da própria região (`paleta_do` em povo.rs), e os papéis
+de lá (pescadora, erveira, aguadeiro...) só usam cores dessa paleta. O visual de cada um é sorteado a partir
 do nome do ponto, então é sempre o mesmo. Prévias: `POVO_FILME=pasta cargo
 test --release --test povo filme_povo -- --ignored`.

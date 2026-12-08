@@ -552,32 +552,34 @@ fn vestir(p: &mut Pecas, papel: &str, d: &mut Dado) {
             roupa(p, Vestido, ROXO, None, Lenco, ROXO_E);
         }
         "mercador_deserto" => roupa(p, Vestido, 0xc89646, None, Lenco, 0xeadcb8),
-        // Gente da vila do deserto: panos claros, lenço contra o sol.
-        "aguadeiro" => roupa(p, Regata, 0xeadcb8, Some((Pernas::Bermuda, 0x9a7a52)), Chapeu, 0xc89646),
-        "tecela" => roupa(p, Vestido, d.pick(&[0xb5523a, 0x3f7a8c]), None, Lenco, 0xeadcb8),
+        // Papéis das vilas: só cores da paleta da região (regioes.py).
+        // Deserto: túnica e lenço cor de areia.
+        "aguadeiro" => roupa(p, Regata, 0xeadcb8, Some((Pernas::Calca, 0x8a5a3a)), Chapeu, 0xc89646),
+        "tecela" => roupa(p, Vestido, d.pick(&[0xb0603e, MARINHO]), None, Lenco, 0xeadcb8),
         "anciao_do_deserto" => {
             roupa(p, Vestido, 0xeadcb8, None, Bengala, BENGALA);
             p.cabelo = Careca;
         }
-        "guarda_caravana" => roupa(p, Colete, 0x9a7a52, Some((Pernas::Calca, 0x6e5a48)), Lenco, 0xb5523a),
-        "oleira" => roupa(p, Vestido, 0xc8825a, None, Lenco, 0xd9d5bb),
-        // Gente da praia: roupa leve, chapéu de palha.
-        "pescadora" => roupa(p, Regata, AZUL, Some((Pernas::Bermuda, PETROLEO)), Chapeu, 0xe0c890),
-        "rendeira" => roupa(p, Vestido, 0xf0ece0, None, Lenco, 0x3f7a8c),
-        "salva_vidas" => roupa(p, Regata, 0xd84a3a, Some((Pernas::Bermuda, 0xd84a3a)), Bone, 0xf0ece0),
-        "menina_das_conchas" => roupa(p, Vestido, 0xe8a0b0, None, Chapeu, 0xe0c890),
+        "guarda_caravana" => roupa(p, Colete, 0xc89646, Some((Pernas::Calca, 0x6a4a36)), Lenco, 0xb0603e),
+        "oleira" => roupa(p, Vestido, 0xb0603e, None, Lenco, 0xeadcb8),
+        "morador_deserto" => roupa(p, d.pick(&[Vestido, Colete]), d.pick(&[0xeadcb8, 0xd8c08e, 0xc89646]), Some((Pernas::Calca, 0x8a5a3a)), Lenco, d.pick(&[0xb0603e, MARINHO, 0xeadcb8])),
+        // Praia: roupa leve e clara, regata, bermuda, chapéu e boné.
+        "pescadora" => roupa(p, Regata, AZUL, Some((Pernas::Bermuda, PETROLEO)), Chapeu, 0xe0be66),
+        "rendeira" => roupa(p, Vestido, 0xecdfb8, None, Chapeu, 0xe0be66),
+        "salva_vidas" => roupa(p, Regata, 0xd4786a, Some((Pernas::Bermuda, 0xd4786a)), Bone, 0xecdfb8),
+        "menina_das_conchas" => roupa(p, Vestido, ROSADO, None, Chapeu, 0xe0be66),
         "velho_do_mar" => {
-            roupa(p, Jaqueta, MARINHO, Some((Pernas::Calca, 0x5a6a7a)), Bengala, BENGALA);
+            roupa(p, Lisa, 0x6fb0b0, Some((Pernas::Bermuda, 0x4f7fa8)), Chapeu, 0xecdfb8);
             p.cabelo = Careca;
         }
-        "peixeira" => roupa(p, Vestido, 0x5a8aa0, None, Lenco, 0xe0c890),
-        "morador_praia" => roupa(p, d.pick(&[Regata, Lisa]), d.pick(&[0xf0ece0, 0x7ab8c8, 0xe8b860]), Some((Pernas::Bermuda, 0x6a7a8a)), d.pick(&[Chapeu, Nada]), 0xe0c890),
-        // Gente do brejo: roupa de pano escuro e encardido.
-        "ribeirinho" => roupa(p, Lisa, 0x6a7a4a, Some((Pernas::Calca, TERRA)), Chapeu, 0xa08a5a),
-        "erveira" => roupa(p, Vestido, 0x5a6a3a, None, Lenco, 0x8a5a7a),
-        "pescador_brejo" => roupa(p, Regata, 0x8a8a6a, Some((Pernas::Calca, 0x4a4a3a)), Chapeu, 0xa08a5a),
-        "barqueira" => roupa(p, Jaqueta, 0x4a5a4a, Some((Pernas::Calca, TERRA)), Lenco, 0x8a6a4a),
-        "morador_brejo" => roupa(p, d.pick(&[Lisa, Colete]), d.pick(&[0x6a7a4a, 0x7a6a4a, 0x5a5a4a]), Some((Pernas::Calca, TERRA)), d.pick(&[Chapeu, Nada]), 0xa08a5a),
+        "peixeira" => roupa(p, Vestido, 0x6fb0b0, None, Chapeu, 0xe0be66),
+        "morador_praia" => roupa(p, d.pick(&[Regata, Lisa]), d.pick(&[0xecdfb8, 0x6fb0b0, 0xe0be66, 0xd4786a]), Some((Pernas::Bermuda, d.pick(&[0x4f7fa8, PETROLEO]))), d.pick(&[Chapeu, Bone, Oculos]), 0xe0be66),
+        // Pântano: roupa musgo e terra, botas, chapéu e bengala.
+        "ribeirinho" => roupa(p, Jaqueta, 0x4f5e3c, Some((Pernas::Calca, 0x3e3428)), Chapeu, 0x8a7a5a),
+        "erveira" => roupa(p, Vestido, 0x6e6a44, None, Bengala, BENGALA),
+        "pescador_brejo" => roupa(p, Colete, 0x8a7a5a, Some((Pernas::Calca, 0x4a4e56)), Chapeu, 0x3e3428),
+        "barqueira" => roupa(p, Jaqueta, 0x586470, Some((Pernas::Calca, 0x5e4636)), Chapeu, 0x6e6a44),
+        "morador_brejo" => roupa(p, d.pick(&[Jaqueta, Colete, Lisa]), d.pick(&[0x4f5e3c, 0x6e6a44, 0x5e4636, 0x586470]), Some((Pernas::Calca, d.pick(&[0x3e3428, 0x4a4e56]))), d.pick(&[Chapeu, Nada, Bengala]), 0x8a7a5a),
         "morador_deserto" => roupa(p, d.pick(&[Lisa, Regata]), d.pick(&[0xeadcb8, 0xd9b98a]), Some((Pernas::Calca, 0x9a7a52)), Lenco, d.pick(&[0xb5523a, 0x3f7a8c, 0xc89646])),
         "palhaco" => roupa(
             p,
