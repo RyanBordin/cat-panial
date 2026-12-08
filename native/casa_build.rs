@@ -2,7 +2,8 @@
 // fica fora do Git junto com as folhas compradas). Cada mapa vira:
 // - o fundo pronto (camadas de blocos + objetos de parede e tapete),
 // - os móveis soltos (desenhados na ordem da profundidade, com o gato),
-// - as paredes (blocos com a propriedade `solido`) e os pontos nomeados.
+// - as paredes (blocos com a propriedade `solido`), a água onde o gato nada
+//   (blocos com a propriedade `agua`) e os pontos nomeados.
 // As cores viram uma paleta por mapa e os pixels vão comprimidos (RLE), para
 // o exe continuar pequeno.
 
@@ -58,6 +59,8 @@ struct Tileset {
     /// Por id local.
     pieces: HashMap<u32, Piece>,
     solid: Vec<u32>,
+    /// Blocos de água (o gato entra nadando; o resto não passa).
+    water: Vec<u32>,
 }
 
 fn attr<T: std::str::FromStr>(n: roxmltree::Node, a: &str) -> Option<T> {
@@ -74,6 +77,7 @@ fn load_tileset(path: &Path, first: u32, deps: &mut Vec<PathBuf>) -> Option<Tile
     let th: u32 = attr(ts, "tileheight")?;
     let mut pieces = HashMap::new();
     let mut solid = Vec::new();
+    let mut water = Vec::new();
     let spacing: u32 = attr(ts, "spacing").unwrap_or(0);
     let margin: u32 = attr(ts, "margin").unwrap_or(0);
     // Folha em grade.
@@ -121,11 +125,19 @@ fn load_tileset(path: &Path, first: u32, deps: &mut Vec<PathBuf>) -> Option<Tile
         if is_solid {
             solid.push(id);
         }
+        let is_water = t
+            .descendants()
+            .filter(|p| p.has_tag_name("property"))
+            .any(|p| p.attribute("name") == Some("agua") && p.attribute("value") == Some("true"));
+        if is_water {
+            water.push(id);
+        }
     }
     Some(Tileset {
         first,
         pieces,
         solid,
+        water,
     })
 }
 
@@ -361,6 +373,8 @@ fn build_map(path: &Path, deps: &mut Vec<PathBuf>, images: &mut Images) -> Optio
                 };
                 if ts.solid.contains(&local) {
                     solid[i] = 1;
+                } else if ts.water.contains(&local) && solid[i] == 0 {
+                    solid[i] = 2;
                 }
                 let Some(pc) = ts.pieces.get(&local).cloned() else {
                     continue;

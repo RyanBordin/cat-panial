@@ -726,21 +726,44 @@ impl Room {
         best.map(|b| b.1)
     }
 
-    fn solid_tile(&self, x: i32, y: i32) -> bool {
+    /// O que tem no bloco de (x, y): 0 chão, 1 parede, 2 água (fora do mapa
+    /// conta como parede).
+    fn tile_kind(&self, x: i32, y: i32) -> u8 {
         let d = self.data;
         if x < 0 || y < 0 || x >= d.w || y >= d.h {
-            return true;
+            return 1;
         }
         d.solid
             .get(((y / d.tile) * d.cols + x / d.tile) as usize)
-            .map_or(true, |&s| s != 0)
+            .copied()
+            .unwrap_or(1)
+    }
+
+    /// Não dá para andar: parede ou água (quem anda no chão não entra nela).
+    fn solid_tile(&self, x: i32, y: i32) -> bool {
+        self.tile_kind(x, y) != 0
+    }
+
+    /// Parede de verdade (a água deixa passar flecha e o gato nadando).
+    fn wall_tile(&self, x: i32, y: i32) -> bool {
+        self.tile_kind(x, y) == 1
+    }
+
+    /// Água em (x, y): o gato entra nadando.
+    pub fn water_at(&self, x: f64, y: f64) -> bool {
+        self.tile_kind(x.round() as i32, y.round() as i32) == 2
+    }
+
+    /// O mapa tem água onde se nada?
+    pub fn has_water(&self) -> bool {
+        self.data.solid.contains(&2)
     }
 
     /// Os pés do gato cabem em (x, y)? O corpo tem uns 10 px de largura.
     /// Um ponto que segura uma flecha: parede ou o pé de um móvel.
     pub fn blocks_point(&self, x: f64, y: f64) -> bool {
         let (x, y) = (x.round() as i32, y.round() as i32);
-        self.solid_tile(x, y)
+        self.wall_tile(x, y)
             || self.near(x, y).any(|o| {
                 o.foot.map_or(false, |(x0, y0, x1, y1)| {
                     x >= x0 && x < x1 && y >= y0 && y < y1
@@ -860,12 +883,22 @@ impl Room {
     }
 
     pub fn open_at(&self, x: i32, y: i32) -> bool {
+        self.fits(x, y, false)
+    }
+
+    /// Como `open_at`, mas a água também vale (o gato entra nadando).
+    pub fn swim_open_at(&self, x: i32, y: i32) -> bool {
+        self.fits(x, y, true)
+    }
+
+    fn fits(&self, x: i32, y: i32, swim: bool) -> bool {
         const HALF: i32 = 5;
         if x < HALF + 1 || x >= self.data.w - HALF - 1 || y >= self.data.h - 1 {
             return false;
         }
         for (dx, dy) in [(-HALF, 0), (HALF, 0), (0, 0), (0, -3)] {
-            if self.solid_tile(x + dx, y + dy) {
+            let k = self.tile_kind(x + dx, y + dy);
+            if k == 1 || (k == 2 && !swim) {
                 return false;
             }
         }
@@ -1150,6 +1183,9 @@ pub struct Cat {
     /// Em cima de um lugar alto (árvore, poste, telhado), subindo ou
     /// descendo.
     pub perch: Option<Perch>,
+    /// Nadando (os pés na água): mais devagar, sem bater nem rolar, e só a
+    /// cabeça e as costas de fora.
+    pub swim: bool,
 }
 
 /// O gato num lugar alto: subindo (t de 0 a 1), lá em cima, ou pulando de
@@ -1352,6 +1388,12 @@ const SWING_TO: f64 = 0.6;
 const VERTICAL: f64 = 0.8;
 /// Escudo: anda devagar com ele levantado.
 const GUARD_SPEED: f64 = 28.0;
+/// Nadando: mais devagar que andando (e um pouco mais rápido segurando o
+/// botão de correr).
+pub const SWIM_SPEED: f64 = 44.0;
+pub const SWIM_FAST: f64 = 62.0;
+/// Quanto do gato fica debaixo d'água (pixels do mapa acima dos pés).
+const SWIM_SINK: i32 = 7;
 /// Arco: velocidade da flecha e pausa entre tiros.
 pub const ARROW_SPEED: f64 = 240.0;
 const SHOT_COOL: f64 = 0.35;
@@ -1427,6 +1469,7 @@ impl Cat {
             gotas_dano: 0.0,
             pedidos: Vec::new(),
             perch: None,
+            swim: false,
         }
     }
 
@@ -1568,16 +1611,17 @@ impl Cat {
     fn slide(&mut self, room: &Room, dt: f64) {
         let (nx, ny) = (self.x + self.vx * dt, self.y + self.vy * dt);
         let (x0, y0) = (self.x, self.y);
-        if room.open_at(nx.round() as i32, self.y.round() as i32) {
+        if room.swim_open_at(nx.round() as i32, self.y.round() as i32) {
             self.x = nx;
         } else {
             self.vx = 0.0;
         }
-        if room.open_at(self.x.round() as i32, ny.round() as i32) {
+        if room.swim_open_at(self.x.round() as i32, ny.round() as i32) {
             self.y = ny;
         } else {
             self.vy = 0.0;
         }
+        self.swim = room.water_at(self.x, self.y);
         let moved = (self.x - x0).hypot(self.y - y0);
         // Saindo do parado: o ciclo começa do primeiro quadro (o impulso).
         if !self.moving {
@@ -1719,6 +1763,10 @@ impl Cat {
         let g_press = inp.guard && !self.prev_guard;
         self.prev_aim = inp.aim;
         self.prev_guard = inp.guard;
+        if self.swim {
+            self.step_swim(room, inp, mag, dt);
+            return;
+        }
         // O mouse só vira o gato no clique (bater ou atirar): andando, ele
         // olha para onde anda.
         let look = inp.look.filter(|l| l.0.abs() > 1.5);
@@ -1944,6 +1992,31 @@ impl Cat {
             Act::Loaf if self.still > 70.0 => self.set_act(Act::Sleep),
             _ => {}
         }
+    }
+
+    /// Nadando: só anda (mais devagar), sem bater, atirar, rolar nem
+    /// deitar. Saindo da água, volta tudo ao normal.
+    fn step_swim(&mut self, room: &Room, inp: &Input, mag: f64, dt: f64) {
+        self.atk = 0.0;
+        self.atk_queued = false;
+        self.roll = 0.0;
+        self.dash = 0.0;
+        self.pao = 0.0;
+        self.charge = None;
+        self.aiming = None;
+        self.looking = false;
+        self.path.clear();
+        self.trans.clear();
+        self.act = Act::Idle;
+        self.still = 0.0;
+        if mag > 0.2 {
+            let top = if inp.run { SWIM_FAST } else { SWIM_SPEED } * mag.min(1.0);
+            self.drive(room, inp.dx / mag, inp.dy / mag, top, dt);
+        } else {
+            self.brake(room, dt);
+        }
+        // Na água ninguém corre (a animação é a do passo).
+        self.running = false;
     }
 
     fn step_roll(&mut self, room: &Room, dt: f64) {
@@ -2830,6 +2903,31 @@ pub fn render_view_with(
                     }
                 }
             };
+            if cat.swim && cat.perch.is_none() {
+                // Nadando: boia (sobe e desce devagar), o que fica debaixo
+                // d'água aparece apagado, e a marola em volta.
+                let bob = ((cat.clock * 3.2).sin() * 1.2).round() as i32;
+                let line = y0 - SWIM_SINK;
+                let blend_at = |out: &mut Vec<u32>, x: i32, y: i32, c: u32, a: f64| {
+                    let (x, y) = (x - vx, y - vy);
+                    if x >= 0 && y >= 0 && x < w && y < h {
+                        let i = (y * w + x) as usize;
+                        out[i] = blend(out[i], c, a);
+                    }
+                };
+                for (dx, dy, c) in look.pixels(frame, cat.face) {
+                    let (x, y) = (x0 + dx, y0 + dy + bob + SWIM_SINK / 2);
+                    if y < line {
+                        put_a(out, x, y, c);
+                    } else if y < line + 4 {
+                        blend_at(out, x, y, c, 0.22 * alpha);
+                    }
+                }
+                for (x, y, a) in swim_ripple(cat) {
+                    blend_at(out, x, y, 0xdff4ff, a * alpha);
+                }
+                return;
+            }
             for (dx, dy, c) in look.pixels(frame, cat.face) {
                 put_a(out, x0 + dx, y0 + dy, c);
             }
@@ -2901,6 +2999,50 @@ pub fn render_view_with(
     if !cat_drawn {
         draw_cat(out);
     }
+}
+
+/// A marola em volta do gato nadando: um anel claro na linha da água que
+/// pulsa devagar, e um rastro atrás quando ele anda. Pontos do mapa e força.
+pub fn swim_ripple(cat: &Cat) -> Vec<(i32, i32, f64)> {
+    let (x0, y0) = (cat.x.round() as i32, cat.y.round() as i32);
+    let line = y0 - SWIM_SINK + 1;
+    let mut px = Vec::new();
+    let pulse = (cat.clock * 2.4).fract();
+    let rx = 9.0 + pulse * 4.0;
+    let ry = 2.6 + pulse * 1.2;
+    let fade = 0.75 * (1.0 - pulse);
+    // Anel pontilhado (pixel art: só alguns pixels acesos).
+    let steps = 28;
+    for i in 0..steps {
+        if i % 2 == 1 {
+            continue;
+        }
+        let t = i as f64 / steps as f64 * std::f64::consts::TAU;
+        let (x, y) = (x0 as f64 + t.cos() * rx, line as f64 + t.sin() * ry);
+        px.push((x.round() as i32, y.round() as i32, fade));
+    }
+    // Linha da água encostada no corpo (fixa, mais forte).
+    for dx in -7i32..=7 {
+        if dx.abs() > 5 || (dx + (cat.clock * 6.0) as i32) % 3 != 0 {
+            px.push((x0 + dx, line, 0.85));
+        }
+    }
+    // Rastro: dois risquinhos que abrem para trás quando ele anda.
+    if cat.speed() > 8.0 {
+        let n = cat.speed().max(1.0);
+        let (bx, by) = (-cat.vx / n, -cat.vy / n);
+        for k in 1..5 {
+            let d = 8.0 + k as f64 * 3.0;
+            let side = 2.0 + k as f64 * 1.6;
+            let a = 0.6 - k as f64 * 0.12;
+            for s in [-1.0, 1.0] {
+                let x = x0 as f64 + bx * d - by * side * s;
+                let y = line as f64 + by * d * 0.5 + bx * side * s * 0.5;
+                px.push((x.round() as i32, y.round() as i32, a));
+            }
+        }
+    }
+    px
 }
 
 /// Uma casinha aberta: o cômodo e o gato.
@@ -3311,7 +3453,7 @@ impl House {
     /// Sobe no lugar alto do lado (se tiver e o gato estiver livre).
     pub fn climb(&mut self) -> bool {
         let c = &self.cat;
-        if c.perch.is_some() || c.roll > 0.0 || c.dash > 0.0 || c.pao > 0.0 || c.atk > 0.0 {
+        if c.perch.is_some() || c.swim || c.roll > 0.0 || c.dash > 0.0 || c.pao > 0.0 || c.atk > 0.0 {
             return false;
         }
         let Some(spot) = self.room.high_near(c.x, c.y) else {
@@ -4045,9 +4187,10 @@ impl House {
             } else {
                 let k = (170.0 * dt).min(d - 14.0);
                 let (nx, ny) = (self.cat.x + dx / d * k, self.cat.y + dy / d * k);
-                if self.room.open_at(nx.round() as i32, ny.round() as i32) {
+                if self.room.swim_open_at(nx.round() as i32, ny.round() as i32) {
                     self.cat.x = nx;
                     self.cat.y = ny;
+                    self.cat.swim = self.room.water_at(nx, ny);
                     self.cat.vx = 0.0;
                     self.cat.vy = 0.0;
                 } else {
@@ -4238,7 +4381,7 @@ impl House {
             c.path.clear();
             c.vx = 0.0;
             c.vy = 0.0;
-            if !c.to_bed && !self.room.open_at(c.x.round() as i32, c.y.round() as i32) {
+            if !c.to_bed && !self.room.swim_open_at(c.x.round() as i32, c.y.round() as i32) {
                 if let Some(cell) = self.room.nearest_free(c.x, c.y) {
                     let (x, y) = Room::center(cell);
                     c.x = x;
