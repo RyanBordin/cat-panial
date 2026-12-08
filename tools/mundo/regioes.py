@@ -395,6 +395,7 @@ def deserto():
     poça = snap(t.blob(2520, 1880, 90, 50, 0.3, 25))
     lagoa(t, poça, 14, ((160, 126, 92), (104, 168, 170), (72, 140, 160), (52, 112, 146), (196, 236, 240)), 26)
     t.stairs = path.copy()
+    escadas_extras(m, t)
     # paredões do deserto bem mais altos que os barrancos da floresta
     import terreno
     terreno.CLIFF = 40
@@ -504,6 +505,9 @@ def deserto():
     scatter(m, t, beira, ['capim_duna0', 'capim_duna2', 'capim_seco', 'pedrinhas0', 'pedrinhas2'], 46, 63, pe=None, keep=occ)
     # Bordas do mapa e o que não passa
     m.block(0, 0, W, 8); m.block(0, H - 8, W, H); m.block(0, 0, 8, H); m.block(W - 8, 0, W, H)
+    # Só o paredão (a face do barranco) trava; a beirada de cima e dos lados é
+    # uma linha no chão, e quem vê uma linha espera passar por cima.
+    t.edge[:] = False
     terrain_solid(t, m)
     m.agua = water_tiles(m, t)
     m.solid &= ~m.agua
@@ -578,6 +582,8 @@ def pantano():
         [VILA, (2200, 1100), (2360, 1340), LAGOA],
         [ILHA, (1500, 1700), (1900, 1800), LAGOA],
         [VILA, (2300, 700), (2500, 420)],
+        [(1000, 360), (1040, 560), (1000, 760), (1000, 900)],      # até o poço grande do meio
+        [(1000, 900), (1060, 1120), (1100, 1300), ILHA],
     ]
     curves = [t.curve(r) for r in routes]
     path = np.zeros((H, W), bool)
@@ -643,6 +649,7 @@ def pantano():
     deck = ndimage.binary_dilation(path & funda, iterations=2) & (funda | rasa)
     passarela(t, deck)
     t.stairs = path.copy()
+    escadas_extras(m, t)
     t.cliffs((96, 76, 56), (128, 156, 100))
     # Mata do brejo fechando tudo: árvores escuras, mangues, árvores mortas
     keep = ndimage.binary_dilation(walk | funda | rasa, iterations=6)
@@ -691,6 +698,9 @@ def pantano():
     scatter(m, t, soltos, ['samambaia0', 'samambaia1', 'samambaia2', 'cogumelo_marrom', 'cogumelo_roxo', 'junco1',
                            'capim0', 'capim3', 'flor_lavanda0', 'flor_azul1'], 30, 95, pe=None, keep=occ)
     m.block(0, 0, W, 8); m.block(0, H - 8, W, H); m.block(0, 0, 8, H); m.block(W - 8, 0, W, H)
+    # Só o paredão (a face do barranco) trava; a beirada de cima e dos lados é
+    # uma linha no chão, e quem vê uma linha espera passar por cima.
+    t.edge[:] = False
     terrain_solid(t, m)
     t.water &= ~t.bridge
     rasa_t = water_tiles(m, t, 0.5)
@@ -880,6 +890,7 @@ def praia():
     t.img[land & (dl <= 2), :3] = shade(WET, 0.88)
     t.paint_path(path & alto, (196, 170, 120), (178, 152, 106), (214, 188, 136))
     t.stairs = path.copy()
+    escadas_extras(m, t)
     mar(t, water)
     t.cliffs(ROCHA_PRAIA, (176, 214, 120), outline=(96, 78, 64), stone_col=ROCHA_PRAIA, natural=True)
     # Píeres da vila
@@ -943,6 +954,9 @@ def praia():
                                 'pedra_arenito2', 'pedras_baixas'], 72, 90, pe=7, keep=occ)
     scatter(m, t, areia_livre, ['capim_duna0', 'capim_duna2', 'capim0', 'capim3'], 44, 91, pe=None, keep=occ)
     m.block(0, 0, W, 8); m.block(0, H - 8, W, H); m.block(0, 0, 8, H); m.block(W - 8, 0, W, H)
+    # Só o paredão (a face do barranco) trava; a beirada de cima e dos lados é
+    # uma linha no chão, e quem vê uma linha espera passar por cima.
+    t.edge[:] = False
     terrain_solid(t, m)
     m.agua = water_tiles(m, t, 0.5)
     rows, cols = m.rows, m.cols
@@ -964,12 +978,112 @@ def praia():
     return m, t
 
 
+# --- tudo andável ----------------------------------------------------------------
+# Um pedaço de chão separado do resto por um barranco sem escada fica
+# ilhado (o gato vê o caminho e não chega). Depois de gerar, procuramos esses
+# pedaços e abrimos uma escada no barranco mais curto até a parte alcançada;
+# aí geramos o mapa de novo com elas.
+EXTRAS = {}
+
+
+def escadas_extras(m, t):
+    extra = EXTRAS.get(m.name)
+    if extra is not None:
+        t.stairs |= extra
+        t.path |= extra
+
+
+def ilhados(m, t, minimo=10):
+    """Pedaços de chão livre (em blocos) que a entrada não alcança, e por
+    onde abrir escada até a parte alcançada. Devolve (máscara em pixels das
+    escadas novas, blocos ilhados que sobraram)."""
+    rows, cols = m.rows, m.cols
+    livre = ~m.solid
+    ex, ey = next((x, y) for n, x, y in m.points if n == 'entrada')
+    def alcance(livre, start):
+        lab, _ = ndimage.label(livre)
+        c = lab[min(rows - 1, start[1] // T), min(cols - 1, start[0] // T)]
+        if c == 0:
+            # a entrada encosta na borda: o bloco livre mais perto
+            ys, xs = np.nonzero(livre)
+            k = np.argmin((ys - start[1] // T) ** 2 + (xs - start[0] // T) ** 2)
+            c = lab[ys[k], xs[k]]
+        return lab == c
+    def frac(a):
+        return a[:rows * T, :cols * T].reshape(rows, T, cols, T).mean(axis=(1, 3))
+    # dá para abrir escada: bloco travado só por barranco/beirada (sem árvore,
+    # pedra, água, nem a borda do mapa)
+    abre = m.solid & (frac(t.blocked) < 0.15) & (frac(t.water) < 0.1) & ~m.agua
+    abre[:2, :] = abre[-2:, :] = False
+    abre[:, :2] = abre[:, -2:] = False
+    chegou = alcance(livre, (ex, ey))
+    lab, k = ndimage.label(livre & ~chegou)
+    tam = ndimage.sum(np.ones_like(lab), lab, range(1, k + 1))
+    novas = np.zeros((rows, cols), bool)
+    for i in np.argsort(-tam):
+        if tam[i] < minimo:
+            break
+        comp = lab == i + 1
+        if chegou[comp].any():
+            continue
+        # busca em largura a partir do pedaço, só por blocos que dá para abrir
+        prev = {}
+        fila = [tuple(p) for p in np.argwhere(comp)]
+        dist = {p: 0 for p in fila}
+        achou = None
+        j = 0
+        while j < len(fila) and achou is None:
+            r, c = fila[j]
+            j += 1
+            if dist[(r, c)] > 8:
+                continue
+            for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                q = (r + dr, c + dc)
+                if not (0 <= q[0] < rows and 0 <= q[1] < cols) or q in dist:
+                    continue
+                if chegou[q] or (livre[q] and not comp[q] and False):
+                    prev[q] = (r, c)
+                    achou = q
+                    break
+                if abre[q]:
+                    dist[q] = dist[(r, c)] + 1
+                    prev[q] = (r, c)
+                    fila.append(q)
+        if achou is None:
+            continue
+        q = prev[achou]
+        while q in prev:
+            novas[q] = True
+            q = prev[q]
+        chegou |= comp
+        chegou |= novas
+    # escada de 3 blocos de largura (só onde dá)
+    larga = ndimage.binary_dilation(novas, structure=np.ones((1, 3), bool)) & (abre | novas)
+    px = np.zeros((t.H, t.W), bool)
+    px[:rows * T, :cols * T] = np.kron(larga, np.ones((T, T), bool)).astype(bool)
+    sobra = ndimage.label(livre & ~alcance(livre | larga, (ex, ey)))[0]
+    tam2 = ndimage.sum(np.ones_like(sobra), sobra, range(1, sobra.max() + 1)) if sobra.max() else []
+    return px, [int(v) for v in sorted(tam2, reverse=True) if v >= minimo]
+
+
+def gerar(nome, fn):
+    """Gera o mapa; se tem chão ilhado, abre as escadas e gera de novo."""
+    m, t = fn()
+    px, antes = ilhados(m, t)
+    if px.any():
+        EXTRAS[nome] = px
+        m, t = fn()
+        _, depois = ilhados(m, t)
+        print(f'{nome}: {len(antes)} pedaços ilhados; depois das escadas, {len(depois)} {depois[:6]}')
+    return m, t
+
+
 if __name__ == '__main__':
     write_objs()
     which = sys.argv[2:] or ['deserto', 'pantano', 'praia']
     if 'deserto' in which:
-        deserto()
+        gerar('deserto', deserto)
     if 'pantano' in which:
-        pantano()
+        gerar('pantano', pantano)
     if 'praia' in which:
-        praia()
+        gerar('praia', praia)

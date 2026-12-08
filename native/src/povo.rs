@@ -580,7 +580,6 @@ fn vestir(p: &mut Pecas, papel: &str, d: &mut Dado) {
         "pescador_brejo" => roupa(p, Colete, 0x8a7a5a, Some((Pernas::Calca, 0x4a4e56)), Chapeu, 0x3e3428),
         "barqueira" => roupa(p, Jaqueta, 0x586470, Some((Pernas::Calca, 0x5e4636)), Chapeu, 0x6e6a44),
         "morador_brejo" => roupa(p, d.pick(&[Jaqueta, Colete, Lisa]), d.pick(&[0x4f5e3c, 0x6e6a44, 0x5e4636, 0x586470]), Some((Pernas::Calca, d.pick(&[0x3e3428, 0x4a4e56]))), d.pick(&[Chapeu, Nada, Bengala]), 0x8a7a5a),
-        "morador_deserto" => roupa(p, d.pick(&[Lisa, Regata]), d.pick(&[0xeadcb8, 0xd9b98a]), Some((Pernas::Calca, 0x9a7a52)), Lenco, d.pick(&[0xb5523a, 0x3f7a8c, 0xc89646])),
         "palhaco" => roupa(
             p,
             Jaqueta,
