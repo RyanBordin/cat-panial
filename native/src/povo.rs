@@ -146,46 +146,134 @@ struct Pecas {
     crianca: bool,
 }
 
-/// O sorteio de Rivera (os mesmos pesos de regioes.py).
-fn sortear(d: &mut Dado) -> Pecas {
+/// As cores e os pesos do sorteio de uma região (tools/npcs/regioes.py).
+struct Paleta {
+    pele: &'static [u32],
+    cabelo: &'static [u32],
+    roupa: &'static [u32],
+    calca: &'static [u32],
+    sapato: &'static [u32],
+    acc: &'static [u32],
+    /// lisa, jaqueta, regata, colete, vestido
+    camisa: [u32; 5],
+    /// calça, bermuda, saia
+    pernas: [u32; 3],
+    /// nada, boné, chapéu, bolsa, cachecol, óculos, bengala, lenço
+    acess: [u32; 8],
+    /// espetado, curto, comprido, coque, franja, careca
+    cabelo_tipo: [u32; 6],
+}
+
+const RIVERA: Paleta = Paleta {
+    pele: &PELE,
+    cabelo: &CABELO,
+    roupa: &ROUPA,
+    calca: &CALCA,
+    sapato: &SAPATO,
+    acc: &ACC,
+    camisa: [3, 3, 1, 2, 2],
+    pernas: [4, 1, 2],
+    acess: [4, 1, 1, 2, 2, 2, 1, 0],
+    cabelo_tipo: [2, 3, 2, 2, 2, 1],
+};
+
+/// Praia: mais pardos, pele de sol, roupa leve e clara.
+const PRAIA: Paleta = Paleta {
+    pele: &[0x8e5a3c, 0xa26a46, 0xb37a52, 0x7a4c34],
+    cabelo: &[0x2e2424, 0x4a3328, 0x6e4a32, 0xc9a466],
+    roupa: &[0xd4786a, 0x6fb0b0, 0xecdfb8, AZUL, 0xe0be66, ROSADO],
+    calca: &[0x4f7fa8, 0xd4786a, 0x6fb0b0, PETROLEO, 0xe0be66],
+    sapato: &[0xc79a6a, 0x8e5a3c, PETROLEO],
+    acc: &[0xe0be66, 0xecdfb8, 0xd4786a, AZUL],
+    camisa: [2, 0, 5, 1, 2],
+    pernas: [0, 5, 1],
+    acess: [3, 3, 3, 1, 0, 3, 0, 0],
+    cabelo_tipo: [3, 3, 3, 1, 1, 2],
+};
+
+/// Pântano: pele clara e acinzentada, roupa musgo e terra, botas.
+const PANTANO: Paleta = Paleta {
+    pele: &[0xcbb09c, 0xb59c88, 0xd9c3ae, 0xa08a7a],
+    cabelo: &[0x2e2a2a, 0x7a3e2c, 0x8a8a80, 0x4a3a30],
+    roupa: &[0x4f5e3c, 0x6e6a44, 0x5e4636, 0x586470, 0x8a7a5a],
+    calca: &[0x3e3428, 0x4f5e3c, 0x4a4e56, 0x5e4636],
+    sapato: &[0x2e2620, 0x3e3428],
+    acc: &[0x8a7a5a, 0x3e3428, 0x6e6a44, 0xa3a47a],
+    camisa: [2, 4, 1, 3, 1],
+    pernas: [5, 1, 1],
+    acess: [2, 0, 4, 2, 1, 0, 2, 0],
+    cabelo_tipo: [1, 2, 3, 1, 2, 2],
+};
+
+/// Deserto: pele escura, cabelo preto, túnica e lenço cor de areia.
+const DESERTO: Paleta = Paleta {
+    pele: &[0x6e4430, 0x5a3626, 0x7e5038, 0x8e5c40],
+    cabelo: &[0x241c1c, 0x2e2424, 0x3a2c26],
+    roupa: &[0xeadcb8, 0xb0603e, 0xc89646, MARINHO, 0xd8c08e],
+    calca: &[0x8a5a3a, MARINHO, 0xb0603e, 0x6a4a36],
+    sapato: &[0x6a4a36, 0x3a2c26],
+    acc: &[0xeadcb8, 0xb0603e, MARINHO, 0xc89646],
+    camisa: [1, 1, 1, 2, 5],
+    pernas: [3, 0, 2],
+    acess: [2, 0, 1, 2, 1, 0, 1, 5],
+    cabelo_tipo: [1, 3, 2, 1, 1, 1],
+};
+
+/// A paleta do lugar (Rivera e a casa usam a de Rivera).
+fn paleta_do(lugar: &str) -> &'static Paleta {
+    match lugar {
+        "praia" => &PRAIA,
+        "pantano" => &PANTANO,
+        "deserto" => &DESERTO,
+        _ => &RIVERA,
+    }
+}
+
+/// O sorteio de uma pessoa com as cores e os pesos da região.
+fn sortear(d: &mut Dado, pal: &Paleta) -> Pecas {
     use Acc::*;
     use Cabelo::*;
     use Camisa::*;
-    let pele = d.pick(&PELE);
+    let w = &pal.cabelo_tipo;
+    let pele = d.pick(pal.pele);
     let cabelo = d.weighted(&[
-        (Espetado, 2),
-        (Curto, 3),
-        (Comprido, 2),
-        (Coque, 2),
-        (Franja, 2),
-        (Careca, 1),
+        (Espetado, w[0]),
+        (Curto, w[1]),
+        (Comprido, w[2]),
+        (Coque, w[3]),
+        (Franja, w[4]),
+        (Careca, w[5]),
     ]);
-    let cab_c = d.pick(&CABELO);
+    let cab_c = d.pick(pal.cabelo);
+    let w = &pal.camisa;
     let camisa = d.weighted(&[
-        (Lisa, 3),
-        (Jaqueta, 3),
-        (Regata, 1),
-        (Colete, 2),
-        (Vestido, 2),
+        (Lisa, w[0]),
+        (Jaqueta, w[1]),
+        (Regata, w[2]),
+        (Colete, w[3]),
+        (Vestido, w[4]),
     ]);
-    let cam_c = d.other(&ROUPA, &[pele]);
+    let cam_c = d.other(pal.roupa, &[pele]);
+    let w = &pal.pernas;
     let pernas = if camisa == Vestido {
         Pernas::Saia
     } else {
-        d.weighted(&[(Pernas::Calca, 4), (Pernas::Bermuda, 1), (Pernas::Saia, 2)])
+        d.weighted(&[(Pernas::Calca, w[0]), (Pernas::Bermuda, w[1]), (Pernas::Saia, w[2])])
     };
-    let per_c = d.other(&CALCA, &[cam_c]);
-    let sapato = d.pick(&SAPATO);
+    let per_c = d.other(pal.calca, &[cam_c]);
+    let sapato = d.pick(pal.sapato);
+    let w = &pal.acess;
     let acc = d.weighted(&[
-        (Nada, 4),
-        (Bone, 1),
-        (Chapeu, 1),
-        (Bolsa, 2),
-        (Cachecol, 2),
-        (Oculos, 2),
-        (Bengala, 1),
+        (Nada, w[0]),
+        (Bone, w[1]),
+        (Chapeu, w[2]),
+        (Bolsa, w[3]),
+        (Cachecol, w[4]),
+        (Oculos, w[5]),
+        (Bengala, w[6]),
+        (Lenco, w[7]),
     ]);
-    let acc_c = d.other(&ACC, &[cam_c, cab_c]);
+    let acc_c = d.other(pal.acc, &[cam_c, cab_c]);
     Pecas {
         pele,
         cabelo,
@@ -464,33 +552,34 @@ fn vestir(p: &mut Pecas, papel: &str, d: &mut Dado) {
             roupa(p, Vestido, ROXO, None, Lenco, ROXO_E);
         }
         "mercador_deserto" => roupa(p, Vestido, 0xc89646, None, Lenco, 0xeadcb8),
-        // Gente da vila do deserto: panos claros, lenço contra o sol.
-        "aguadeiro" => roupa(p, Regata, 0xeadcb8, Some((Pernas::Bermuda, 0x9a7a52)), Chapeu, 0xc89646),
-        "tecela" => roupa(p, Vestido, d.pick(&[0xb5523a, 0x3f7a8c]), None, Lenco, 0xeadcb8),
+        // Papéis das vilas: só cores da paleta da região (regioes.py).
+        // Deserto: túnica e lenço cor de areia.
+        "aguadeiro" => roupa(p, Regata, 0xeadcb8, Some((Pernas::Calca, 0x8a5a3a)), Chapeu, 0xc89646),
+        "tecela" => roupa(p, Vestido, d.pick(&[0xb0603e, MARINHO]), None, Lenco, 0xeadcb8),
         "anciao_do_deserto" => {
             roupa(p, Vestido, 0xeadcb8, None, Bengala, BENGALA);
             p.cabelo = Careca;
         }
-        "guarda_caravana" => roupa(p, Colete, 0x9a7a52, Some((Pernas::Calca, 0x6e5a48)), Lenco, 0xb5523a),
-        "oleira" => roupa(p, Vestido, 0xc8825a, None, Lenco, 0xd9d5bb),
-        // Gente da praia: roupa leve, chapéu de palha.
-        "pescadora" => roupa(p, Regata, AZUL, Some((Pernas::Bermuda, PETROLEO)), Chapeu, 0xe0c890),
-        "rendeira" => roupa(p, Vestido, 0xf0ece0, None, Lenco, 0x3f7a8c),
-        "salva_vidas" => roupa(p, Regata, 0xd84a3a, Some((Pernas::Bermuda, 0xd84a3a)), Bone, 0xf0ece0),
-        "menina_das_conchas" => roupa(p, Vestido, 0xe8a0b0, None, Chapeu, 0xe0c890),
+        "guarda_caravana" => roupa(p, Colete, 0xc89646, Some((Pernas::Calca, 0x6a4a36)), Lenco, 0xb0603e),
+        "oleira" => roupa(p, Vestido, 0xb0603e, None, Lenco, 0xeadcb8),
+        "morador_deserto" => roupa(p, d.pick(&[Vestido, Colete]), d.pick(&[0xeadcb8, 0xd8c08e, 0xc89646]), Some((Pernas::Calca, 0x8a5a3a)), Lenco, d.pick(&[0xb0603e, MARINHO, 0xeadcb8])),
+        // Praia: roupa leve e clara, regata, bermuda, chapéu e boné.
+        "pescadora" => roupa(p, Regata, AZUL, Some((Pernas::Bermuda, PETROLEO)), Chapeu, 0xe0be66),
+        "rendeira" => roupa(p, Vestido, 0xecdfb8, None, Chapeu, 0xe0be66),
+        "salva_vidas" => roupa(p, Regata, 0xd4786a, Some((Pernas::Bermuda, 0xd4786a)), Bone, 0xecdfb8),
+        "menina_das_conchas" => roupa(p, Vestido, ROSADO, None, Chapeu, 0xe0be66),
         "velho_do_mar" => {
-            roupa(p, Jaqueta, MARINHO, Some((Pernas::Calca, 0x5a6a7a)), Bengala, BENGALA);
+            roupa(p, Lisa, 0x6fb0b0, Some((Pernas::Bermuda, 0x4f7fa8)), Chapeu, 0xecdfb8);
             p.cabelo = Careca;
         }
-        "peixeira" => roupa(p, Vestido, 0x5a8aa0, None, Lenco, 0xe0c890),
-        "morador_praia" => roupa(p, d.pick(&[Regata, Lisa]), d.pick(&[0xf0ece0, 0x7ab8c8, 0xe8b860]), Some((Pernas::Bermuda, 0x6a7a8a)), d.pick(&[Chapeu, Nada]), 0xe0c890),
-        // Gente do brejo: roupa de pano escuro e encardido.
-        "ribeirinho" => roupa(p, Lisa, 0x6a7a4a, Some((Pernas::Calca, TERRA)), Chapeu, 0xa08a5a),
-        "erveira" => roupa(p, Vestido, 0x5a6a3a, None, Lenco, 0x8a5a7a),
-        "pescador_brejo" => roupa(p, Regata, 0x8a8a6a, Some((Pernas::Calca, 0x4a4a3a)), Chapeu, 0xa08a5a),
-        "barqueira" => roupa(p, Jaqueta, 0x4a5a4a, Some((Pernas::Calca, TERRA)), Lenco, 0x8a6a4a),
-        "morador_brejo" => roupa(p, d.pick(&[Lisa, Colete]), d.pick(&[0x6a7a4a, 0x7a6a4a, 0x5a5a4a]), Some((Pernas::Calca, TERRA)), d.pick(&[Chapeu, Nada]), 0xa08a5a),
-        "morador_deserto" => roupa(p, d.pick(&[Lisa, Regata]), d.pick(&[0xeadcb8, 0xd9b98a]), Some((Pernas::Calca, 0x9a7a52)), Lenco, d.pick(&[0xb5523a, 0x3f7a8c, 0xc89646])),
+        "peixeira" => roupa(p, Vestido, 0x6fb0b0, None, Chapeu, 0xe0be66),
+        "morador_praia" => roupa(p, d.pick(&[Regata, Lisa]), d.pick(&[0xecdfb8, 0x6fb0b0, 0xe0be66, 0xd4786a]), Some((Pernas::Bermuda, d.pick(&[0x4f7fa8, PETROLEO]))), d.pick(&[Chapeu, Bone, Oculos]), 0xe0be66),
+        // Pântano: roupa musgo e terra, botas, chapéu e bengala.
+        "ribeirinho" => roupa(p, Jaqueta, 0x4f5e3c, Some((Pernas::Calca, 0x3e3428)), Chapeu, 0x8a7a5a),
+        "erveira" => roupa(p, Vestido, 0x6e6a44, None, Bengala, BENGALA),
+        "pescador_brejo" => roupa(p, Colete, 0x8a7a5a, Some((Pernas::Calca, 0x4a4e56)), Chapeu, 0x3e3428),
+        "barqueira" => roupa(p, Jaqueta, 0x586470, Some((Pernas::Calca, 0x5e4636)), Chapeu, 0x6e6a44),
+        "morador_brejo" => roupa(p, d.pick(&[Jaqueta, Colete, Lisa]), d.pick(&[0x4f5e3c, 0x6e6a44, 0x5e4636, 0x586470]), Some((Pernas::Calca, d.pick(&[0x3e3428, 0x4a4e56]))), d.pick(&[Chapeu, Nada, Bengala]), 0x8a7a5a),
         "palhaco" => roupa(
             p,
             Jaqueta,
@@ -1424,6 +1513,7 @@ impl Povo {
     /// Gente dos pontos `npc_*` e `gato_*` do mapa, mais os passantes (só
     /// em mapa que tem NPC). O gato secreto não aparece (ainda).
     pub fn do_mapa(room: &Room) -> Povo {
+        let pal = paleta_do(room.data.name);
         let mut gente: Vec<Pessoa> = Vec::new();
         let pts = room.data.points;
         let mut chefe: Option<usize> = None;
@@ -1434,7 +1524,7 @@ impl Povo {
             };
             if let Some(papel) = n.strip_prefix("npc_") {
                 let mut d = Dado::new(n, 1);
-                let mut p = sortear(&mut d);
+                let mut p = sortear(&mut d, pal);
                 vestir(&mut p, papel, &mut d);
                 let quadros = (0..POSES.len()).map(|i| quadro(&p, i)).collect();
                 let (nome, fala) = nome_e_fala(papel);
@@ -1504,7 +1594,7 @@ impl Povo {
                 let Some((x, y)) = livre_perto(room, lx + ox, ly + oy, 60.0) else {
                     continue;
                 };
-                let p = sortear(&mut d);
+                let p = sortear(&mut d, pal);
                 let quadros = (0..POSES.len()).map(|i| quadro(&p, i)).collect();
                 let fala = falas[k % falas.len()];
                 let tipo = Tipo::Npc {
