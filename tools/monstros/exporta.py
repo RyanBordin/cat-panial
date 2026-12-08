@@ -6,7 +6,7 @@ import os, sys
 AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, AQUI)
 from rig import Canvas, FRAMES  # noqa: E402
-import floresta, praia, pantano, deserto, caverna  # noqa: E402
+import floresta, praia, pantano, deserto, caverna, seixo  # noqa: E402
 
 ANIMS = ['parado', 'anda', 'prepara', 'ataque', 'dano', 'morre']
 REGIOES = [('Floresta', floresta), ('Praia', praia), ('Pântano', pantano),
@@ -17,8 +17,11 @@ def main():
     pal, idx = [], {}
     px = []
     mobs = []
-    for reg, mod in REGIOES:
-        for nome, fn in mod.MONSTROS:
+    todos = [(reg, nome, fn) for reg, mod in REGIOES for nome, fn in mod.MONSTROS]
+    # O Seixo (um em cada região com água), depois dos 20.
+    todos += [(reg, nome, fn) for (nome, reg, _, _), (_, fn) in zip(seixo.VARIANTES, seixo.MONSTROS)]
+    for reg, nome, fn in todos:
+        if True:
             frames = []
             box = None
             for a in ANIMS:

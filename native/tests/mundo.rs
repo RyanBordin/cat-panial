@@ -87,7 +87,8 @@ fn de_casa_ate_rivera_pela_floresta() {
     // Na floresta tem monstros, nos lugares livres.
     assert!(h.mobs.len() >= 10 && h.mobs.len() <= 24, "{} monstros", h.mobs.len());
     for m in &h.mobs {
-        assert!(h.room.open_at(m.x.round() as i32, m.y.round() as i32), "{:?} preso", m.kind);
+        assert!((h.room.open_at(m.x.round() as i32, m.y.round() as i32)
+                || (m.kind.is_seixo() && h.room.water_at(m.x, m.y))), "{:?} preso", m.kind);
     }
     if House::has_city() {
         walk_through(&mut h, "rivera");
@@ -268,7 +269,8 @@ fn monstros_cada_um_do_seu_jeito() {
         h.step(1.0 / 60.0, &input(0.0, 0.0));
         for m in &h.mobs {
             assert!(
-                h.room.open_at(m.x.round() as i32, m.y.round() as i32),
+                (h.room.open_at(m.x.round() as i32, m.y.round() as i32)
+                || (m.kind.is_seixo() && h.room.water_at(m.x, m.y))),
                 "{:?} entrou em parede em ({:.0}, {:.0})",
                 m.kind,
                 m.x,

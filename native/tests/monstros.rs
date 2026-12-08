@@ -46,7 +46,8 @@ fn cada_um_machuca_e_morre() {
     if !has_world() {
         return;
     }
-    for (n, k) in TODOS.into_iter().enumerate() {
+    // O Seixo (na água, só machuca com a pedra) tem o teste dele.
+    for (n, k) in TODOS.into_iter().filter(|k| !k.is_seixo()).enumerate() {
         prismo::rng::seed(11 + n as u64);
         // Machuca: o gato parado do lado, um tempo.
         let mut h = com(k, 30.0);

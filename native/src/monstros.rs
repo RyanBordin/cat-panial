@@ -16,6 +16,11 @@
 //!   bater nos ossos), aranha (teia que prende), golem (dorme, brilha no
 //!   escuro e dá um soco pesado).
 //!
+//! - Seixo (um de cada cor em todo lugar com água): fica afundado com só a
+//!   pedra das costas e os olhinhos de fora, surge, enche as bochechas e
+//!   cospe uma pedrinha no gato que está em terra. A espada não alcança:
+//!   flecha, faísca, ou rebater a pedra de volta com a espada ou o escudo.
+//!
 //! Nascem nos pontos `m_<tipo>` do mapa; mapa de região sem pontos (praia,
 //! pântano, deserto, caverna) ganha os da região espalhados.
 
@@ -49,10 +54,28 @@ pub enum Kind {
     Esqueleto,
     Aranha,
     Golem,
+    SeixoRiacho,
+    SeixoPraia,
+    SeixoLodo,
+    SeixoOasis,
+    SeixoGruta,
+    SeixoRivera,
+    SeixoLago,
 }
 
+/// Os Seixos, um por região (mesmo jeito, outra cor).
+pub const SEIXOS: [Kind; 7] = [
+    Kind::SeixoRiacho,
+    Kind::SeixoPraia,
+    Kind::SeixoLodo,
+    Kind::SeixoOasis,
+    Kind::SeixoGruta,
+    Kind::SeixoRivera,
+    Kind::SeixoLago,
+];
+
 /// Todos, na ordem da arte (ARTES).
-pub const TODOS: [Kind; 20] = [
+pub const TODOS: [Kind; 27] = [
     Kind::Gosma,
     Kind::Cogumelo,
     Kind::Javali,
@@ -73,6 +96,13 @@ pub const TODOS: [Kind; 20] = [
     Kind::Esqueleto,
     Kind::Aranha,
     Kind::Golem,
+    Kind::SeixoRiacho,
+    Kind::SeixoPraia,
+    Kind::SeixoLodo,
+    Kind::SeixoOasis,
+    Kind::SeixoGruta,
+    Kind::SeixoRivera,
+    Kind::SeixoLago,
 ];
 
 /// O que o golpe faz no gato além de tirar vida.
@@ -105,6 +135,8 @@ enum Mov {
     Pula,
     Voa,
     Flutua,
+    /// Mora na água (ou na areia): afunda, surge e cospe.
+    Mergulha,
 }
 
 /// Como cada um se comporta.
@@ -189,6 +221,48 @@ impl Kind {
             Kind::Esqueleto => "esqueleto",
             Kind::Aranha => "aranha",
             Kind::Golem => "golem",
+            Kind::SeixoRiacho => "seixo_riacho",
+            Kind::SeixoPraia => "seixo_praia",
+            Kind::SeixoLodo => "seixo_lodo",
+            Kind::SeixoOasis => "seixo_oasis",
+            Kind::SeixoGruta => "seixo_gruta",
+            Kind::SeixoRivera => "seixo_rivera",
+            Kind::SeixoLago => "seixo_lago",
+        }
+    }
+
+    pub fn is_seixo(self) -> bool {
+        SEIXOS.contains(&self)
+    }
+
+    /// O Seixo da cor do mapa (pelo começo do nome); fora das regiões, o
+    /// do lago (jardim, quintal).
+    pub fn seixo_do_mapa(mapa: &str) -> Kind {
+        let pares = [
+            ("floresta", Kind::SeixoRiacho),
+            ("praia", Kind::SeixoPraia),
+            ("pantano", Kind::SeixoLodo),
+            ("deserto", Kind::SeixoOasis),
+            ("caverna", Kind::SeixoGruta),
+            ("rivera", Kind::SeixoRivera),
+        ];
+        pares
+            .iter()
+            .find(|(p, _)| mapa.starts_with(p))
+            .map_or(Kind::SeixoLago, |&(_, k)| k)
+    }
+
+    /// Cores da pedrinha que ele cospe (a mesma pedra das costas): clara e
+    /// sombra.
+    pub fn cor_pedra(self) -> (u32, u32) {
+        match self {
+            Kind::SeixoRiacho => (0x8a96a6, 0x6a7486),
+            Kind::SeixoPraia => (0xd8c6a0, 0xb49c76),
+            Kind::SeixoLodo => (0x5e6a48, 0x454f36),
+            Kind::SeixoOasis => (0xc47a4a, 0x9a5a36),
+            Kind::SeixoGruta => (0x64647a, 0x363646),
+            Kind::SeixoRivera => (0xb0aabc, 0x8a8498),
+            _ => (0xe4e2da, 0xbcbab0),
         }
     }
 
@@ -408,6 +482,23 @@ impl Kind {
                 efeito: Efeito::Preso,
                 ..DEF
             },
+            Kind::SeixoRiacho
+            | Kind::SeixoPraia
+            | Kind::SeixoLodo
+            | Kind::SeixoOasis
+            | Kind::SeixoGruta
+            | Kind::SeixoRivera
+            | Kind::SeixoLago => Stats {
+                hp: 2,
+                damage: 1,
+                speed: 30.0,
+                reach: SEIXO_ALCANCE,
+                windup: 0.6,
+                dash_time: 0.36,
+                aggro: SEIXO_ALCANCE + 20.0,
+                mov: Mov::Mergulha,
+                ..DEF
+            },
             Kind::Golem => Stats {
                 hp: 8,
                 damage: 4,
@@ -510,7 +601,18 @@ pub struct Mob {
     levanta: u8,
     /// O casco segurou um golpe agora há pouco (faísca).
     pub clink: f64,
+    /// Seixo: a pedrinha que acabou de cuspir (de onde sai, altura e
+    /// direção); a casa pega e faz voar.
+    pub cuspe: Option<(f64, f64, f64, (f64, f64))>,
+    /// Seixo que mora na areia (o do oásis sem água) em vez da água.
+    pub na_terra: bool,
 }
+
+/// Seixo: até onde enxerga e cospe, a velocidade da pedrinha (pixels do
+/// mapa) e quanto fica de fora depois de cuspir (a hora de acertar).
+pub const SEIXO_ALCANCE: f64 = 150.0;
+pub const PEDRA_VEL: f64 = 125.0;
+const SEIXO_DE_FORA: f64 = 1.3;
 
 /// Longe de casa assim, desiste e volta.
 const LEASH: f64 = 300.0;
@@ -561,7 +663,14 @@ impl Mob {
             last_swing: 0,
             levanta: kind.levanta(),
             clink: 0.0,
+            cuspe: None,
+            na_terra: false,
         };
+        if kind.is_seixo() {
+            // Começa afundado, esperando.
+            m.state = State::Escondido;
+            m.awake = true;
+        }
         if kind == Kind::Afogado {
             // Debaixo da lama até o gato chegar perto.
             m.state = State::Escondido;
@@ -725,6 +834,10 @@ impl Mob {
                 from_home < LEASH || d < st.aggro
             }
         });
+        if st.mov == Mov::Mergulha && !matches!(self.state, State::Dying | State::Knock) {
+            self.step_seixo(room, target, &st, dt);
+            return;
+        }
         match self.state {
             State::Dying => {
                 self.z = (self.z - 40.0 * dt).max(0.0);
@@ -741,7 +854,10 @@ impl Mob {
                 if self.t <= 0.0 {
                     self.vx = 0.0;
                     self.vy = 0.0;
-                    if self.kind == Kind::Eremita && self.hp > 0.0 {
+                    if st.mov == Mov::Mergulha {
+                        // Apanhou: afunda.
+                        self.set(State::Surgindo, 0.3);
+                    } else if self.kind == Kind::Eremita && self.hp > 0.0 {
                         // Apanhou: se esconde na concha.
                         self.set(State::Escondido, 1.4);
                     } else {
@@ -806,6 +922,153 @@ impl Mob {
                 _ => self.step_walker(room, target, &st, dt),
             },
         }
+    }
+
+    /// Onde o Seixo pode ficar: água (ou areia, o do oásis seco).
+    fn meio_ok(&self, room: &Room, x: f64, y: f64) -> bool {
+        if self.na_terra {
+            room.open_at(x.round() as i32, y.round() as i32)
+        } else {
+            room.water_at(x, y)
+        }
+    }
+
+    /// Seixo: afundado (só a pedra e os olhos), surge quando o gato está em
+    /// terra e longe o bastante, enche as bochechas, cospe, fica um
+    /// instante de fora (a hora de acertar) e afunda de novo. Gato nadando
+    /// perto: fica no fundo e escapa devagar. Sem gato, muda de lugar.
+    fn step_seixo(&mut self, room: &Room, cat: Option<(f64, f64)>, st: &Stats, dt: f64) {
+        let em_terra = |c: &(f64, f64)| !room.water_at(c.0, c.1);
+        match self.state {
+            State::Windup => {
+                self.vx = 0.0;
+                self.vy = 0.0;
+                if let Some((cx, cy)) = cat {
+                    if self.phase() < 0.6 {
+                        self.face_to(cx - self.x, cy - self.y);
+                    }
+                }
+                if self.t <= 0.0 {
+                    self.struck = false;
+                    self.set(State::Dash, st.dash_time);
+                }
+            }
+            State::Dash => {
+                // A pedrinha sai no começo do cuspe, uma vez.
+                if !self.struck && self.phase() >= 0.2 {
+                    self.struck = true;
+                    let (lx, ly) = self.look;
+                    let bx = self.x + lx * 9.0;
+                    self.cuspe = Some((bx, self.y + ly * 4.0, 9.0, (lx, ly)));
+                }
+                if self.t <= 0.0 {
+                    self.set(State::Recover, SEIXO_DE_FORA);
+                }
+            }
+            State::Recover => {
+                if self.t <= 0.0 {
+                    self.set(State::Surgindo, 0.3);
+                }
+            }
+            State::Surgindo => {
+                // Afundando de volta.
+                if self.t <= 0.0 {
+                    self.set(State::Escondido, rnd_range(1.0, 2.0));
+                }
+            }
+            State::Enterrado => {
+                // Deslizando debaixo d'água até outro canto.
+                let Some((tx, ty)) = self.wander else {
+                    self.set(State::Escondido, rnd_range(0.6, 1.2));
+                    return;
+                };
+                let (dx, dy) = (tx - self.x, ty - self.y);
+                let d = dx.hypot(dy);
+                let step = st.speed * dt;
+                let (nx, ny) = (self.x + dx / d.max(1e-6) * step, self.y + dy / d.max(1e-6) * step);
+                self.face_to(dx, dy);
+                if d < 2.0 || self.t <= 0.0 || !self.meio_ok(room, nx, ny) {
+                    self.wander = None;
+                    self.vx = 0.0;
+                    self.vy = 0.0;
+                    self.set(State::Escondido, rnd_range(0.8, 1.6));
+                } else {
+                    self.vx = dx / d * st.speed;
+                    self.vy = dy / d * st.speed;
+                    self.x = nx;
+                    self.y = ny;
+                }
+            }
+            _ => {
+                // Escondido (ou qualquer outro: volta a ficar escondido).
+                if self.state != State::Escondido {
+                    self.set(State::Escondido, rnd_range(0.4, 1.0));
+                }
+                self.vx = 0.0;
+                self.vy = 0.0;
+                if self.t > 0.0 {
+                    return;
+                }
+                match cat {
+                    Some(c) => {
+                        let (dx, dy) = (c.0 - self.x, c.1 - self.y);
+                        let d = dx.hypot(dy);
+                        if em_terra(&c) && d < st.reach && d > 14.0 {
+                            self.face_to(dx, dy);
+                            self.set(State::Windup, st.windup);
+                        } else if !em_terra(&c) && d < 60.0 {
+                            // Gato nadando por perto: foge pro outro lado.
+                            self.foge_para(room, self.x - dx / d.max(1.0) * 40.0, self.y - dy / d.max(1.0) * 40.0);
+                        } else {
+                            self.t = 0.3;
+                        }
+                    }
+                    None if chance(0.35) => {
+                        let (hx, hy) = self.home;
+                        let a = rnd() * PI * 2.0;
+                        let r = rnd_range(8.0, 36.0);
+                        self.foge_para(room, hx + a.cos() * r, hy + a.sin() * r * 0.7);
+                    }
+                    None => self.t = rnd_range(1.0, 2.5),
+                }
+            }
+        }
+    }
+
+    /// Começa a deslizar para (x, y), se for água (ou areia) e perto de casa.
+    fn foge_para(&mut self, room: &Room, x: f64, y: f64) {
+        let (hx, hy) = self.home;
+        if self.meio_ok(room, x, y) && (x - hx).hypot(y - hy) < 60.0 {
+            self.wander = Some((x, y));
+            self.set(State::Enterrado, 2.0);
+        } else {
+            self.t = rnd_range(0.5, 1.2);
+        }
+    }
+
+    /// Seixo afundado segurando uma flecha com a pedra das costas: faz
+    /// faísca e a flecha cai. Devolve se segurou.
+    pub fn segura_tiro(&mut self) -> bool {
+        if self.alive()
+            && self.kind.is_seixo()
+            && matches!(self.state, State::Escondido | State::Enterrado | State::Surgindo)
+        {
+            self.clink = 0.2;
+            return true;
+        }
+        false
+    }
+
+    /// A pedrinha voltou rebatida e acertou o Seixo: pega mesmo afundado.
+    pub fn pedrada(&mut self, fx: f64, fy: f64, dano: f64) -> bool {
+        if !self.alive() {
+            return false;
+        }
+        if matches!(self.state, State::Escondido | State::Enterrado | State::Surgindo) {
+            self.state = State::Recover;
+        }
+        self.inv = 0.0;
+        self.hit_for(fx, fy, 0.0, dano)
     }
 
     /// À toa: anda devagar até um ponto perto de casa, para um pouco, e
@@ -1208,6 +1471,10 @@ impl Mob {
     /// Meia largura e altura do desenho (pixels do mapa), para golpes e
     /// contato.
     fn size(&self) -> (f64, f64) {
+        if self.kind.is_seixo() {
+            // De fora, o corpo inteiro (o primeiro quadro andando é só a pedra).
+            return (8.0, 20.0);
+        }
         let a = &ARTES[self.kind.idx()];
         (
             (a.meia_largura * ESCALA) as f64 - 2.0,
@@ -1221,7 +1488,7 @@ impl Mob {
         match self.st().mov {
             Mov::Voa | Mov::Pula => self.z,
             Mov::Flutua => 10.0,
-            Mov::Anda => 0.0,
+            Mov::Anda | Mov::Mergulha => 0.0,
         }
     }
 
@@ -1240,6 +1507,7 @@ impl Mob {
         match self.state {
             State::Vanish | State::Enterrado | State::Surgindo => false,
             State::Escondido => false,
+            State::Idle | State::Chase if self.kind.is_seixo() => false,
             _ if self.st().mov == Mov::Voa => match self.state {
                 State::Chase | State::Windup => false,
                 State::Idle => self.awake,
@@ -1253,6 +1521,11 @@ impl Mob {
     /// Machuca o gato com os pés em (cx, cy)? Encostando, no bote, na
     /// explosão ou na ponta da língua/teia.
     pub fn touches(&self, cx: f64, cy: f64) -> bool {
+        if self.kind.is_seixo() {
+            // Só machuca com a pedrinha.
+            let _ = (cx, cy);
+            return false;
+        }
         if self.stun > 0.0
             || !self.alive()
             || matches!(
@@ -1375,7 +1648,13 @@ impl Mob {
         self.inv = 0.28;
         self.awake = true;
         let st = self.st();
-        let push = if st.heavy { push * 0.3 } else { push };
+        let push = if st.mov == Mov::Mergulha {
+            0.0 // não sai do lugar (fica na água)
+        } else if st.heavy {
+            push * 0.3
+        } else {
+            push
+        };
         let (dx, dy) = (self.x - fx, self.y - fy);
         let d = dx.hypot(dy).max(1e-6);
         self.vx = dx / d * push;
@@ -1435,6 +1714,18 @@ impl Mob {
         let at = |(s, n): (usize, usize), p: f64| s + ((p * n as f64) as usize).min(n - 1);
         let lp = |(s, n): (usize, usize), t: f64| s + ((t.rem_euclid(1.0) * n as f64) as usize) % n;
         let st = self.st();
+        if st.mov == Mov::Mergulha {
+            return Some(match self.state {
+                State::Dying => at(MORRE, self.phase()),
+                State::Knock => at(DANO, self.phase()),
+                State::Windup => at(PREPARA, self.phase()),
+                State::Dash => at(ATAQUE, self.phase()),
+                State::Recover => ATAQUE.0 + ATAQUE.1 - 1,
+                State::Surgindo => at(PREPARA, (1.0 - self.phase()) * 0.5),
+                State::Enterrado => lp(ANDA, self.clock * 1.5),
+                _ => lp(PARADO, self.clock * 0.5),
+            });
+        }
         Some(match self.state {
             State::Dying => at(MORRE, self.phase()),
             State::Caido => MORRE.0 + MORRE.1 - 1,
@@ -1460,6 +1751,86 @@ impl Mob {
         })
     }
 
+    /// O Seixo: a marola (ou o montinho de areia) na linha da água e o
+    /// desenho, que já some abaixo dela.
+    fn pixels_seixo(&self) -> Vec<(i32, i32, u32, f64)> {
+        let mut out = Vec::new();
+        let (claro, escuro) = if self.na_terra {
+            (0xe8c890, 0xa8783e)
+        } else {
+            (0xe6f4f4, 0x3a6a86)
+        };
+        // Meia largura do que está de fora: só a pedra afundado, o corpo
+        // inteiro de fora.
+        let fora = matches!(self.state, State::Windup | State::Dash | State::Recover | State::Knock)
+            || (self.state == State::Dying && self.phase() < 0.5);
+        let r = if fora { 11 } else { 9 };
+        // Sombra da água em volta, e a marola que vai e volta.
+        for dx in -r..=r {
+            out.push((dx, 0, escuro, 0.35));
+        }
+        let onda = ((self.clock * 3.0).sin() * 1.5).round() as i32;
+        for (dx, a) in [(-r - 1 - onda, 0.8), (-r - 2 - onda, 0.5), (r + 1 + onda, 0.8), (r + 2 + onda, 0.5)] {
+            out.push((dx, 0, claro, a));
+            out.push((dx, -1, claro, a * 0.6));
+        }
+        // Surgindo: um anel de espirro.
+        if self.state == State::Windup && self.phase() < 0.4 {
+            let k = self.phase() / 0.4;
+            for i in 0..10 {
+                let a = i as f64 / 10.0 * PI * 2.0;
+                let rr = 8.0 + k * 10.0;
+                out.push(((a.cos() * rr) as i32, (a.sin() * rr * 0.35 - k * 4.0) as i32, claro, 1.0 - k));
+            }
+        }
+        let Some(q) = self.quadro() else {
+            return out;
+        };
+        let alpha = if self.state == State::Dying && self.phase() > 0.75 {
+            ((1.0 - self.phase()) * 4.0).max(0.0)
+        } else {
+            1.0
+        };
+        let shake = if self.state == State::Windup && self.phase() > 0.5 {
+            if (self.clock * 30.0) as i64 % 2 == 0 { 1 } else { -1 }
+        } else {
+            0
+        };
+        let tint = |c: u32| -> u32 {
+            if self.flash > 0.0 {
+                0xffffff
+            } else if self.state == State::Windup
+                && self.phase() > 0.5
+                && (self.clock * 12.0) as i64 % 2 == 0
+            {
+                mix(c, 0xff4030, 0.45)
+            } else {
+                c
+            }
+        };
+        let (s, n) = ARTES[self.kind.idx()].quadros[q];
+        let px = &PX[s as usize * 3..(s as usize + n as usize) * 3];
+        let flip = self.face < 0.0;
+        for p in px.chunks_exact(3) {
+            let ax = p[0] as i32 - 128;
+            let ay = p[1] as i32 - 128;
+            let c = tint(PAL[p[2] as usize]);
+            let bx = if flip { -ax - 1 } else { ax } * ESCALA + shake;
+            let by = ay * ESCALA;
+            for oy in 0..ESCALA {
+                for ox in 0..ESCALA {
+                    out.push((bx + ox, by + oy - 1, c, alpha));
+                }
+            }
+        }
+        if self.clink > 0.0 {
+            for (dx, dy) in [(0, -8), (1, -9), (-1, -9), (0, -10), (2, -7), (-2, -7)] {
+                out.push((dx, dy, 0xfff6c0, 1.0));
+            }
+        }
+        out
+    }
+
     /// Pixels do desenho, relativos aos pés: (x, y, cor, opacidade).
     pub fn pixels(&self) -> Vec<(i32, i32, u32, f64)> {
         let mut out = Vec::new();
@@ -1468,6 +1839,9 @@ impl Mob {
         // Sombra no chão (menor para quem está lá no alto).
         let high = matches!(st.mov, Mov::Voa) && self.z > 4.0;
         let sw = ((hw * if high { 0.5 } else { 0.8 }).round() as i32).max(4);
+        if st.mov == Mov::Mergulha {
+            return self.pixels_seixo();
+        }
         if self.state != State::Enterrado && !(self.state == State::Escondido && self.kind == Kind::Afogado) {
             for dx in -sw..=sw {
                 let edge = dx.abs() >= sw - 1;

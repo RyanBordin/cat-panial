@@ -64,7 +64,8 @@ fn floresta_ao_deserto_e_de_volta() {
     assert!(h.room.data.w >= 160 * 16 && h.room.data.h >= 120 * 16);
     assert!(!h.mobs.is_empty(), "sem monstros no deserto");
     for m in &h.mobs {
-        assert!(h.room.open_at(m.x.round() as i32, m.y.round() as i32), "{:?} preso", m.kind);
+        assert!((h.room.open_at(m.x.round() as i32, m.y.round() as i32)
+                || (m.kind.is_seixo() && h.room.water_at(m.x, m.y))), "{:?} preso", m.kind);
         assert_eq!(m.kind.regiao(), "Deserto");
     }
     assert!(h.room.has_water(), "o oásis tem água de nadar");
@@ -234,7 +235,8 @@ fn floresta_ao_pantano_e_de_volta() {
     assert!(h.room.data.w >= 160 * 16 && h.room.data.h >= 120 * 16);
     assert!(!h.mobs.is_empty(), "sem monstros no pântano");
     for m in &h.mobs {
-        assert!(h.room.open_at(m.x.round() as i32, m.y.round() as i32), "{:?} preso", m.kind);
+        assert!((h.room.open_at(m.x.round() as i32, m.y.round() as i32)
+                || (m.kind.is_seixo() && h.room.water_at(m.x, m.y))), "{:?} preso", m.kind);
         assert_eq!(m.kind.regiao(), "Pântano");
     }
     assert!(h.room.has_water(), "o brejo tem água funda de nadar");
@@ -280,7 +282,8 @@ fn floresta_a_praia_e_de_volta() {
     assert!(h.room.data.w >= 200 * 16 && h.room.data.h >= 140 * 16);
     assert!(!h.mobs.is_empty(), "sem monstros na praia");
     for m in &h.mobs {
-        assert!(h.room.open_at(m.x.round() as i32, m.y.round() as i32), "{:?} preso", m.kind);
+        assert!((h.room.open_at(m.x.round() as i32, m.y.round() as i32)
+                || (m.kind.is_seixo() && h.room.water_at(m.x, m.y))), "{:?} preso", m.kind);
         assert_eq!(m.kind.regiao(), "Praia");
     }
     assert!(!h.povo.is_empty(), "a vila dos pescadores está vazia");

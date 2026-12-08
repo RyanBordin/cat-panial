@@ -1298,6 +1298,22 @@ pub struct Arrow {
     pub magia: bool,
 }
 
+/// Uma pedrinha cuspida pelo Seixo (ou rebatida pelo gato, `do_gato`).
+#[derive(Clone, Debug)]
+pub struct Pedra {
+    pub x: f64,
+    pub y: f64,
+    /// Altura acima do chão.
+    pub z: f64,
+    pub vx: f64,
+    pub vy: f64,
+    pub life: f64,
+    pub cor: (u32, u32),
+    pub do_gato: bool,
+    /// O último golpe de espada que rebateu (um por golpe).
+    pub swing: u32,
+}
+
 /// Comandos do jogador num quadro: direção (-1 a 1 em cada eixo), correr, e
 /// o botão de ação (só no quadro em que foi apertado).
 #[derive(Clone, Copy, Default, Debug)]
@@ -3064,6 +3080,8 @@ pub struct House {
     pub hud: Hud,
     /// Flechas voando ou cravadas.
     pub arrows: Vec<Arrow>,
+    /// Pedrinhas do Seixo voando.
+    pub pedras: Vec<Pedra>,
     /// A bolinha do quarto (se o dono pôs uma).
     pub ball: Option<RoomBall>,
     /// Barrinhas de humor do gato no quarto (as mesmas do gato da tela):
@@ -3373,6 +3391,7 @@ impl House {
             manual: false,
             hud: Hud::default(),
             arrows: Vec::new(),
+            pedras: Vec::new(),
             ball: None,
             needs: crate::mind::Needs::new(),
             energy: 3,
@@ -3732,6 +3751,7 @@ impl House {
                 let _ = p.watch;
             }
             self.mobs.clear();
+            self.pedras.clear();
             self.mal = MalDoGato::default();
             self.povo = Default::default();
             self.hud.refill();
@@ -3781,7 +3801,9 @@ impl House {
     fn spawn_mobs(&mut self) {
         use crate::monstros::Kind;
         let floresta = self.room.data.name == "floresta";
+        let nome = self.room.data.name;
         self.mal = MalDoGato::default();
+        self.pedras.clear();
         self.mobs = self
             .room
             .data
@@ -3789,11 +3811,17 @@ impl House {
             .iter()
             .filter_map(|&(n, x, y)| {
                 let k = Kind::from_point(n)
+                    .or_else(|| (n == "m_seixo").then(|| Kind::seixo_do_mapa(nome)))
                     .filter(|k| !floresta || k.regiao() == "Floresta")
                     .or_else(|| Kind::da_floresta_antiga(n))?;
                 // Nasce sempre em chão livre (o ponto do mapa pode cair
                 // rente a uma árvore ou barranco).
                 let (mut x, mut y) = (x as f64, y as f64);
+                if k.is_seixo() {
+                    let mut m = crate::monstros::Mob::new(k, x, y);
+                    m.na_terra = !self.room.water_at(x, y);
+                    return Some(m);
+                }
                 if !self.room.open_at(x.round() as i32, y.round() as i32) {
                     let c = self.room.nearest_free(x, y)?;
                     (x, y) = Room::center(c);
@@ -3801,11 +3829,197 @@ impl House {
                 Some(crate::monstros::Mob::new(k, x, y))
             })
             .collect();
+        let tinha_seixo = self.mobs.iter().any(|m| m.kind.is_seixo());
         if self.mobs.is_empty() {
             if let Some(kinds) = Kind::da_regiao(self.room.data.name) {
                 self.espalha_monstros(&kinds);
             }
         }
+        if !tinha_seixo && Self::tem_seixo(nome) {
+            self.espalha_seixos(Kind::seixo_do_mapa(nome));
+        }
+    }
+
+    /// Mapas onde o Seixo mora (na água que tiverem; o deserto sem água,
+    /// na areia). Dentro de casa, não.
+    fn tem_seixo(nome: &str) -> bool {
+        ["floresta", "praia", "pantano", "deserto", "caverna", "rivera", "jardim", "quintal", "fundos"]
+            .iter()
+            .any(|p| nome.starts_with(p))
+    }
+
+    /// Põe Seixos na água rente à margem (onde o gato, em terra, alcança),
+    /// longe de onde o gato chega e das portas. Um a cada tanto de margem.
+    fn espalha_seixos(&mut self, kind: crate::monstros::Kind) {
+        let d = self.room.data;
+        let t = d.tile;
+        let kind_at = |c: i32, r: i32| -> u8 {
+            if c < 0 || r < 0 || c >= d.cols || r >= d.rows {
+                return 1;
+            }
+            d.solid.get((r * d.cols + c) as usize).copied().unwrap_or(1)
+        };
+        // Água com chão a até 3 quadradinhos (de onde o gato atira).
+        let mut beira = Vec::new();
+        for r in 0..d.rows {
+            for c in 0..d.cols {
+                if kind_at(c, r) != 2 {
+                    continue;
+                }
+                let perto_do_chao = (-3..=3).any(|dr| (-3..=3).any(|dc| kind_at(c + dc, r + dr) == 0));
+                // E água em volta (um quadradinho para dentro da margem,
+                // onde a água já aparece no desenho).
+                let agua = (-1..=1).all(|dr| (-1..=1).all(|dc| kind_at(c + dc, r + dr) == 2));
+                if perto_do_chao && agua {
+                    beira.push(((c * t + t / 2) as f64, (r * t + t / 2) as f64));
+                }
+            }
+        }
+        let na_terra = beira.is_empty();
+        if na_terra && !d.name.starts_with("deserto") {
+            return;
+        }
+        let longe: Vec<(f64, f64)> = d
+            .points
+            .iter()
+            .filter(|(p, _, _)| !p.starts_with("m_") && !p.starts_with("luz_"))
+            .map(|&(_, x, y)| (x as f64, y as f64))
+            .chain(d.doors.iter().map(|o| ((o.x + o.w / 2) as f64, (o.y + o.h / 2) as f64)))
+            .chain(std::iter::once((self.cat.x, self.cat.y)))
+            .collect();
+        let n = if na_terra {
+            (((d.w * d.h) as f64 / 250_000.0).round() as usize).clamp(2, 5)
+        } else {
+            (beira.len() / 90).clamp(1, 8)
+        };
+        let mut postos = 0;
+        let mut tries = 0;
+        while postos < n && tries < 3000 {
+            tries += 1;
+            let (x, y) = if na_terra {
+                let x = crate::rng::rnd_range(16.0, d.w as f64 - 16.0);
+                let y = crate::rng::rnd_range(16.0, d.h as f64 - 16.0);
+                if !self.room.open_at(x.round() as i32, y.round() as i32) {
+                    continue;
+                }
+                (x, y)
+            } else {
+                beira[(crate::rng::rnd() * beira.len() as f64) as usize % beira.len()]
+            };
+            if longe.iter().any(|&(px, py)| (px - x).hypot(py - y) < 120.0)
+                || self.mobs.iter().any(|m| (m.x - x).hypot(m.y - y) < 70.0)
+            {
+                continue;
+            }
+            let mut m = crate::monstros::Mob::new(kind, x, y);
+            m.na_terra = na_terra;
+            self.mobs.push(m);
+            postos += 1;
+        }
+    }
+
+    /// As pedrinhas do Seixo: voam reto por cima da água, quebram na parede
+    /// e machucam o gato. A espada (ou o escudo) rebate de volta, e a
+    /// rebatida acerta o Seixo mesmo afundado.
+    fn step_pedras(&mut self, dt: f64) {
+        for m in &mut self.mobs {
+            if let Some((x, y, z, (dx, dy))) = m.cuspe.take() {
+                self.pedras.push(Pedra {
+                    x,
+                    y,
+                    z,
+                    vx: dx * crate::monstros::PEDRA_VEL,
+                    vy: dy * crate::monstros::PEDRA_VEL,
+                    life: crate::monstros::SEIXO_ALCANCE * 1.6 / crate::monstros::PEDRA_VEL,
+                    cor: m.kind.cor_pedra(),
+                    do_gato: false,
+                    swing: 0,
+                });
+            }
+        }
+        if self.pedras.is_empty() {
+            return;
+        }
+        let (cx, cy) = (self.cat.x, self.cat.y);
+        let mut quebra: Vec<(f64, f64, u32)> = Vec::new();
+        let mut i = 0;
+        while i < self.pedras.len() {
+            let p = &mut self.pedras[i];
+            p.life -= dt;
+            let (nx, ny) = (p.x + p.vx * dt, p.y + p.vy * dt);
+            let mut fim = p.life <= 0.0;
+            if self.room.blocks_point(nx, ny) {
+                fim = true;
+            } else {
+                p.x = nx;
+                p.y = ny;
+            }
+            if fim {
+                quebra.push((p.x, p.y - p.z, p.cor.0));
+                self.pedras.remove(i);
+                continue;
+            }
+            let (px, py, pz) = (p.x, p.y, p.z);
+            if !p.do_gato {
+                // A espada rebate (uma vez por golpe).
+                let rebate = self.cat.sword_live()
+                    && p.swing != self.cat.swing
+                    && self
+                        .cat
+                        .sword_hits((px - 4.0, py - pz - 4.0, px + 4.0, py - pz + 4.0))
+                        .is_some();
+                let perto = (px - cx).abs() < 7.0 && (py - cy).abs() < 6.0;
+                if rebate || (perto && self.cat.guarding) {
+                    let p = &mut self.pedras[i];
+                    p.swing = self.cat.swing;
+                    p.do_gato = true;
+                    p.vx = -p.vx * 1.6;
+                    p.vy = -p.vy * 1.6;
+                    p.life = crate::monstros::SEIXO_ALCANCE * 1.6 / crate::monstros::PEDRA_VEL;
+                    let dir = (p.vx, p.vy);
+                    self.impact(px, py - pz, dir, false, false);
+                    i += 1;
+                    continue;
+                }
+                if perto && self.manual && !self.cat.swim {
+                    let (vx, vy) = (self.pedras[i].vx, self.pedras[i].vy);
+                    if self.hurt_from(1, false) {
+                        let n = vx.hypot(vy).max(1e-6);
+                        self.cat.vx = vx / n * 110.0;
+                        self.cat.vy = vy / n * 110.0;
+                    }
+                    let p = self.pedras.remove(i);
+                    quebra.push((p.x, p.y - p.z, p.cor.0));
+                    continue;
+                }
+            } else if let Some(j) = self.mobs.iter().position(|m| {
+                m.alive() && (m.x - px).abs() < 10.0 && (m.y - py).abs() < 8.0
+            }) {
+                // Rebatida: acerta quem estiver no caminho (o Seixo, mesmo
+                // afundado).
+                let dano = 2.0 * crate::monstros::HP_POR_GOLPE / 2.0;
+                let ok = if self.mobs[j].kind.is_seixo() {
+                    self.mobs[j].pedrada(px, py, dano)
+                } else {
+                    self.mobs[j].inv = 0.0;
+                    self.mobs[j].hit_for(px, py, 100.0, dano)
+                };
+                if ok {
+                    let (mx, my) = (self.mobs[j].x, self.mobs[j].y);
+                    let dir = (self.pedras[i].vx, self.pedras[i].vy);
+                    let morto = !self.mobs[j].alive();
+                    self.impact(mx, my - 10.0, dir, morto, false);
+                }
+                let p = self.pedras.remove(i);
+                quebra.push((p.x, p.y - p.z, p.cor.0));
+                continue;
+            }
+            i += 1;
+        }
+        for (x, y, c) in quebra {
+            self.burst(x, y, c, 5);
+        }
+        self.mobs.retain(|m| !m.gone());
     }
 
     /// Espalha os monstros da região pelo chão livre do mapa: um a cada
@@ -4024,6 +4238,11 @@ impl House {
             }) else {
                 continue;
             };
+            if self.mobs[i].segura_tiro() {
+                // Bateu na pedra das costas: a flecha cai (faísca some).
+                self.arrows[k].life = 0.0;
+                continue;
+            }
             let a = &self.arrows[k];
             let (fx, fy, dano, fura, magia) = (
                 a.x - a.vx * 0.05,
@@ -4485,6 +4704,7 @@ impl House {
             self.step_efeitos(d);
             self.step_ball(d);
             self.step_mobs(d);
+            self.step_pedras(d);
             self.step_cenario(d);
             self.povo
                 .step(&self.room, Some((self.cat.x, self.cat.y)), d);
@@ -5721,6 +5941,23 @@ pub fn render_fx(house: &House, out: &mut [u32]) {
         put(x.floor() as i32, y.floor() as i32, 0xffffff, 1.0);
     }
     render_efeitos(house, &mut put);
+    // Pedrinhas do Seixo: sombra no chão e a pedra (4x4, sombra embaixo).
+    for p in &house.pedras {
+        let (x, y) = (p.x.floor() as i32, p.y.floor() as i32);
+        for ox in -2..2 {
+            put(x + ox, y, 0x1c2a1e, 0.3);
+        }
+        let top = (p.y - p.z).floor() as i32 - 2;
+        for oy in 0..4 {
+            for ox in -2..2 {
+                let c = if oy >= 2 { p.cor.1 } else { p.cor.0 };
+                put(x + ox, top + oy, c, 1.0);
+            }
+        }
+        if p.do_gato {
+            put(x - 2, top, 0xffffff, 0.8);
+        }
+    }
     for a in house.arrows.iter().filter(|a| !a.magia) {
         let n = a.vx.hypot(a.vy).max(1e-9);
         let (ux, uy) = (a.vx / n, a.vy / n);
