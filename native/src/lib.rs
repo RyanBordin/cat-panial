@@ -14,6 +14,7 @@ pub mod config;
 pub mod fonte;
 pub mod frames;
 pub mod layout;
+pub mod masmorra;
 pub mod mind;
 pub mod monstros;
 pub mod pack;

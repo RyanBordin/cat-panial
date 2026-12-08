@@ -565,10 +565,10 @@ fn make_obj(data: &'static RoomData, p: &Placed) -> Obj {
     };
     let (x, y) = (p.x, p.y);
     let bed = is_bed(name);
-    let flat = cat == b'T' || cat == b'W';
+    let flat = cat == b'T' || cat == b'W' || kind == "plano";
     // Enfeite pequeno: não ocupa o chão (pode ir em cima da mesa).
     let small = matches!(cat, b'D' | b'P') && w0.max(h0) <= 20;
-    let foot = if bed || flat || small || kind == "livre" {
+    let foot = if bed || flat || small || kind == "livre" || kind == "plano" {
         None
     } else {
         let f = if map_foot >= 0 {
@@ -3146,6 +3146,25 @@ pub struct House {
     pub climb_hint: bool,
     /// Botão de descer (direito do mouse ou B) no quadro anterior.
     prev_cancel: bool,
+    /// Descendo a masmorra infinita (o nível de agora).
+    pub masmorra: Option<Masmorra>,
+    /// O nível mais fundo a que o gato já chegou na masmorra.
+    pub recorde_masmorra: u32,
+}
+
+/// A descida na masmorra infinita: o nível, a sala sorteada e a escada.
+#[derive(Clone, Debug)]
+pub struct Masmorra {
+    /// 1, 2, 3... (o contador do canto de cima).
+    pub nivel: u32,
+    /// O molde da sala (para não repetir o mesmo em seguida).
+    pub molde: usize,
+    /// Onde a escada nasce (o meio da sala).
+    pub meio: (f64, f64),
+    /// A peça da escada nos objetos do mapa.
+    escada: usize,
+    /// Segundos desde que a escada abriu (None: ainda tem monstro).
+    pub aberta: Option<f64>,
 }
 
 /// O que as habilidades das classes deixam no mapa.
@@ -3386,6 +3405,8 @@ impl House {
             look_off: (0.0, 0.0),
             climb_hint: false,
             prev_cancel: false,
+            masmorra: None,
+            recorde_masmorra: 0,
             room,
             cat,
             manual: false,
@@ -3674,6 +3695,11 @@ impl House {
     /// onde a aventura parou, para voltar depois do mesmo ponto.
     pub fn go_home(&mut self) {
         let home = self.home_name;
+        if let Some(n) = self.nivel_masmorra() {
+            self.go_to(home, "entrada");
+            self.notice = Some((format!("Saiu da masmorra no nível {n}."), 2.6));
+            return;
+        }
         if let Some(s) = self.here() {
             self.save = Some(s);
         }
@@ -3685,7 +3711,10 @@ impl House {
 
     /// Onde o gato está agora, se estiver fora de casa (para salvar).
     pub fn here(&self) -> Option<Save> {
-        if self.parked.is_none() || self.room.data.name == self.home_name {
+        if self.parked.is_none()
+            || self.room.data.name == self.home_name
+            || self.masmorra.is_some()
+        {
             return None;
         }
         Some(Save {
@@ -3739,6 +3768,11 @@ impl House {
     /// como estava e as vidas enchem. Devolve se o mapa existe.
     pub fn go_to(&mut self, dest: &str, arrive: &str) -> bool {
         let home = self.home_name;
+        if dest == crate::masmorra::NOME {
+            self.entra_masmorra(1);
+            return true;
+        }
+        self.masmorra = None;
         if dest == home || (dest == "sala" && self.parked.is_some()) {
             if let Some(p) = self.parked.take() {
                 self.room = p.room;
@@ -3786,6 +3820,184 @@ impl House {
         self.povo = crate::povo::Povo::do_mapa(&self.room);
         self.arrived();
         true
+    }
+
+    /// Desce para o nível `nivel` da masmorra infinita: uma sala de caverna
+    /// sorteada, com pedras e monstros sorteados. Quando o último monstro
+    /// cai, a escada abre no meio da sala e leva ao próximo nível.
+    pub fn entra_masmorra(&mut self, nivel: u32) {
+        use crate::masmorra;
+        let n = masmorra::moldes();
+        let antes = self.masmorra.as_ref().map(|m| m.molde);
+        let mut molde = (crate::rng::rnd() * n as f64) as usize % n;
+        if Some(molde) == antes {
+            molde = (molde + 1 + (crate::rng::rnd() * (n - 1) as f64) as usize) % n;
+        }
+        // Pedras demais podem fechar um caminho: tenta de novo com menos.
+        let mut montada = None;
+        for fartura in [1.0, 0.7, 0.4, 0.0] {
+            let sala = masmorra::monta(molde, fartura);
+            let mut layout = Layout::default_for(sala.data);
+            layout.0.retain(|p| p.src != Src::Map(sala.escada));
+            let room = Room::with_layout(sala.data, &layout);
+            let ok = fartura == 0.0 || Self::masmorra_aberta(&room, sala.meio);
+            montada = Some((sala, room));
+            if ok {
+                break;
+            }
+        }
+        let Some((sala, room)) = montada else {
+            return;
+        };
+        let old = std::mem::replace(&mut self.room, room);
+        #[cfg(feature = "mapas-ao-vivo")]
+        let watch = self.watch.take();
+        #[cfg(not(feature = "mapas-ao-vivo"))]
+        let watch: Option<Watch> = None;
+        if self.parked.is_none() {
+            let ball = self.ball.take();
+            self.parked = Some(Parked {
+                room: old,
+                ball,
+                watch,
+            });
+        }
+        self.masmorra = Some(Masmorra {
+            nivel,
+            molde: sala.molde,
+            meio: sala.meio,
+            escada: sala.escada,
+            aberta: None,
+        });
+        self.recorde_masmorra = self.recorde_masmorra.max(nivel);
+        self.enter_at("entrada");
+        self.arrows.clear();
+        self.mal = MalDoGato::default();
+        self.pedras.clear();
+        self.povo = Default::default();
+        self.masmorra_monstros(nivel);
+        self.arrived();
+        self.fade = 0.8;
+        self.notice = Some((format!("Masmorra: nível {nivel}"), 2.2));
+    }
+
+    /// O botão "Masmorra" do menu: começa a descida do nível 1 (saindo
+    /// de um passeio, o ponto da aventura fica salvo antes).
+    pub fn comeca_masmorra(&mut self) {
+        if let Some(s) = self.here() {
+            self.save = Some(s);
+        }
+        self.entra_masmorra(1);
+    }
+
+    /// Dá para andar da chegada até o meio da sala e até quase todo o chão?
+    fn masmorra_aberta(room: &Room, meio: (f64, f64)) -> bool {
+        let Some((cx, cy)) = room.point("entrada") else {
+            return false;
+        };
+        let Some(goal) = room.nearest_free(meio.0, meio.1) else {
+            return false;
+        };
+        let g = Room::center(goal);
+        if (g.0 - meio.0).hypot(g.1 - meio.1) > 14.0 {
+            return false;
+        }
+        room.path(cx, cy, goal).is_some()
+    }
+
+    /// Os monstros do nível, no chão livre que o gato alcança, longe de
+    /// onde ele chega e da escada.
+    fn masmorra_monstros(&mut self, nivel: u32) {
+        let kinds = crate::masmorra::monstros_do_nivel(nivel);
+        let d = self.room.data;
+        let (cx, cy) = (self.cat.x, self.cat.y);
+        self.mobs.clear();
+        let mut tries = 0;
+        let mut i = 0;
+        while i < kinds.len() && tries < 3000 {
+            tries += 1;
+            let x = crate::rng::rnd_range(16.0, d.w as f64 - 16.0);
+            let y = crate::rng::rnd_range(16.0, d.h as f64 - 16.0);
+            let perto = if tries < 1500 { 120.0 } else { 80.0 };
+            if !self.room.open_at(x.round() as i32, y.round() as i32)
+                || (x - cx).hypot(y - cy) < perto
+                || self.mobs.iter().any(|m| (m.x - x).hypot(m.y - y) < 34.0)
+            {
+                continue;
+            }
+            let Some(c) = self.room.nearest_free(x, y) else {
+                continue;
+            };
+            if self.room.path(cx, cy, c).is_none() {
+                continue;
+            }
+            self.mobs.push(crate::monstros::Mob::new(kinds[i], x, y));
+            i += 1;
+        }
+    }
+
+    /// O nível da masmorra em que o gato está (para o contador).
+    pub fn nivel_masmorra(&self) -> Option<u32> {
+        self.masmorra.as_ref().map(|m| m.nivel)
+    }
+
+    /// Masmorra: acabaram os monstros? Abre a escada no meio (a sala treme
+    /// e solta poeira). Na escada aberta, o gato desce para o próximo nível.
+    fn step_masmorra(&mut self, dt: f64) {
+        let Some(m) = self.masmorra.as_mut() else {
+            return;
+        };
+        if self.room.data.name != crate::masmorra::NOME {
+            self.masmorra = None;
+            return;
+        }
+        match m.aberta.as_mut() {
+            None => {
+                if self.mobs.iter().any(|b| b.alive()) {
+                    return;
+                }
+                m.aberta = Some(0.0);
+                let (x, y) = m.meio;
+                let esc = m.escada;
+                let mut layout = self.room.layout();
+                let o = &self.room.data.objects[esc];
+                layout.0.push(Placed {
+                    src: Src::Map(esc),
+                    x: o.x,
+                    y: o.y,
+                    flip: false,
+                    size: 100,
+                });
+                self.room.set_layout(&layout);
+                // Se o gato estava bem em cima, sai de lado.
+                if (self.cat.x - x).abs() < 22.0 && (self.cat.y - y).abs() < 18.0 {
+                    self.door_cool = 1.0;
+                }
+                self.shake = self.shake.max(3.0);
+                for k in 0..3 {
+                    self.burst(x - 14.0 + k as f64 * 14.0, y, 0x8a8098, 6);
+                }
+                self.notice = Some(("Uma escada abriu no meio da sala.".to_string(), 2.4));
+            }
+            Some(t) => {
+                *t += dt;
+                let (x, y) = m.meio;
+                if self.manual
+                    && self.door_cool <= 0.0
+                    && !self.cat.up_high()
+                    && (self.cat.x - x).abs() < 11.0
+                    && (self.cat.y - y).abs() < 9.0
+                {
+                    let prox = m.nivel + 1;
+                    // Descendo, recupera meia seta.
+                    let total = (self.hud.lives as i32 * 2 - self.hud.cracked as i32 + 1)
+                        .min(MAX_LIVES as i32 * 2);
+                    self.hud.lives = ((total + 1) / 2) as u8;
+                    self.hud.cracked = total % 2 == 1;
+                    self.entra_masmorra(prox);
+                }
+            }
+        }
     }
 
     fn arrived(&mut self) {
@@ -4502,9 +4714,19 @@ impl House {
     /// Sem vidas: desmaia e acorda em casa, com as vidas cheias.
     fn faint(&mut self) {
         let home = self.home_name;
+        let fundo = self.nivel_masmorra();
         self.go_to(home, "entrada");
         self.fade = 1.2;
-        self.notice = Some(("%n desmaiou e acordou em casa.".to_string(), 3.5));
+        self.notice = Some(match fundo {
+            Some(n) => (
+                format!(
+                    "%n desmaiou no nível {n} da masmorra (recorde: {}).",
+                    self.recorde_masmorra
+                ),
+                4.5,
+            ),
+            None => ("%n desmaiou e acordou em casa.".to_string(), 3.5),
+        });
     }
 
     /// Quanto a tela está deslocada pelo tremor agora (pixels).
@@ -4552,6 +4774,16 @@ impl House {
                 let pulse = 1.0 + 0.05 * (t * 1.7 + x as f64 * 0.13).sin();
                 v.push((x as f64, y as f64, r * pulse));
             }
+        }
+        // A escada aberta da masmorra solta uma luz fraca lá de baixo.
+        if let Some(Masmorra {
+            meio,
+            aberta: Some(a),
+            ..
+        }) = &self.masmorra
+        {
+            let r = 34.0 * (a / 0.8).min(1.0) * (1.0 + 0.06 * (t * 2.6).sin());
+            v.push((meio.0, meio.1, r));
         }
         // Quem brilha (golem, fogo-fátuo, água-viva) clareia em volta.
         for m in &self.mobs {
@@ -4705,6 +4937,7 @@ impl House {
             self.step_ball(d);
             self.step_mobs(d);
             self.step_pedras(d);
+            self.step_masmorra(d);
             self.step_cenario(d);
             self.povo
                 .step(&self.room, Some((self.cat.x, self.cat.y)), d);

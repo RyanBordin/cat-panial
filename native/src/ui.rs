@@ -174,6 +174,8 @@ pub enum Action {
     City,
     /// Voltar para a aventura salva.
     Adventure,
+    /// Descer a masmorra infinita, do nível 1.
+    Masmorra,
 }
 
 /// A classe da pelagem `i` do menu (na ordem de COLORS).
@@ -199,6 +201,7 @@ enum Id {
     Resume,
     City,
     Adventure,
+    Masmorra,
     Prismo,
     Room,
     Ball,
@@ -339,6 +342,7 @@ impl Ui {
                 if s.has_city && !s.in_city {
                     v.push(item(Id::City, "Passear em Rivera"));
                 }
+                v.push(item(Id::Masmorra, "Masmorra"));
                 v.push(item(Id::Prismo, &s.name));
                 if !s.in_city {
                     v.push(item(Id::Room, "Quarto"));
@@ -359,6 +363,7 @@ impl Ui {
                         v.push(item(Id::City, "Passear em Rivera"));
                     }
                 }
+                v.push(item(Id::Masmorra, "Masmorra"));
                 v.push(item(Id::Prismo, &s.name));
                 // O editor e a bolinha são do quarto.
                 if !s.in_city {
@@ -562,6 +567,11 @@ impl Ui {
             Id::Adventure if press => {
                 self.stack.clear();
                 out.push(Action::Adventure);
+                out.push(Action::Resume);
+            }
+            Id::Masmorra if press => {
+                self.stack.clear();
+                out.push(Action::Masmorra);
                 out.push(Action::Resume);
             }
             Id::Prismo if press => self.push(Screen::Prismo),
@@ -791,6 +801,21 @@ pub fn draw_hint(c: &mut Canvas, name: &str, manual: bool, hover: bool) {
     let ink = if manual { DIM } else { INK };
     c.text_shadow(bx + 38, by + 3, &a, if hover { EDGE } else { ink }, 1);
     c.text_shadow(bx + 38, by + 17, b, DIM, 1);
+}
+
+/// O contador da masmorra, no canto de cima à direita: o nível da caverna
+/// em que o gato está (o número grande) e o recorde embaixo.
+pub fn draw_nivel(c: &mut Canvas, nivel: u32, recorde: u32) {
+    let num = nivel.to_string();
+    let rot = "nível";
+    let rec = format!("recorde {recorde}");
+    let w = (text_w(&num, 2) + text_w(rot, 1) + 18).max(text_w(&rec, 1) + 12);
+    let (x, y) = (c.w - w - 6, 6);
+    c.fill(x, y, w, 36, PANEL, 0.72);
+    c.fill(x, y + 35, w, 1, EDGE, 0.5);
+    c.text_shadow(x + 6, y + 6, rot, DIM, 1);
+    c.text_shadow(x + w - 6 - text_w(&num, 2), y + 2, &num, EDGE, 2);
+    c.text_shadow(x + 6, y + 23, &rec, DIM, 1);
 }
 
 /// Aviso no meio da tela, em cima (caminho fechado, desmaiou...), que
