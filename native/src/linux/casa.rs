@@ -113,11 +113,41 @@ impl Casa {
         .ok()?;
         let a = &x.atoms;
         let title = "Casinha do gato";
-        let _ = c.change_property8(PropMode::REPLACE, win, a._NET_WM_NAME, a.UTF8_STRING, title.as_bytes());
-        let _ = c.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, b"Casinha do gato");
-        let _ = c.change_property8(PropMode::REPLACE, win, AtomEnum::WM_CLASS, AtomEnum::STRING, b"prismo\0Prismo\0");
-        let _ = c.change_property32(PropMode::REPLACE, win, a.WM_PROTOCOLS, AtomEnum::ATOM, &[a.WM_DELETE_WINDOW]);
-        let _ = c.change_property32(PropMode::REPLACE, win, a._NET_WM_PID, AtomEnum::CARDINAL, &[std::process::id()]);
+        let _ = c.change_property8(
+            PropMode::REPLACE,
+            win,
+            a._NET_WM_NAME,
+            a.UTF8_STRING,
+            title.as_bytes(),
+        );
+        let _ = c.change_property8(
+            PropMode::REPLACE,
+            win,
+            AtomEnum::WM_NAME,
+            AtomEnum::STRING,
+            b"Casinha do gato",
+        );
+        let _ = c.change_property8(
+            PropMode::REPLACE,
+            win,
+            AtomEnum::WM_CLASS,
+            AtomEnum::STRING,
+            b"prismo\0Prismo\0",
+        );
+        let _ = c.change_property32(
+            PropMode::REPLACE,
+            win,
+            a.WM_PROTOCOLS,
+            AtomEnum::ATOM,
+            &[a.WM_DELETE_WINDOW],
+        );
+        let _ = c.change_property32(
+            PropMode::REPLACE,
+            win,
+            a._NET_WM_PID,
+            AtomEnum::CARDINAL,
+            &[std::process::id()],
+        );
         // Tamanho mínimo e a proporção do mapa (WM_NORMAL_HINTS).
         let flags: u32 = 16 | 128; // PMinSize | PAspect
         let mut hints = vec![0u32; 18];
@@ -136,8 +166,13 @@ impl Casa {
             &hints,
         );
         let gc = c.generate_id().ok()?;
-        c.create_gc(gc, win, &CreateGCAux::new().graphics_exposures(0)).ok()?;
-        let rend = if x.has_render { Rend::new(x, win) } else { None };
+        c.create_gc(gc, win, &CreateGCAux::new().graphics_exposures(0))
+            .ok()?;
+        let rend = if x.has_render {
+            Rend::new(x, win)
+        } else {
+            None
+        };
         let _ = c.flush();
         Some(Casa {
             win,
@@ -187,19 +222,17 @@ impl Casa {
         let c = &x.conn;
         let _ = c.map_window(self.win);
         // Pede ao gerenciador para trazer para a frente (e desminimizar).
-        let ev = ClientMessageEvent::new(
-            32,
-            self.win,
-            x.atoms._NET_ACTIVE_WINDOW,
-            [2, 0, 0, 0, 0],
-        );
+        let ev = ClientMessageEvent::new(32, self.win, x.atoms._NET_ACTIVE_WINDOW, [2, 0, 0, 0, 0]);
         let _ = c.send_event(
             false,
             x.root,
             EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
             ev,
         );
-        let _ = c.configure_window(self.win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+        let _ = c.configure_window(
+            self.win,
+            &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+        );
         let _ = c.flush();
         self.iconic = false;
     }
@@ -301,7 +334,9 @@ impl Casa {
             .query_pointer(self.win)
             .ok()
             .and_then(|c| c.reply().ok());
-        let hand = p.map_or(false, |p| p.same_screen && self.over_cat(p.win_x as i32, p.win_y as i32));
+        let hand = p.map_or(false, |p| {
+            p.same_screen && self.over_cat(p.win_x as i32, p.win_y as i32)
+        });
         if hand != self.hand {
             self.hand = hand;
             let _ = x.conn.change_window_attributes(
@@ -330,12 +365,24 @@ impl Casa {
                 let _ = c.clear_area(false, self.win, rx as i16, ry as i16, rw as u16, rh as u16);
             }
         }
-        let bytes: Vec<u8> = self.px.iter().flat_map(|p| (p | 0xff00_0000).to_le_bytes()).collect();
+        let bytes: Vec<u8> = self
+            .px
+            .iter()
+            .flat_map(|p| (p | 0xff00_0000).to_le_bytes())
+            .collect();
         if let Some(r) = self.rend.as_mut() {
             if r.size != (self.w, self.h) {
                 r.resize(x, self.win, self.w, self.h);
             }
-            put_image(x, r.pix, self.gc, x.screen.root_depth, self.w, self.h, &bytes);
+            put_image(
+                x,
+                r.pix,
+                self.gc,
+                x.screen.root_depth,
+                self.w,
+                self.h,
+                &bytes,
+            );
             // O X amplia: a transformação leva o ponto da janela ao da imagem.
             let inv = 1.0 / s;
             let f = |v: f64| (v * 65536.0).round() as i32;
@@ -442,7 +489,13 @@ impl Rend {
         }
         self.pix = c.generate_id().unwrap_or(0);
         self.pix_pic = c.generate_id().unwrap_or(0);
-        let _ = c.create_pixmap(x.screen.root_depth, self.pix, win, w.max(1) as u16, h.max(1) as u16);
+        let _ = c.create_pixmap(
+            x.screen.root_depth,
+            self.pix,
+            win,
+            w.max(1) as u16,
+            h.max(1) as u16,
+        );
         let _ = c.render_create_picture(
             self.pix_pic,
             self.pix,

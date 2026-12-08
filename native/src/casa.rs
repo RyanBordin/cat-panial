@@ -2386,6 +2386,8 @@ impl Cat {
             return false;
         }
         let (tx, ty) = self.target(inp);
+        // Toda habilidade sai virada para o mouse.
+        self.face_look(inp);
         match self.classe {
             Classe::Guerreiro => return false,
             Classe::Mago => {
@@ -2442,11 +2444,12 @@ impl Cat {
         match self.classe {
             Classe::Assassino => {
                 if g_press && self.def_cool <= 0.0 {
-                    let d = self.aim_toward(inp, mag);
-                    let d = if mag > 0.2 {
+                    // Passo para onde o mouse aponta (sem mouse, para onde
+                    // anda).
+                    let d = if inp.look.is_none() && mag > 0.2 {
                         (inp.dx / mag, inp.dy / mag)
                     } else {
-                        d
+                        self.aim_toward(inp, mag)
                     };
                     self.start_dash(
                         room,
@@ -2476,6 +2479,7 @@ impl Cat {
                         0.15,
                     );
                     self.def_cool = classes::SALTO_RECARGA;
+                    self.face_look(inp);
                     return true;
                 }
                 false
@@ -2520,10 +2524,12 @@ impl Cat {
         }
     }
 
-    /// Defendendo: anda devagar (ou nada), sem virar.
+    /// Defendendo: anda devagar (ou nada) e fica virado para o mouse (ou
+    /// o analógico direito); sem mira, não vira andando.
     fn guard_move(&mut self, room: &Room, inp: &Input, mag: f64, speed: f64, dt: f64) {
         self.ready(room);
         self.guarding = true;
+        self.face_look(inp);
         let face = self.face;
         if mag > 0.2 && speed > 0.0 {
             self.drive(room, inp.dx / mag, inp.dy / mag, speed, dt);
@@ -2531,6 +2537,27 @@ impl Cat {
             self.brake(room, dt);
         }
         self.face = face;
+    }
+
+    /// Vira na hora para o mouse (ou o analógico direito), se ele estiver
+    /// de um lado do gato. Devolve se virou para ele.
+    fn face_look(&mut self, inp: &Input) -> bool {
+        match inp.look.filter(|l| l.0.abs() > 1.5) {
+            Some(l) => {
+                self.face = l.0.signum() as i32;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// O escudo (do laranja e do escudão) só segura o que vem da frente;
+    /// as outras defesas (bolha, runas, casulo, estático) seguram tudo.
+    pub fn covers(&self, from_x: f64) -> bool {
+        match self.classe {
+            Classe::Guerreiro | Classe::Tanque => (from_x - self.x) * self.face as f64 >= -3.0,
+            _ => true,
+        }
     }
 
     /// Escolhe a próxima coisa a fazer (modo livre).
@@ -2989,7 +3016,10 @@ pub fn render_view_with(
         }
         let (ya, yb) = ((vy - o.y).max(0), (vy + h - o.y).min(o.h));
         let (xa, xb) = ((vx - o.x).max(0), (vx + w - o.x).min(o.w));
-        let q = o.mexe.map(|m| m.quadro(room.t)).filter(|q| q.len() == (o.w * o.h) as usize);
+        let q = o
+            .mexe
+            .map(|m| m.quadro(room.t))
+            .filter(|q| q.len() == (o.w * o.h) as usize);
         if let Some(q) = q {
             for y in ya..yb {
                 for x in xa..xb {
@@ -3533,7 +3563,8 @@ impl House {
     /// Sobe no lugar alto do lado (se tiver e o gato estiver livre).
     pub fn climb(&mut self) -> bool {
         let c = &self.cat;
-        if c.perch.is_some() || c.swim || c.roll > 0.0 || c.dash > 0.0 || c.pao > 0.0 || c.atk > 0.0 {
+        if c.perch.is_some() || c.swim || c.roll > 0.0 || c.dash > 0.0 || c.pao > 0.0 || c.atk > 0.0
+        {
             return false;
         }
         let Some(spot) = self.room.high_near(c.x, c.y) else {
@@ -3745,9 +3776,7 @@ impl House {
 
     /// Onde o gato está agora, se estiver fora de casa (para salvar).
     pub fn here(&self) -> Option<Save> {
-        if self.parked.is_none()
-            || self.room.data.name == self.home_name
-            || self.masmorra.is_some()
+        if self.parked.is_none() || self.room.data.name == self.home_name || self.masmorra.is_some()
         {
             return None;
         }
@@ -4144,9 +4173,12 @@ impl House {
     /// Mapas onde o Seixo mora (na água que tiverem; o deserto sem água,
     /// na areia). Dentro de casa, não.
     fn tem_seixo(nome: &str) -> bool {
-        ["floresta", "praia", "pantano", "deserto", "caverna", "rivera", "jardim", "quintal", "fundos"]
-            .iter()
-            .any(|p| nome.starts_with(p))
+        [
+            "floresta", "praia", "pantano", "deserto", "caverna", "rivera", "jardim", "quintal",
+            "fundos",
+        ]
+        .iter()
+        .any(|p| nome.starts_with(p))
     }
 
     /// Põe Seixos na água rente à margem (onde o gato, em terra, alcança),
@@ -4167,7 +4199,8 @@ impl House {
                 if kind_at(c, r) != 2 {
                     continue;
                 }
-                let perto_do_chao = (-3..=3).any(|dr| (-3..=3).any(|dc| kind_at(c + dc, r + dr) == 0));
+                let perto_do_chao =
+                    (-3..=3).any(|dr| (-3..=3).any(|dc| kind_at(c + dc, r + dr) == 0));
                 // E água em volta (um quadradinho para dentro da margem,
                 // onde a água já aparece no desenho).
                 let agua = (-1..=1).all(|dr| (-1..=1).all(|dc| kind_at(c + dc, r + dr) == 2));
@@ -4185,7 +4218,11 @@ impl House {
             .iter()
             .filter(|(p, _, _)| !p.starts_with("m_") && !p.starts_with("luz_"))
             .map(|&(_, x, y)| (x as f64, y as f64))
-            .chain(d.doors.iter().map(|o| ((o.x + o.w / 2) as f64, (o.y + o.h / 2) as f64)))
+            .chain(
+                d.doors
+                    .iter()
+                    .map(|o| ((o.x + o.w / 2) as f64, (o.y + o.h / 2) as f64)),
+            )
             .chain(std::iter::once((self.cat.x, self.cat.y)))
             .collect();
         let n = if na_terra {
@@ -4270,7 +4307,9 @@ impl House {
                         .sword_hits((px - 4.0, py - pz - 4.0, px + 4.0, py - pz + 4.0))
                         .is_some();
                 let perto = (px - cx).abs() < 7.0 && (py - cy).abs() < 6.0;
-                if rebate || (perto && self.cat.guarding) {
+                // De onde a pedra vem (o escudo só segura de frente).
+                let veio = px - self.pedras[i].vx.signum() * 8.0;
+                if rebate || (perto && self.cat.guarding && self.cat.covers(veio)) {
                     let p = &mut self.pedras[i];
                     p.swing = self.cat.swing;
                     p.do_gato = true;
@@ -4284,7 +4323,7 @@ impl House {
                 }
                 if perto && self.manual && !self.cat.swim {
                     let (vx, vy) = (self.pedras[i].vx, self.pedras[i].vy);
-                    if self.hurt_from(1, false) {
+                    if self.hurt_from_at(1, false, Some(veio)) {
                         let n = vx.hypot(vy).max(1e-6);
                         self.cat.vx = vx / n * 110.0;
                         self.cat.vy = vy / n * 110.0;
@@ -4293,9 +4332,11 @@ impl House {
                     quebra.push((p.x, p.y - p.z, p.cor.0));
                     continue;
                 }
-            } else if let Some(j) = self.mobs.iter().position(|m| {
-                m.alive() && (m.x - px).abs() < 10.0 && (m.y - py).abs() < 8.0
-            }) {
+            } else if let Some(j) = self
+                .mobs
+                .iter()
+                .position(|m| m.alive() && (m.x - px).abs() < 10.0 && (m.y - py).abs() < 8.0)
+            {
                 // Rebatida: acerta quem estiver no caminho (o Seixo, mesmo
                 // afundado).
                 let dano = 2.0 * crate::monstros::HP_POR_GOLPE / 2.0;
@@ -4334,7 +4375,11 @@ impl House {
             .iter()
             .filter(|(p, _, _)| !p.starts_with("m_") && !p.starts_with("luz_"))
             .map(|&(_, x, y)| (x as f64, y as f64))
-            .chain(d.doors.iter().map(|o| ((o.x + o.w / 2) as f64, (o.y + o.h / 2) as f64)))
+            .chain(
+                d.doors
+                    .iter()
+                    .map(|o| ((o.x + o.w / 2) as f64, (o.y + o.h / 2) as f64)),
+            )
             .chain(std::iter::once((self.cat.x, self.cat.y)))
             .collect();
         let mut tries = 0;
@@ -4610,7 +4655,7 @@ impl House {
                 let (mx, my) = (self.mobs[i].x, self.mobs[i].y);
                 let dmg = self.mobs[i].damage();
                 let heavy = self.mobs[i].heavy();
-                let blocked = self.cat.guarding && self.hit_cool <= 0.0;
+                let blocked = self.cat.guarding && self.cat.covers(mx) && self.hit_cool <= 0.0;
                 if blocked {
                     // Defesas que devolvem: escudão e escudo estático.
                     match self.cat.classe {
@@ -4627,7 +4672,7 @@ impl House {
                         _ => {}
                     }
                 }
-                if self.hurt_from(dmg, heavy) {
+                if self.hurt_from_at(dmg, heavy, Some(mx)) {
                     let ef = self.mobs[i].efeito();
                     let (dx, dy) = (cx - mx, cy - my);
                     let d = dx.hypot(dy).max(1e-6);
@@ -4637,7 +4682,7 @@ impl House {
                         self.cat.vy = dy / d * 150.0;
                     }
                     self.pega_mal(ef, mx, my);
-                } else if self.cat.guarding {
+                } else if self.cat.guarding && self.cat.covers(mx) {
                     self.mobs[i].bounce(cx, cy);
                 }
             }
@@ -4933,7 +4978,11 @@ impl House {
             c.path.clear();
             c.vx = 0.0;
             c.vy = 0.0;
-            if !c.to_bed && !self.room.swim_open_at(c.x.round() as i32, c.y.round() as i32) {
+            if !c.to_bed
+                && !self
+                    .room
+                    .swim_open_at(c.x.round() as i32, c.y.round() as i32)
+            {
                 if let Some(cell) = self.room.nearest_free(c.x, c.y) {
                     let (x, y) = Room::center(cell);
                     c.x = x;
@@ -5545,9 +5594,26 @@ impl House {
     /// Dano vindo de um monstro (`heavy`: forte, como o ogro). Cada classe
     /// tem o seu jeito de segurar: escudo, bolha, casca, gotas.
     pub fn hurt_from(&mut self, halves: u8, heavy: bool) -> bool {
+        self.hurt_from_at(halves, heavy, None)
+    }
+
+    /// Como `hurt_from`, sabendo de onde veio o golpe (`from_x`): o escudo
+    /// só segura o que vem da frente.
+    pub fn hurt_from_at(&mut self, halves: u8, heavy: bool, from_x: Option<f64>) -> bool {
         if self.cat.invulnerable() || self.hit_cool > 0.0 {
             return false;
         }
+        let costas = self.cat.guarding && from_x.is_some_and(|x| !self.cat.covers(x));
+        let guard_was = self.cat.guarding;
+        if costas {
+            self.cat.guarding = false;
+        }
+        let r = self.hurt_inner(halves, heavy);
+        self.cat.guarding = guard_was;
+        r
+    }
+
+    fn hurt_inner(&mut self, halves: u8, heavy: bool) -> bool {
         let c = &mut self.cat;
         if c.guarding || (c.classe == Classe::Tanque && c.casca > 0) {
             self.sons.push(crate::efeitos::Efeito::Escudo);
@@ -6949,7 +7015,13 @@ pub struct Escuta {
     aberta: bool,
     bola_z: f64,
     coracao: bool,
-    mobs: Vec<(crate::monstros::Kind, (f64, f64), crate::monstros::State, f64, f64)>,
+    mobs: Vec<(
+        crate::monstros::Kind,
+        (f64, f64),
+        crate::monstros::State,
+        f64,
+        f64,
+    )>,
 }
 
 /// Que tema toca em cada mapa.
@@ -6993,7 +7065,11 @@ impl House {
             aberta: self.masmorra.as_ref().map_or(false, |m| m.aberta.is_some()),
             bola_z: self.ball.as_ref().map_or(0.0, |b| b.z),
             coracao: self.heart > 0.0,
-            mobs: self.mobs.iter().map(|m| (m.kind, m.home, m.state, m.hp, m.clink)).collect(),
+            mobs: self
+                .mobs
+                .iter()
+                .map(|m| (m.kind, m.home, m.state, m.hp, m.clink))
+                .collect(),
         }
     }
 
@@ -7094,11 +7170,9 @@ impl House {
             }
         }
         for m in &self.mobs {
-            let Some(&(_, _, st, hp, clink)) = a
-                .mobs
-                .iter()
-                .find(|o| o.0 == m.kind && (o.1 .0 - m.home.0).abs() < 0.5 && (o.1 .1 - m.home.1).abs() < 0.5)
-            else {
+            let Some(&(_, _, st, hp, clink)) = a.mobs.iter().find(|o| {
+                o.0 == m.kind && (o.1 .0 - m.home.0).abs() < 0.5 && (o.1 .1 - m.home.1).abs() < 0.5
+            }) else {
                 continue;
             };
             let morreu = matches!(m.state, State::Dying | State::Caido) && m.state != st;
@@ -7113,7 +7187,9 @@ impl House {
             if m.state != st && !morreu {
                 match m.state {
                     State::Windup => s.push(E::MonstroAtaca),
-                    State::Chase if st == State::Idle || st == State::Escondido || st == State::Surgindo => {
+                    State::Chase
+                        if st == State::Idle || st == State::Escondido || st == State::Surgindo =>
+                    {
                         s.push(E::MonstroAlerta)
                     }
                     _ => {}

@@ -16,7 +16,9 @@ fn raw() -> &'static [u16] {
     RAW.get_or_init(|| {
         let v = miniz_oxide::inflate::decompress_to_vec_zlib(ZIP).unwrap_or_default();
         if v.len() == BYTES {
-            v.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect()
+            v.chunks_exact(2)
+                .map(|b| u16::from_le_bytes([b[0], b[1]]))
+                .collect()
         } else {
             Vec::new()
         }
@@ -46,7 +48,9 @@ pub fn arte(nome: &str, w: i32, h: i32) -> Option<u16> {
 impl Mexe {
     pub fn new(arte: u16, x: i32, y: i32) -> Mexe {
         // Defasagem pela posição: a "onda" de vento atravessa o mapa.
-        let fase = ((x as f32 * 0.0041 + y as f32 * 0.0023) + ((x * 7 + y * 13) % 17) as f32 * 0.013).fract();
+        let fase = ((x as f32 * 0.0041 + y as f32 * 0.0023)
+            + ((x * 7 + y * 13) % 17) as f32 * 0.013)
+            .fract();
         Mexe {
             arte,
             fase,
@@ -74,7 +78,11 @@ impl Mexe {
         let a = self.arte();
         let d = t - self.kick;
         if d >= 0.0 && d < SACODE_T && !a.sacode_d.is_empty() {
-            let l = if self.lado < 0 { a.sacode_e } else { a.sacode_d };
+            let l = if self.lado < 0 {
+                a.sacode_e
+            } else {
+                a.sacode_d
+            };
             let k = ((d / SACODE_T) * l.len() as f64) as usize;
             return l[k.min(l.len() - 1)];
         }

@@ -139,7 +139,6 @@ const ID_SHELF_DEL: u32 = 61;
 const ID_SHELF_CLEAR: u32 = 62;
 const ID_QUIT: u32 = 99;
 
-
 /// O que o app anota do uso do mouse e do teclado: só horários e posições
 /// (nunca quais teclas).
 #[derive(Default)]
@@ -981,9 +980,10 @@ impl App {
         }
         let s = self.base_scale() as f64;
         let (sx, sy) = (b.x, b.y - (BALL / 2.0) * s);
-        let Some((mx, my)) =
-            self.os.casa_point_inside(sx.round() as i32, sy.round() as i32)
-                .map(|p| self.to_world(p))
+        let Some((mx, my)) = self
+            .os
+            .casa_point_inside(sx.round() as i32, sy.round() as i32)
+            .map(|p| self.to_world(p))
         else {
             return false;
         };
@@ -1301,8 +1301,7 @@ impl App {
             }
             // Controlando, o botão direito é o escudo (sem menu).
             Ev::Menu(h)
-                if self.casa == Some(h)
-                    && self.house.as_ref().map_or(false, |h| h.manual) => {}
+                if self.casa == Some(h) && self.house.as_ref().map_or(false, |h| h.manual) => {}
             Ev::Menu(h) if self.casa == Some(h) => self.popup(true),
             Ev::CasaClose => self.close_house(),
             Ev::CasaControl => self.toggle_control(),
@@ -1542,7 +1541,13 @@ impl App {
             };
             crate::ui::upscale(&mut c, &self.casa_fb, w_, h_);
             let teclas = crate::ui::Teclas::de(&self.config.controles, self.usando_controle);
-            crate::ui::draw_hint(&mut c, &self.config.name, h.manual, self.hint_hover, &teclas);
+            crate::ui::draw_hint(
+                &mut c,
+                &self.config.name,
+                h.manual,
+                self.hint_hover,
+                &teclas,
+            );
             if let Some(n) = h.nivel_masmorra() {
                 crate::ui::draw_nivel(&mut c, n, h.recorde_masmorra);
             }
@@ -1879,8 +1884,8 @@ impl App {
         self.last_pose = None;
         self.calm = false;
         if let Some(c) = self.casa {
-                    self.os.capture(c);
-                }
+            self.os.capture(c);
+        }
         self.draw_house_now();
     }
 
@@ -1911,7 +1916,9 @@ impl App {
             return None;
         }
         let c = self.os.cursor();
-        self.os.casa_point_inside(c.0, c.1).map(|p| self.to_world(p))
+        self.os
+            .casa_point_inside(c.0, c.1)
+            .map(|p| self.to_world(p))
     }
 
     /// Ponto da imagem da casinha (o que a câmera mostra) para o mapa.
@@ -1940,8 +1947,10 @@ impl App {
                 }
             }
         }
-        if let Some((mx, my)) =
-            self.os.casa_point_inside(c.0, c.1).map(|p| self.to_world(p))
+        if let Some((mx, my)) = self
+            .os
+            .casa_point_inside(c.0, c.1)
+            .map(|p| self.to_world(p))
         {
             // Os pés ficam um pouco abaixo da mão (pego pelo cangote).
             let k = self.os.casa_zoom().max(0.1);
@@ -1998,9 +2007,8 @@ impl App {
         }
         let prev = self.keys_prev;
         self.keys_prev = now;
-        let hit = |a: Acao| {
-            (now[a.i()] && !prev[a.i()]) || (click && ctl.teclas[a.i()].contains(&0x01))
-        };
+        let hit =
+            |a: Acao| (now[a.i()] && !prev[a.i()]) || (click && ctl.teclas[a.i()].contains(&0x01));
         let manual = self.house.as_ref().map_or(false, |h| h.manual);
         let p = self.pad.map(self.pad_raw, &ctl);
         // Tecla (ou clique) do jogo: a interface volta para o teclado.
@@ -2194,7 +2202,12 @@ impl App {
                     false,
                     !self.home,
                 ));
-                m.push(item(ID_CASA_BALL, "Pôr uma bolinha na casinha", false, true));
+                m.push(item(
+                    ID_CASA_BALL,
+                    "Pôr uma bolinha na casinha",
+                    false,
+                    true,
+                ));
                 m.push(MenuItem::Sep);
             }
             m.push(item(ID_BALL, ball_label, false, true));
@@ -2207,7 +2220,12 @@ impl App {
                 m.push(item(ID_SHELF_DEL, "Tirar esta prateleira", false, true));
             }
             if !self.shelves.is_empty() {
-                m.push(item(ID_SHELF_CLEAR, "Tirar todas as prateleiras", false, true));
+                m.push(item(
+                    ID_SHELF_CLEAR,
+                    "Tirar todas as prateleiras",
+                    false,
+                    true,
+                ));
             }
             m.push(MenuItem::Sep);
             m.push(MenuItem::Sub("Energia".into(), energy));
@@ -2240,7 +2258,12 @@ impl App {
         } else {
             m.push(item(ID_BALL, ball_label, false, true));
             if self.house.is_some() {
-                m.push(item(ID_CASA_BALL, "Pôr uma bolinha na casinha", false, true));
+                m.push(item(
+                    ID_CASA_BALL,
+                    "Pôr uma bolinha na casinha",
+                    false,
+                    true,
+                ));
             }
             m.push(MenuItem::Sub("Energia".into(), energy));
             if multi {
@@ -2399,7 +2422,8 @@ impl App {
         let (gw, gh) = (maxx - minx + 1, maxy - miny + 1);
         let mut g = vec![None; (gw * gh) as usize];
         for (x, y, v) in px {
-            g[((y - miny) * gw + (x - minx)) as usize] = Some(Px::Color(pal[v as usize % pal.len()]));
+            g[((y - miny) * gw + (x - minx)) as usize] =
+                Some(Px::Color(pal[v as usize % pal.len()]));
         }
         self.os.set_icon(gw, gh, &g);
     }
@@ -2410,4 +2434,3 @@ impl App {
         self.sprite.destroy();
     }
 }
-

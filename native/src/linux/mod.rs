@@ -122,24 +122,24 @@ pub fn exe_name(pid: u32) -> Option<String> {
 /// o app usa.
 fn keysyms_of(vk: u16) -> &'static [u32] {
     match vk {
-        0x08 => &[0xff08],          // Backspace
-        0x09 => &[0xff09, 0xfe20],  // Tab
-        0x0D => &[0xff0d, 0xff8d],  // Enter
-        0x10 => &[0xffe1, 0xffe2],  // Shift
-        0x11 => &[0xffe3, 0xffe4],  // Ctrl
-        0x1B => &[0xff1b],          // Esc
-        0x20 => &[0x20],            // Espaço
-        0x25 => &[0xff51, 0xff96],  // Esquerda
-        0x26 => &[0xff52, 0xff97],  // Cima
-        0x27 => &[0xff53, 0xff98],  // Direita
-        0x28 => &[0xff54, 0xff99],  // Baixo
-        0x2E => &[0xffff, 0xff9f],  // Delete
-        0x6B => &[0xffab],          // + do teclado numérico
-        0x6D => &[0xffad],          // - do teclado numérico
-        0xBB => &[0x3d, 0x2b],      // = e +
-        0xBD => &[0x2d, 0x5f],      // - e _
-        0xBC => &[0x2c, 0x3c],      // , e <
-        0xBE => &[0x2e, 0x3e],      // . e >
+        0x08 => &[0xff08],                 // Backspace
+        0x09 => &[0xff09, 0xfe20],         // Tab
+        0x0D => &[0xff0d, 0xff8d],         // Enter
+        0x10 => &[0xffe1, 0xffe2],         // Shift
+        0x11 => &[0xffe3, 0xffe4],         // Ctrl
+        0x1B => &[0xff1b],                 // Esc
+        0x20 => &[0x20],                   // Espaço
+        0x25 => &[0xff51, 0xff96],         // Esquerda
+        0x26 => &[0xff52, 0xff97],         // Cima
+        0x27 => &[0xff53, 0xff98],         // Direita
+        0x28 => &[0xff54, 0xff99],         // Baixo
+        0x2E => &[0xffff, 0xff9f],         // Delete
+        0x6B => &[0xffab],                 // + do teclado numérico
+        0x6D => &[0xffad],                 // - do teclado numérico
+        0xBB => &[0x3d, 0x2b],             // = e +
+        0xBD => &[0x2d, 0x5f],             // - e _
+        0xBC => &[0x2c, 0x3c],             // , e <
+        0xBE => &[0x2e, 0x3e],             // . e >
         0x12 => &[0xffe9, 0xffea, 0xfe03], // Alt (e AltGr)
         // Números de cima: o símbolo sem Shift é o próprio número.
         0x30..=0x39 => &DIGITOS[(vk - 0x30) as usize..(vk - 0x30) as usize + 1],
@@ -152,8 +152,7 @@ fn keysyms_of(vk: u16) -> &'static [u32] {
 
 const DIGITOS: [u32; 10] = [0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39];
 const FS: [u32; 12] = [
-    0xffbe, 0xffbf, 0xffc0, 0xffc1, 0xffc2, 0xffc3, 0xffc4, 0xffc5, 0xffc6, 0xffc7, 0xffc8,
-    0xffc9,
+    0xffbe, 0xffbf, 0xffc0, 0xffc1, 0xffc2, 0xffc3, 0xffc4, 0xffc5, 0xffc6, 0xffc7, 0xffc8, 0xffc9,
 ];
 const NUMPAD: [[u32; 2]; 10] = [
     [0xffb0, 0xff9e],
@@ -290,7 +289,17 @@ impl Os {
         let mk = |shape: u16| -> Cursor {
             let c = conn.generate_id().unwrap_or(0);
             let _ = conn.create_glyph_cursor(
-                c, font, font, shape, shape + 1, 0, 0, 0, 0xffff, 0xffff, 0xffff,
+                c,
+                font,
+                font,
+                shape,
+                shape + 1,
+                0,
+                0,
+                0,
+                0xffff,
+                0xffff,
+                0xffff,
             );
             c
         };
@@ -357,7 +366,12 @@ impl Os {
         if std::env::var_os("PRISMO_DEBUG").is_some() {
             let d: Vec<String> = list
                 .iter()
-                .map(|(w, p)| format!("{:x}@{},{} {}x{} pid {p}", w.key, w.rect.x, w.rect.y, w.rect.width, w.rect.height))
+                .map(|(w, p)| {
+                    format!(
+                        "{:x}@{},{} {}x{} pid {p}",
+                        w.key, w.rect.x, w.rect.y, w.rect.width, w.rect.height
+                    )
+                })
                 .collect();
             eprintln!("janelas: {d:?}");
         }
@@ -474,10 +488,10 @@ impl Os {
             return;
         }
         for &w in &self.top {
-            let _ = self.x.conn.configure_window(
-                w,
-                &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
-            );
+            let _ = self
+                .x
+                .conn
+                .configure_window(w, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
         }
         let _ = self.x.conn.flush();
     }
@@ -623,9 +637,7 @@ impl Os {
             Event::RandrScreenChangeNotify(_) => push(Ev::Displays),
             // Alguma janela de outro programa abriu, fechou, mexeu ou subiu:
             // relê a lista e põe as nossas de volta por cima.
-            Event::CreateNotify(e) if !self.own.contains(&e.window) => {
-                self.windows_dirty.set(true)
-            }
+            Event::CreateNotify(e) if !self.own.contains(&e.window) => self.windows_dirty.set(true),
             Event::DestroyNotify(e) if !self.own.contains(&e.window) => {
                 self.windows_dirty.set(true)
             }
@@ -633,9 +645,7 @@ impl Os {
                 self.windows_dirty.set(true);
                 self.raise();
             }
-            Event::UnmapNotify(e) if !self.own.contains(&e.window) => {
-                self.windows_dirty.set(true)
-            }
+            Event::UnmapNotify(e) if !self.own.contains(&e.window) => self.windows_dirty.set(true),
             Event::ConfigureNotify(e) if !self.own.contains(&e.window) => {
                 self.windows_dirty.set(true);
                 // Outra janela subiu para cima das nossas.
@@ -798,7 +808,9 @@ impl Os {
     }
 
     pub fn casa_focused(&self) -> bool {
-        self.casa.as_ref().map_or(false, |c| c.focused && c.visible())
+        self.casa
+            .as_ref()
+            .map_or(false, |c| c.focused && c.visible())
     }
 }
 

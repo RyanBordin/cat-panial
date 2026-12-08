@@ -508,3 +508,95 @@ fn tem_mapa_para_testar() {
         assert!(House::new().is_some());
     }
 }
+
+#[test]
+fn defesa_vira_para_o_mouse() {
+    for c in [
+        Classe::Guerreiro,
+        Classe::Tanque,
+        Classe::Mago,
+        Classe::Relampago,
+    ] {
+        let Some(mut h) = casa_com(c) else { return };
+        let esq = Input {
+            guard: true,
+            look: Some((-40.0, 0.0)),
+            ..Default::default()
+        };
+        h.step(0.01, &esq);
+        assert!(h.cat.guarding, "{c:?}");
+        assert_eq!(h.cat.face, -1, "{c:?} não virou para o mouse");
+        // Segurando a defesa, o mouse passa para o outro lado: vira junto,
+        // mesmo andando para a esquerda.
+        h.step(
+            0.01,
+            &Input {
+                look: Some((40.0, 0.0)),
+                dx: -1.0,
+                ..esq
+            },
+        );
+        assert!(h.cat.guarding, "{c:?}");
+        assert_eq!(h.cat.face, 1, "{c:?} ficou travado");
+    }
+}
+
+#[test]
+fn escudo_so_segura_de_frente() {
+    let Some(mut h) = casa_com(Classe::Guerreiro) else {
+        return;
+    };
+    let guard = Input {
+        guard: true,
+        look: Some((40.0, 0.0)),
+        ..Default::default()
+    };
+    h.step(0.01, &guard);
+    assert_eq!(h.cat.face, 1);
+    let x = h.cat.x;
+    let vidas = h.hud.lives;
+    assert!(
+        !h.hurt_from_at(2, false, Some(x + 20.0)),
+        "de frente segura"
+    );
+    assert_eq!(h.hud.lives, vidas);
+    assert!(
+        h.hurt_from_at(2, false, Some(x - 20.0)),
+        "pelas costas passa"
+    );
+    assert!(h.hud.lives < vidas);
+    assert!(h.cat.guarding, "continua defendendo");
+}
+
+#[test]
+fn habilidades_saem_para_o_mouse() {
+    // Passo sombrio do preto: vai para o mouse, não para onde anda.
+    let Some(mut h) = casa_com(Classe::Assassino) else {
+        return;
+    };
+    let x0 = h.cat.x;
+    h.step(
+        0.01,
+        &Input {
+            guard: true,
+            dx: 1.0,
+            look: Some((-60.0, 0.0)),
+            ..Default::default()
+        },
+    );
+    passa(&mut h, 0.3);
+    assert!(x0 - h.cat.x > 20.0, "andou {}", x0 - h.cat.x);
+    // F de quem não mira (bênção, pãozinho): vira para o mouse.
+    for c in [Classe::Curandeiro, Classe::Tanque, Classe::Bruxo] {
+        let Some(mut h) = casa_com(c) else { return };
+        h.step(
+            0.01,
+            &Input {
+                aim: true,
+                look: Some((-40.0, 0.0)),
+                ..Default::default()
+            },
+        );
+        assert_eq!(h.cat.face, -1, "{c:?}");
+    }
+}

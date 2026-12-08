@@ -7,7 +7,8 @@
 
 pub const W: i32 = 104;
 pub const H: i32 = 66;
-pub const CHARS: &str = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!#$%&()*+,-./:;<=>?@[]^_{|}~";
+pub const CHARS: &str =
+    "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!#$%&()*+,-./:;<=>?@[]^_{|}~";
 pub const PECAS: &str = "abcdefghijklmnop";
 
 pub struct Arte {

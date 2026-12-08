@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 static MIXER: OnceLock<Arc<Mutex<Mixer>>> = OnceLock::new();
 
 pub fn mixer() -> Arc<Mutex<Mixer>> {
-    MIXER.get_or_init(|| Arc::new(Mutex::new(Mixer::new()))).clone()
+    MIXER
+        .get_or_init(|| Arc::new(Mutex::new(Mixer::new())))
+        .clone()
 }
 
 /// Preenche `out` com o som de agora (16 bits, mono, `som::TAXA`).
@@ -60,18 +62,23 @@ impl Tocador {
         let agora = Instant::now();
         let mut novos = Vec::new();
         for e in pedidos {
-            let perto = self
-                .ultimo
-                .get(&e)
-                .map_or(false, |t| agora.duration_since(*t) < Duration::from_millis(60));
+            let perto = self.ultimo.get(&e).map_or(false, |t| {
+                agora.duration_since(*t) < Duration::from_millis(60)
+            });
             if perto {
                 continue;
             }
             self.ultimo.insert(e, agora);
-            let som = self.efeitos.entry(e).or_insert_with(|| Arc::new(efeitos::som(e))).clone();
+            let som = self
+                .efeitos
+                .entry(e)
+                .or_insert_with(|| Arc::new(efeitos::som(e)))
+                .clone();
             // Passos e braçadas mais baixinhos que o resto.
             let vol = match e {
-                Efeito::PassoGrama | Efeito::PassoPedra | Efeito::PassoMadeira | Efeito::Nadar => 0.7,
+                Efeito::PassoGrama | Efeito::PassoPedra | Efeito::PassoMadeira | Efeito::Nadar => {
+                    0.7
+                }
                 _ => 1.0,
             };
             novos.push((som, vol));
@@ -93,7 +100,12 @@ impl Tocador {
             return;
         }
         self.tema = t;
-        let som = t.map(|t| self.temas.entry(t).or_insert_with(|| Arc::new(musica::som(t))).clone());
+        let som = t.map(|t| {
+            self.temas
+                .entry(t)
+                .or_insert_with(|| Arc::new(musica::som(t)))
+                .clone()
+        });
         if let Ok(mut m) = mixer().lock() {
             match som {
                 Some(s) => m.musica_arc(s),

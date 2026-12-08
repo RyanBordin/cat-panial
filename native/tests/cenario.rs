@@ -37,7 +37,9 @@ fn sacode_e_volta_pro_vento() {
     let _ = parado;
     assert!(m.arte().vento.contains(&m.quadro_id(5.0 + SACODE_T + 0.01)));
     // O vento dá a volta.
-    let ids: std::collections::HashSet<u16> = (0..48).map(|k| m.quadro_id(20.0 + k as f64 * VENTO_T / 48.0)).collect();
+    let ids: std::collections::HashSet<u16> = (0..48)
+        .map(|k| m.quadro_id(20.0 + k as f64 * VENTO_T / 48.0))
+        .collect();
     assert!(ids.len() > 1);
 }
 
@@ -45,12 +47,16 @@ fn sacode_e_volta_pro_vento() {
 fn fogo_e_agua_tem_ritmo_proprio() {
     // As peças de Rivera: a fogueira tremula rápido, o chafariz corre a água.
     for (nome, max) in [("fogueira", 1.0), ("chafariz", 2.0)] {
-        let i = ARTES.iter().position(|a| a.nome == nome).unwrap_or_else(|| panic!("{nome}")) as u16;
+        let i = ARTES
+            .iter()
+            .position(|a| a.nome == nome)
+            .unwrap_or_else(|| panic!("{nome}")) as u16;
         let m = Mexe::new(i, 0, 0);
         assert!(m.arte().periodo <= max, "{nome}");
         assert!(m.arte().sacode_d.is_empty(), "{nome} não sacode");
-        let ids: std::collections::HashSet<u16> =
-            (0..32).map(|k| m.quadro_id(k as f64 * m.arte().periodo / 32.0)).collect();
+        let ids: std::collections::HashSet<u16> = (0..32)
+            .map(|k| m.quadro_id(k as f64 * m.arte().periodo / 32.0))
+            .collect();
         assert!(ids.len() >= 4, "{nome}: {}", ids.len());
     }
 }
