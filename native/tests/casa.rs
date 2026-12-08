@@ -285,18 +285,18 @@ fn mapa_ao_vivo() {
 fn gema_perde_lados_e_cor() {
     let mut hud = casa::Hud::default();
     let laranja = 0xe8893f;
-    hud.tick(0.1, 1.0, laranja);
+    hud.tick(0.1, 1.0, laranja, false);
     assert_eq!(casa::cinzento(laranja, 4), laranja);
     assert!(hud.lascas.is_empty());
     hud.hurt();
-    hud.tick(0.1, 1.0, laranja);
+    hud.tick(0.1, 1.0, laranja, false);
     assert_eq!(hud.lives, 3);
     assert!(!hud.lascas.is_empty(), "perder um lado solta estilhaços");
     assert!(hud.animating());
     // Meia vida não solta estilhaço (a lasca fica presa, piscando).
-    hud.tick(2.0, 1.0, laranja);
+    hud.tick(2.0, 1.0, laranja, false);
     hud.hurt_by(1);
-    hud.tick(0.1, 1.0, laranja);
+    hud.tick(0.1, 1.0, laranja, false);
     assert!(hud.cracked && hud.lascas.is_empty());
     // Menos vida = mais cinza.
     let sat = |c: u32| {
@@ -307,10 +307,20 @@ fn gema_perde_lados_e_cor() {
     assert!(sat(casa::cinzento(laranja, 2)) < sat(casa::cinzento(laranja, 3)));
     assert!(sat(casa::cinzento(laranja, 1)) < 8);
     // Recarga: quando enche, a borda brilha.
-    hud.tick(0.1, 0.4, laranja);
+    hud.tick(0.1, 0.4, laranja, false);
     assert!(hud.recarga < 1.0);
-    hud.tick(0.1, 1.0, laranja);
+    hud.tick(0.1, 1.0, laranja, false);
     assert!(hud.ready_t < 0.2);
+    // Só aparece em combate: some depois de um tempo andando à toa, e um
+    // golpe faz ela voltar.
+    for _ in 0..60 {
+        hud.tick(0.1, 1.0, laranja, false);
+    }
+    assert_eq!(hud.visivel, 0.0);
+    assert!(!hud.animating());
+    hud.tick(0.1, 1.0, laranja, true);
+    hud.tick(0.3, 1.0, laranja, false);
+    assert_eq!(hud.visivel, 1.0);
     // Lados: hexágono cheio, triângulo na última vida.
     assert_eq!(casa::gema_pontas(4 + 2, 0.0, 0.0, 9.0).len(), 6);
     assert_eq!(casa::gema_pontas(1 + 2, 0.0, 0.0, 9.0).len(), 3);

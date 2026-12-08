@@ -4965,16 +4965,33 @@ impl House {
 
     fn step_sem_som(&mut self, mut dt: f64, inp: &Input) {
         let mut inp = *inp;
-        let (recarga, cor) = {
+        let (recarga, cor, combate) = {
             let c = &self.cat;
             let total = c.classe.recarga_f();
             let mut r = if total > 0.0 { 1.0 - c.f_cool / total } else { 1.0 };
             if c.classe == Classe::Curandeiro {
                 r = r.max(c.bencao);
             }
-            (r, c.classe.cor_rgb())
+            let luta = c.atk > 0.0
+                || c.shot > 0.0
+                || c.guarding
+                || c.aiming.is_some()
+                || c.charge.is_some();
+            let (cx, cy) = (c.x, c.y);
+            let ameaca = self.mobs.iter().any(|m| {
+                m.alive()
+                    && matches!(
+                        m.state,
+                        crate::monstros::State::Chase
+                            | crate::monstros::State::Windup
+                            | crate::monstros::State::Dash
+                            | crate::monstros::State::Recover
+                    )
+                    && (m.x - cx).hypot(m.y - cy) < 160.0
+            });
+            (r, c.classe.cor_rgb(), self.manual && (luta || ameaca))
         };
-        self.hud.tick(dt, recarga, cor);
+        self.hud.tick(dt, recarga, cor, combate);
         if !self.manual {
             let c = &mut self.cat;
             c.roll = 0.0;
@@ -5962,8 +5979,14 @@ impl House {
 pub const MAX_LIVES: u8 = 4;
 /// Raio da gema, em pixels da HUD (cada um vale HUD_PX pixels do mapa).
 pub const GEMA_RAIO: f64 = 9.0;
-/// Tamanho do pixel da HUD em pixels do mapa (o mesmo do gato).
-pub const HUD_PX: i32 = 2;
+/// Tamanho do pixel da HUD em pixels do mapa (o mesmo do gato) quando a
+/// câmera tem HUD_BASE pixels de largura. Em mapas mostrados com outra
+/// largura (o quarto), o pixel acompanha, para a gema ter o mesmo tamanho na
+/// tela em todo lugar.
+pub const HUD_PX: f64 = 2.0;
+pub const HUD_BASE: f64 = 288.0;
+/// Segundos depois do último golpe ou ameaça até a gema sumir.
+pub const GEMA_SOME: f64 = 3.0;
 /// Cores da luz (o brilho quando a habilidade fica pronta).
 const LUZ: [u32; 4] = [0xff5a4e, 0xffd24a, 0x5fe08a, 0x5aa8ff];
 const ESCURO: u32 = 0x1a1622;
@@ -5996,6 +6019,11 @@ pub struct Hud {
     pub cor: u32,
     /// Estilhaços do lado que caiu (em pixels da HUD, relativos ao centro).
     pub lascas: Vec<Lasca>,
+    /// Quanto a gema aparece (0 = escondida, 1 = inteira). Ela só aparece
+    /// em combate: golpe, dano, cura, habilidade recarregando, monstro atrás.
+    pub visivel: f64,
+    /// Segundos desde o último sinal de combate.
+    pub calmo: f64,
     last_halves: i32,
     seed: u32,
 }
@@ -6012,6 +6040,8 @@ impl Default for Hud {
             ready_t: 9.0,
             cor: 0xe8893f,
             lascas: Vec::new(),
+            visivel: 0.0,
+            calmo: 99.0,
             last_halves: MAX_LIVES as i32 * 2,
             seed: 0x9e37_79b9,
         }
@@ -6071,8 +6101,9 @@ impl Hud {
 
     /// Anda o relógio: percebe dano e cura (estilhaços, clarão), a recarga
     /// (0 a 1) e a cor da pelagem.
-    pub fn tick(&mut self, dt: f64, recarga: f64, cor: u32) {
+    pub fn tick(&mut self, dt: f64, recarga: f64, cor: u32, combate: bool) {
         self.t += dt;
+        self.calmo += dt;
         self.hurt_t += dt;
         self.heal_t += dt;
         self.ready_t += dt;
@@ -6110,11 +6141,26 @@ impl Hud {
             l.y += l.vy * dt;
         }
         self.lascas.retain(|l| l.t < 0.9);
+        if combate || self.recarga < 1.0 || self.hurt_t < 0.3 || self.heal_t < 0.4 {
+            self.calmo = 0.0;
+        }
+        let alvo = if self.calmo < GEMA_SOME { 1.0 } else { 0.0 };
+        let passo = dt / 0.3;
+        self.visivel = if alvo > self.visivel {
+            (self.visivel + passo).min(1.0)
+        } else {
+            (self.visivel - passo).max(0.0)
+        };
     }
 
     /// A gema está se mexendo (precisa redesenhar todo quadro).
     pub fn animating(&self) -> bool {
+        if self.visivel <= 0.0 {
+            return !self.lascas.is_empty() || self.calmo < GEMA_SOME;
+        }
         !self.lascas.is_empty()
+            || self.visivel < 1.0
+            || self.calmo < GEMA_SOME + 0.5
             || self.hurt_t < 0.3
             || self.heal_t < 0.4
             || self.ready_t < 0.7
@@ -6128,6 +6174,7 @@ impl Hud {
         let mut k = self.halves() as u32;
         k = k * 97 + (self.recarga * 64.0) as u32;
         k = k.wrapping_mul(31).wrapping_add(self.cor);
+        k = k.wrapping_mul(17).wrapping_add((self.visivel * 16.0) as u32);
         if self.animating() {
             k = k.wrapping_mul(131).wrapping_add((self.t * 30.0) as u32);
         }
@@ -6193,6 +6240,10 @@ struct Pincel<'a> {
     out: &'a mut [u32],
     w: i32,
     h: i32,
+    /// Pixels do mapa por pixel da HUD.
+    s: f64,
+    /// Transparência de tudo (a gema aparecendo ou sumindo).
+    a: f64,
 }
 
 impl Pincel<'_> {
@@ -6200,13 +6251,16 @@ impl Pincel<'_> {
         if a <= 0.0 {
             return;
         }
-        let (x, y) = (x.floor() as i32 * HUD_PX, y.floor() as i32 * HUD_PX);
-        for dy in 0..HUD_PX {
-            for dx in 0..HUD_PX {
-                let (xx, yy) = (x + dx, y + dy);
+        let a = (a * self.a).min(1.0);
+        let (x, y) = (x.floor(), y.floor());
+        let (x0, y0) = ((x * self.s).floor() as i32, (y * self.s).floor() as i32);
+        let x1 = (((x + 1.0) * self.s).floor() as i32).max(x0 + 1);
+        let y1 = (((y + 1.0) * self.s).floor() as i32).max(y0 + 1);
+        for yy in y0..y1 {
+            for xx in x0..x1 {
                 if xx >= 0 && yy >= 0 && xx < self.w && yy < self.h {
                     let i = (yy * self.w + xx) as usize;
-                    self.out[i] = blend(self.out[i], c, a.min(1.0));
+                    self.out[i] = blend(self.out[i], c, a);
                 }
             }
         }
@@ -6376,15 +6430,26 @@ pub fn render_hud(hud: &Hud, w: i32, h: i32, out: &mut [u32]) {
     if out.len() < (w.max(0) * h.max(0)) as usize {
         return;
     }
-    let mut p = Pincel { out, w, h };
+    if hud.visivel <= 0.0 && hud.lascas.is_empty() {
+        return;
+    }
+    let s = (HUD_PX * w as f64 / HUD_BASE).max(1.0);
+    let mut p = Pincel {
+        out,
+        w,
+        h,
+        s,
+        a: 1.0,
+    };
     let r0 = GEMA_RAIO;
-    let hh = (h / HUD_PX) as f64;
+    let hh = h as f64 / s;
     let c0 = (r0 + 4.0, hh - 4.0 - r0);
     let t = hud.t;
     for l in &hud.lascas {
         p.px(c0.0 + l.x, c0.1 + l.y, l.cor, 1.0 - l.t / 0.9);
     }
-    if hud.lives == 0 {
+    p.a = hud.visivel;
+    if hud.lives == 0 || hud.visivel <= 0.0 {
         return;
     }
     let n = hud.lives as usize + 2;
