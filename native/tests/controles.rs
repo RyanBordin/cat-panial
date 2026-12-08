@@ -263,3 +263,44 @@ fn controle_desenhado_acende_cada_botao() {
     }
     assert_ne!(desenha(Layout::Xbox, 0), desenha(Layout::PlayStation, 0));
 }
+
+/// Na aba do controle só pisca o botão da casa escolhida: em Correr (RT e
+/// RB), a primeira casa acende o RT e a segunda o RB, nunca os dois.
+#[test]
+fn pisca_so_o_botao_da_casa() {
+    use prismo::controles::Acao;
+    let c = Controles::default();
+    let linha = prismo::controles::ACOES
+        .iter()
+        .position(|a| *a == Acao::Correr)
+        .unwrap();
+    let [b0, b1] = c.botoes[Acao::Correr.i()];
+    assert!(b0 != 0 && b1 != 0);
+    let mut t = TelaControles::default();
+    t.abre(true);
+    for _ in 0..linha {
+        t.step(&key(|i| i.down = true), &mut c.clone(), CW, CH);
+    }
+    let desenha = |t: &TelaControles| {
+        let mut px = vec![0u32; (CW * CH) as usize];
+        let mut cv = Canvas {
+            px: &mut px,
+            w: CW,
+            h: CH,
+        };
+        t.draw(&mut cv, &c);
+        px
+    };
+    // Só a área do desenho do controle (à esquerda das ações).
+    let area = |px: Vec<u32>| -> Vec<u32> {
+        (72..204)
+            .flat_map(|y| (20..224).map(move |x| (x, y)))
+            .map(|(x, y)| px[(y * CW + x) as usize])
+            .collect()
+    };
+    let primeira = area(desenha(&t));
+    t.step(&key(|i| i.right = true), &mut c.clone(), CW, CH);
+    assert_eq!(t.coluna, 1);
+    let segunda = area(desenha(&t));
+    assert_ne!(primeira, segunda);
+}

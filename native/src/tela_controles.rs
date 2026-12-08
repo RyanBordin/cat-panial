@@ -350,7 +350,11 @@ impl TelaControles {
             }
         }
         if self.aba == Aba::Controle {
-            let destaque = self.acao().map(|a| c.botoes[a.i()]).unwrap_or([0, 0]);
+            // Só o botão da casa escolhida pisca (não os dois da ação).
+            let destaque = self
+                .acao()
+                .map(|a| [c.botoes[a.i()][self.coluna.min(1)], 0])
+                .unwrap_or([0, 0]);
             let pisca = self.t / 15 % 2 == 0;
             desenha_controle(cv, l.x + 8, l.ry + 8, 2, destaque, pisca);
             let notas = ["O analógico esquerdo anda", "e o direito mira."];
