@@ -251,8 +251,37 @@ pub const BOTOES: &[(u16, &str)] = &[
     (pad::DPAD_RIGHT, "Direita"),
 ];
 
+/// Os mesmos botões com os nomes do controle de PlayStation.
+pub const BOTOES_PS: &[(u16, &str)] = &[
+    (pad::BTN_A, "Xis"),
+    (pad::BTN_B, "Bola"),
+    (pad::BTN_X, "Quadrado"),
+    (pad::BTN_Y, "Triângulo"),
+    (pad::BTN_LB, "L1"),
+    (pad::BTN_RB, "R1"),
+    (LT, "L2"),
+    (RT, "R2"),
+    (L3, "L3"),
+    (R3, "R3"),
+    (pad::START, "Options"),
+    (BACK, "Share"),
+    (pad::DPAD_UP, "Cima"),
+    (pad::DPAD_DOWN, "Baixo"),
+    (pad::DPAD_LEFT, "Esquerda"),
+    (pad::DPAD_RIGHT, "Direita"),
+];
+
+/// O nome do botão no controle ligado (Xbox ou PlayStation).
 pub fn nome_botao(b: u16) -> &'static str {
-    BOTOES.iter().find(|t| t.0 == b).map_or("", |t| t.1)
+    nome_botao_em(b, pad::layout())
+}
+
+pub fn nome_botao_em(b: u16, l: pad::Layout) -> &'static str {
+    let t = match l {
+        pad::Layout::Xbox => BOTOES,
+        pad::Layout::PlayStation => BOTOES_PS,
+    };
+    t.iter().find(|t| t.0 == b).map_or("", |t| t.1)
 }
 
 /// O direcional desenhado com a seta.

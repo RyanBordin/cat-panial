@@ -15,6 +15,34 @@ pub const BTN_RB: u16 = 0x0200;
 pub const BTN_LB: u16 = 0x0100;
 const DEADZONE: f64 = 7849.0;
 
+/// O desenho do controle ligado: Xbox (o padrão, e o de quase todo
+/// controle de PC) ou PlayStation. Quem lê o controle no sistema avisa.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Layout {
+    Xbox,
+    PlayStation,
+}
+
+static PLAYSTATION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Fabricante dos controles de PlayStation (USB e Bluetooth).
+pub const VENDOR_SONY: u16 = 0x054c;
+
+pub fn layout() -> Layout {
+    if PLAYSTATION.load(std::sync::atomic::Ordering::Relaxed) {
+        Layout::PlayStation
+    } else {
+        Layout::Xbox
+    }
+}
+
+pub fn set_layout(l: Layout) {
+    PLAYSTATION.store(
+        l == Layout::PlayStation,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
 /// Estado cru do controle (botões no formato do XInput, analógicos de
 /// -32768 a 32767 com cima positivo, gatilhos de 0 a 255).
 #[repr(C)]

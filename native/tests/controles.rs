@@ -43,7 +43,10 @@ fn trocar_tecla_usada_troca_com_a_outra_acao() {
     assert_eq!(c.teclas[Acao::Habilidade.i()][0], 0x20);
     // O Esc é fixo.
     assert_eq!(c.liga_tecla(Acao::Menu, 0, 0x51), Troca::Nao);
-    assert_eq!(c.liga_tecla(Acao::ArmaPrimaria, 0, controles::ESC), Troca::Nao);
+    assert_eq!(
+        c.liga_tecla(Acao::ArmaPrimaria, 0, controles::ESC),
+        Troca::Nao
+    );
     // Botão do controle: Arma primária no A, Rolar fica com o X.
     assert_eq!(
         c.liga_botao(Acao::ArmaPrimaria, 0, pad::BTN_A),
@@ -180,13 +183,23 @@ fn previa() {
         return;
     };
     let c = Controles::default();
-    let cenas: [(&str, bool, usize, bool); 4] = [
-        ("teclado", false, 6, false),
-        ("teclado-esperando", false, 8, true),
-        ("controle", true, 8, false),
-        ("controle-habilidade", true, 10, false),
+    use prismo::pad::Layout;
+    let cenas: [(&str, bool, usize, bool, Layout); 6] = [
+        ("teclado", false, 6, false, Layout::Xbox),
+        ("teclado-esperando", false, 8, true, Layout::Xbox),
+        ("controle", true, 8, false, Layout::Xbox),
+        ("controle-habilidade", true, 10, false, Layout::Xbox),
+        ("controle-ps", true, 8, false, Layout::PlayStation),
+        (
+            "controle-ps-habilidade",
+            true,
+            10,
+            false,
+            Layout::PlayStation,
+        ),
     ];
-    for (nome, pad, linha, esperando) in cenas {
+    for (nome, pad, linha, esperando, layout) in cenas {
+        prismo::pad::set_layout(layout);
         let mut t = TelaControles::default();
         t.abre(pad);
         for _ in 1..linha {
@@ -209,4 +222,44 @@ fn previa() {
         }
         std::fs::write(format!("{dir}/{nome}.ppm"), out).unwrap();
     }
+    prismo::pad::set_layout(Layout::Xbox);
+}
+
+#[test]
+fn nomes_do_controle_de_playstation() {
+    use prismo::controles::{nome_botao_em, BOTOES, BOTOES_PS};
+    use prismo::pad::{Layout, BTN_A, BTN_Y, START};
+    assert_eq!(nome_botao_em(BTN_A, Layout::Xbox), "A");
+    assert_eq!(nome_botao_em(BTN_A, Layout::PlayStation), "Xis");
+    assert_eq!(nome_botao_em(BTN_Y, Layout::PlayStation), "Triângulo");
+    assert_eq!(nome_botao_em(START, Layout::PlayStation), "Options");
+    // Todo botão tem nome nos dois.
+    assert_eq!(BOTOES.len(), BOTOES_PS.len());
+    for (b, _) in BOTOES {
+        assert!(!nome_botao_em(*b, Layout::PlayStation).is_empty());
+    }
+}
+
+/// Os dois desenhos: cada botão do controle existe no desenho e acende.
+#[test]
+fn controle_desenhado_acende_cada_botao() {
+    use prismo::controles::BOTOES;
+    use prismo::pad::Layout;
+    use prismo::tela_controles::{desenha_controle_em, CONTROLE_H, CONTROLE_W};
+    let (w, h) = (CONTROLE_W, CONTROLE_H);
+    let desenha = |l: Layout, b: u16| {
+        let mut px = vec![0u32; (w * h) as usize];
+        let mut cv = Canvas { px: &mut px, w, h };
+        desenha_controle_em(&mut cv, 0, 0, 1, l, [b, 0], true);
+        px
+    };
+    for l in [Layout::Xbox, Layout::PlayStation] {
+        let apagado = desenha(l, 0);
+        for (b, nome) in BOTOES {
+            let aceso = desenha(l, *b);
+            let mudou = apagado.iter().zip(&aceso).filter(|(a, b)| a != b).count();
+            assert!(mudou >= 3, "{l:?}: {nome} não acende ({mudou})");
+        }
+    }
+    assert_ne!(desenha(Layout::Xbox, 0), desenha(Layout::PlayStation, 0));
 }

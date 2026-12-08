@@ -68,14 +68,26 @@ impl Pad {
             };
             let fd = f.as_raw_fd();
             let mut keys = [0u8; KEY_MAX / 8 + 1];
-            let r = unsafe { libc::ioctl(fd, ioc_read(0x20 + EV_KEY as u32, keys.len()) as libc::Ioctl, keys.as_mut_ptr()) };
+            let r = unsafe {
+                libc::ioctl(
+                    fd,
+                    ioc_read(0x20 + EV_KEY as u32, keys.len()) as libc::Ioctl,
+                    keys.as_mut_ptr(),
+                )
+            };
             if r < 0 || !has_bit(&keys, BTN_SOUTH as usize) {
                 continue;
             }
             // Faixa de cada eixo (os controles não concordam entre si).
             for (i, ax) in self.axes.iter_mut().enumerate() {
                 let mut info = [0i32; 6];
-                let r = unsafe { libc::ioctl(fd, ioc_read(0x40 + i as u32, 24) as libc::Ioctl, info.as_mut_ptr()) };
+                let r = unsafe {
+                    libc::ioctl(
+                        fd,
+                        ioc_read(0x40 + i as u32, 24) as libc::Ioctl,
+                        info.as_mut_ptr(),
+                    )
+                };
                 if r >= 0 {
                     *ax = Axis {
                         min: info[1],
@@ -83,6 +95,14 @@ impl Pad {
                     };
                 }
             }
+            // Quem fez o controle (EVIOCGID: barramento, fabricante, ...).
+            let mut id = [0u16; 4];
+            let r = unsafe { libc::ioctl(fd, ioc_read(0x02, 8) as libc::Ioctl, id.as_mut_ptr()) };
+            set_layout(if r >= 0 && id[1] == VENDOR_SONY {
+                Layout::PlayStation
+            } else {
+                Layout::Xbox
+            });
             self.raw = RawPad::default();
             self.hat = (0, 0);
             self.dev = Some(f);

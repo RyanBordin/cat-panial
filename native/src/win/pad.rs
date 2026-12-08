@@ -6,6 +6,52 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
 use crate::pad::RawPad as Gamepad;
+use crate::pad::{set_layout, Layout, VENDOR_SONY};
+use windows_sys::Win32::UI::Input::{
+    GetRawInputDeviceInfoW, GetRawInputDeviceList, RAWINPUTDEVICELIST, RIDI_DEVICEINFO,
+    RID_DEVICE_INFO, RIM_TYPEHID,
+};
+
+/// Tem um controle de PlayStation ligado? O XInput só fala de controles de
+/// Xbox (o de PlayStation chega a ele pelo Steam ou pelo DS4Windows), então
+/// quem diz o fabricante é a lista de aparelhos do Raw Input.
+fn tem_controle_sony() -> bool {
+    let tam = std::mem::size_of::<RAWINPUTDEVICELIST>() as u32;
+    let mut n = 0u32;
+    unsafe {
+        if GetRawInputDeviceList(std::ptr::null_mut(), &mut n, tam) != 0 || n == 0 {
+            return false;
+        }
+        let mut lista: Vec<RAWINPUTDEVICELIST> = Vec::with_capacity(n as usize);
+        let got = GetRawInputDeviceList(lista.as_mut_ptr(), &mut n, tam);
+        if got == u32::MAX {
+            return false;
+        }
+        lista.set_len(got as usize);
+        lista.iter().any(|d| {
+            if d.dwType != RIM_TYPEHID {
+                return false;
+            }
+            let mut info: RID_DEVICE_INFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<RID_DEVICE_INFO>() as u32;
+            let mut sz = info.cbSize;
+            let r = GetRawInputDeviceInfoW(
+                d.hDevice,
+                RIDI_DEVICEINFO,
+                &mut info as *mut _ as *mut core::ffi::c_void,
+                &mut sz,
+            );
+            if r == u32::MAX || r == 0 {
+                return false;
+            }
+            let hid = info.Anonymous.hid;
+            // Página 1 (Generic Desktop), uso 4 ou 5: joystick ou gamepad.
+            hid.dwVendorId == VENDOR_SONY as u32
+                && hid.usUsagePage == 1
+                && (hid.usUsage == 4 || hid.usUsage == 5)
+        })
+    }
+}
 
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
@@ -65,7 +111,13 @@ impl Pad {
                     return None;
                 }
                 self.next_scan = now + Duration::from_secs(2);
-                (0..4).find(|&i| unsafe { get(i, &mut st) } == 0)?
+                let s = (0..4).find(|&i| unsafe { get(i, &mut st) } == 0)?;
+                set_layout(if tem_controle_sony() {
+                    Layout::PlayStation
+                } else {
+                    Layout::Xbox
+                });
+                s
             }
         };
         if unsafe { get(slot, &mut st) } != 0 {
