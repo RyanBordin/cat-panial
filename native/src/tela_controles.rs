@@ -96,7 +96,7 @@ fn lugar(cw: i32, ch: i32) -> Lugar {
 fn casas(l: &Lugar, aba: Aba, i: usize) -> [(i32, i32, i32, i32); 2] {
     let y = l.ry + i as i32 * RH;
     match aba {
-        Aba::Teclado => [(l.x + 190, y, 116, RH - 2), (l.x + 316, y, 116, RH - 2)],
+        Aba::Teclado => [(l.x + 314, y, 64, RH - 2), (l.x + 382, y, 64, RH - 2)],
         Aba::Controle => [(l.x + 316, y, 56, RH - 2), (l.x + 378, y, 56, RH - 2)],
     }
 }
@@ -327,10 +327,7 @@ impl TelaControles {
             cv.text(r.0 + (r.2 - text_w(nome, 1)) / 2, r.1 + 4, nome, ink, 1);
         }
         // As ações.
-        let lx = match self.aba {
-            Aba::Teclado => l.x + 16,
-            Aba::Controle => l.x + 224,
-        };
+        let lx = l.x + 224;
         for (i, a) in ACOES.iter().enumerate() {
             let y = l.ry + i as i32 * RH;
             let linha = self.linha == i + 1;
@@ -349,14 +346,26 @@ impl TelaControles {
                 self.casa(cv, *r, v, sel, fixo);
             }
         }
-        if self.aba == Aba::Controle {
-            let destaque = self.acao().map(|a| c.botoes[a.i()]).unwrap_or([0, 0]);
+        if self.aba == Aba::Teclado {
+            let destaque = self
+                .acao()
+                .map(|a| c.teclas[a.i()][self.coluna.min(1)])
+                .unwrap_or(0);
             let pisca = self.t / 15 % 2 == 0;
-            desenha_controle(cv, l.x + 20, l.ry + 16, 3, destaque, pisca);
+            desenha_teclado(cv, l.x + 8, l.ry + 8, 2, destaque, pisca);
+        }
+        if self.aba == Aba::Controle {
+            // Só o botão da casa escolhida pisca (não os dois da ação).
+            let destaque = self
+                .acao()
+                .map(|a| [c.botoes[a.i()][self.coluna.min(1)], 0])
+                .unwrap_or([0, 0]);
+            let pisca = self.t / 15 % 2 == 0;
+            desenha_controle(cv, l.x + 8, l.ry + 8, 2, destaque, pisca);
             let notas = ["O analógico esquerdo anda", "e o direito mira."];
             for (k, n) in notas.iter().enumerate() {
-                let tx = l.x + 20 + (180 - text_w(n, 1)) / 2;
-                cv.text(tx, l.ry + 140 + k as i32 * 13, n, DIM, 1);
+                let tx = l.x + 8 + (CONTROLE_W * 2 - text_w(n, 1)) / 2;
+                cv.text(tx, l.ry + 8 + CONTROLE_H * 2 + 6 + k as i32 * 13, n, DIM, 1);
             }
         }
         // Padrão e Voltar.
@@ -423,7 +432,13 @@ impl TelaControles {
             ),
         };
         // A teclinha: uma tampa clara com a borda de baixo mais escura.
-        let (kw, kx) = match (seta, cor) {
+        let simbolo = match self.aba {
+            Aba::Controle if crate::pad::layout() == crate::pad::Layout::PlayStation => {
+                simbolo_ps(v)
+            }
+            _ => None,
+        };
+        let (kw, kx) = match (seta.or(simbolo.map(|_| (0, 0))), cor) {
             (Some(_), _) => (19, r.0 + (r.2 - 19) / 2),
             _ => {
                 let w = text_w(nome, 1) + 10;
@@ -437,9 +452,12 @@ impl TelaControles {
         };
         cv.fill(kx, r.1 + 1, kw, r.3 - 2, base, 1.0);
         cv.fill(kx, r.1 + 1, kw, r.3 - 4, tampa, 1.0);
-        match seta {
-            Some(d) => desenha_seta(cv, kx + kw / 2, r.1 + 1 + (r.3 - 4) / 2, d, tinta),
-            None => {
+        match (seta, simbolo) {
+            (Some(d), _) => desenha_seta(cv, kx + kw / 2, r.1 + 1 + (r.3 - 4) / 2, d, tinta),
+            (None, Some((g, c))) => {
+                desenha_simbolo(cv, kx + (kw - 6) / 2, r.1 + 1 + (r.3 - 4 - 6) / 2, 2, g, c)
+            }
+            (None, None) => {
                 cv.text(kx + 5, r.1 + 1, nome, tinta, 1);
             }
         }
@@ -465,9 +483,17 @@ fn desenha_seta(cv: &mut Canvas, x: i32, y: i32, d: (i32, i32), cor: u32) {
     }
 }
 
-/// A cor de cada botão no desenho (as do controle comum).
+/// A cor de cada botão na teclinha: as do Xbox (A verde, B vermelho...).
+/// No de PlayStation os quatro são escuros, com o símbolo colorido.
 fn cor_do_botao(b: u16) -> Option<u32> {
     use crate::pad::*;
+    if layout() == Layout::PlayStation {
+        return Some(if simbolo_ps(b).is_some() {
+            0x544a72
+        } else {
+            0xb3a6b8
+        });
+    }
     Some(match b {
         BTN_A => 0x6cc46c,
         BTN_B => 0xe0605a,
@@ -477,158 +503,149 @@ fn cor_do_botao(b: u16) -> Option<u32> {
     })
 }
 
+/// O símbolo (3 x 3) e a cor de um botão do controle de PlayStation.
+pub fn simbolo_ps(b: u16) -> Option<([&'static str; 3], u32)> {
+    use crate::pad::*;
+    Some(match b {
+        BTN_A => (["#.#", ".#.", "#.#"], 0x82b4fa),
+        BTN_B => ([".#.", "#.#", ".#."], 0xf66c6c),
+        BTN_X => (["###", "#.#", "###"], 0xf096d2),
+        BTN_Y => ([".#.", "#.#", "###"], 0x78d296),
+        _ => return None,
+    })
+}
+
+fn desenha_simbolo(cv: &mut Canvas, x: i32, y: i32, k: i32, g: [&str; 3], cor: u32) {
+    for (j, linha) in g.iter().enumerate() {
+        for (i, ch) in linha.bytes().enumerate() {
+            if ch == b'#' {
+                cv.fill(x + i as i32 * k, y + j as i32 * k, k, k, cor, 1.0);
+            }
+        }
+    }
+}
+
 // --- O controle desenhado ------------------------------------------------------
 
-const CORPO: u32 = 0x8a7a9c;
-const CORPO_LUZ: u32 = 0xa797b8;
-const CORPO_SOMBRA: u32 = 0x5e4f70;
-const PECA: u32 = 0x2b2135;
-const PECA_LUZ: u32 = 0x4a3d5c;
-
-/// O controle tem 60 x 38 pixels (ampliados `k` vezes). É desenho nosso:
-/// um controle qualquer, dois analógicos, direcional e quatro botões.
-fn no_corpo(x: i32, y: i32) -> bool {
-    let circ = |cx: i32, cy: i32, r: i32| (x - cx).pow(2) + (y - cy).pow(2) <= r * r;
-    let meio = x >= 8 && x <= 51 && y >= 8 && y <= 26;
-    meio || circ(10, 14, 7)
-        || circ(49, 14, 7)
-        || circ(12, 27, 8)
-        || circ(47, 27, 8)
-        || (x >= 5 && x <= 54 && y >= 10 && y <= 20)
-}
-
-/// Onde fica cada botão no desenho: (bit, centro x, centro y, forma).
-#[derive(Clone, Copy)]
-enum Forma {
-    Bola(i32),
-    Gatilho,
-    Ombro,
-    Seta,
-    Pilula,
-}
-
-const LUGARES: &[(u16, i32, i32, Forma)] = {
+/// O botão de cada letra de `controle_arte::PECAS`.
+const BOTAO_DA_PECA: [u16; 16] = {
     use crate::controles::{BACK, L3, LT, R3, RT};
     use crate::pad::*;
-    &[
-        (LT, 11, 1, Forma::Gatilho),
-        (RT, 48, 1, Forma::Gatilho),
-        (BTN_LB, 11, 5, Forma::Ombro),
-        (BTN_RB, 48, 5, Forma::Ombro),
-        (L3, 14, 14, Forma::Bola(4)),
-        (R3, 38, 24, Forma::Bola(4)),
-        (DPAD_UP, 22, 21, Forma::Seta),
-        (DPAD_DOWN, 22, 27, Forma::Seta),
-        (DPAD_LEFT, 19, 24, Forma::Seta),
-        (DPAD_RIGHT, 25, 24, Forma::Seta),
-        (BACK, 25, 13, Forma::Pilula),
-        (START, 34, 13, Forma::Pilula),
-        (BTN_Y, 46, 9, Forma::Bola(2)),
-        (BTN_X, 42, 13, Forma::Bola(2)),
-        (BTN_B, 50, 13, Forma::Bola(2)),
-        (BTN_A, 46, 17, Forma::Bola(2)),
+    [
+        BTN_A, BTN_B, BTN_X, BTN_Y, BTN_LB, BTN_RB, LT, RT, L3, R3, START, BACK, DPAD_UP,
+        DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT,
     ]
 };
 
-/// Desenha o controle em (x, y), com os botões `acesos` piscando.
-pub fn desenha_controle(cv: &mut Canvas, x: i32, y: i32, k: i32, acesos: [u16; 2], pisca: bool) {
-    let mut p = |px: i32, py: i32, c: u32| cv.fill(x + px * k, y + py * k, k, k, c, 1.0);
-    let aceso = |b: u16| pisca && b != 0 && acesos.contains(&b);
-    // Gatilhos e ombros atrás do corpo.
-    for &(b, cx, cy, f) in LUGARES {
-        let cor = if aceso(b) { HOT } else { PECA_LUZ };
-        match f {
-            Forma::Gatilho => {
-                for dy in 0..4 {
-                    for dx in -3i32..=3 {
-                        if dy > 0 || dx.abs() < 3 {
-                            p(cx + dx, cy + dy, cor);
-                        }
-                    }
-                }
-            }
-            Forma::Ombro => {
-                for dx in -6..=6 {
-                    p(cx + dx, cy, if aceso(b) { HOT } else { PECA });
-                    p(cx + dx, cy + 1, if aceso(b) { HOT } else { PECA });
-                    p(cx + dx, cy + 2, if aceso(b) { HOT } else { PECA });
-                }
-            }
-            _ => {}
-        }
+/// O contorno preto do desenho (não acende).
+const CONTORNO: u32 = 0x100c14;
+
+/// A cor de um pixel aceso: o laranja da interface, mais claro onde o
+/// desenho era claro (o botão continua com volume).
+fn aceso_cor(c: u32) -> u32 {
+    let ch = |s: u32| (c >> s & 0xff) as f64;
+    let lum = (ch(16) * 3.0 + ch(8) * 6.0 + ch(0)) / 2550.0;
+    let t = (0.35 + lum * 1.4).min(1.0);
+    let hot = |s: u32| (HOT >> s & 0xff) as f64;
+    let claro = [255.0, 240.0, 200.0];
+    let mut out = 0;
+    for (i, s) in [16u32, 8, 0].into_iter().enumerate() {
+        let lo = hot(s) * 0.55;
+        let hi = hot(s) + (claro[i] - hot(s)) * 0.6;
+        out |= ((lo + (hi - lo) * t).round().clamp(0.0, 255.0) as u32) << s;
     }
-    // O corpo: luz em cima, sombra embaixo.
-    for py in 0..38 {
-        for px in 0..60 {
-            if !no_corpo(px, py) {
+    out
+}
+
+/// Tamanho do desenho do controle, em pixels do desenho.
+pub const CONTROLE_W: i32 = crate::controle_arte::W;
+pub const CONTROLE_H: i32 = crate::controle_arte::H;
+
+/// Desenha o controle ligado (Xbox ou PlayStation) em (x, y), ampliado `k`
+/// vezes, com os botões `acesos` piscando.
+pub fn desenha_controle(cv: &mut Canvas, x: i32, y: i32, k: i32, acesos: [u16; 2], pisca: bool) {
+    desenha_controle_em(cv, x, y, k, crate::pad::layout(), acesos, pisca);
+}
+
+pub fn desenha_controle_em(
+    cv: &mut Canvas,
+    x: i32,
+    y: i32,
+    k: i32,
+    layout: crate::pad::Layout,
+    acesos: [u16; 2],
+    pisca: bool,
+) {
+    use crate::controle_arte as arte;
+    let a = match layout {
+        crate::pad::Layout::Xbox => &arte::XBOX,
+        crate::pad::Layout::PlayStation => &arte::PLAYSTATION,
+    };
+    let chars = arte::CHARS.as_bytes();
+    let pecas = arte::PECAS.as_bytes();
+    for (py, (linha, plinha)) in a.px.iter().zip(a.pecas.iter()).enumerate() {
+        for (px, (c, p)) in linha.bytes().zip(plinha.bytes()).enumerate() {
+            if c == b' ' {
                 continue;
             }
-            let c = if !no_corpo(px, py - 1) {
-                CORPO_LUZ
-            } else if !no_corpo(px, py + 1) || !no_corpo(px, py + 2) {
-                CORPO_SOMBRA
-            } else {
-                CORPO
+            let Some(i) = chars.iter().position(|&q| q == c) else {
+                continue;
             };
-            p(px, py, c);
-        }
-    }
-    // A cruz do direcional (o fundo dela).
-    for d in -4..=4 {
-        for e in -1..=1 {
-            p(22 + d, 24 + e, PECA);
-            p(22 + e, 24 + d, PECA);
-        }
-    }
-    for &(b, cx, cy, f) in LUGARES {
-        let on = aceso(b);
-        match f {
-            Forma::Bola(r) => {
-                let base = cor_do_botao(b).unwrap_or(PECA);
-                let analogico = r > 2;
-                for dy in -r..=r {
-                    for dx in -r..=r {
-                        if dx * dx + dy * dy > r * r + r / 2 {
-                            continue;
-                        }
-                        let c = if on {
-                            HOT
-                        } else if analogico {
-                            if dx * dx + dy * dy <= (r - 2) * (r - 2) {
-                                PECA_LUZ
-                            } else {
-                                PECA
-                            }
-                        } else if dy == -r || (dy < 0 && dx * dx + dy * dy >= r * r - 1) {
-                            0xffffff & mistura(base, 0xffffff)
-                        } else {
-                            base
-                        };
-                        p(cx + dx, cy + dy, c);
+            let mut cor = a.cores[i];
+            let peca = pecas.iter().position(|&q| q == p.to_ascii_lowercase());
+            if let Some(n) = peca {
+                let b = BOTAO_DA_PECA[n];
+                if pisca && acesos.contains(&b) {
+                    if p.is_ascii_uppercase() {
+                        cor = DARK;
+                    } else if cor != CONTORNO {
+                        cor = aceso_cor(cor);
                     }
                 }
             }
-            Forma::Seta => {
-                if on {
-                    for e in -1..=1 {
-                        for f in -1..=1 {
-                            p(cx + e, cy + f, HOT);
-                        }
-                    }
-                }
-            }
-            Forma::Pilula => {
-                let c = if on { HOT } else { PECA };
-                for dx in -1..=1 {
-                    p(cx + dx, cy, c);
-                }
-            }
-            _ => {}
+            cv.fill(x + px as i32 * k, y + py as i32 * k, k, k, cor, 1.0);
         }
     }
 }
 
-fn mistura(a: u32, b: u32) -> u32 {
-    let ch = |s: u32| (((a >> s & 0xff) + (b >> s & 0xff)) / 2) << s;
-    ch(16) | ch(8) | ch(0)
+/// Desenha o teclado e o mouse em (x, y), ampliados `k` vezes, com a tecla
+/// `acesa` piscando (as duas, se ela aparece duas vezes, como o Shift).
+pub fn desenha_teclado(cv: &mut Canvas, x: i32, y: i32, k: i32, acesa: u16, pisca: bool) {
+    use crate::controle_arte as arte;
+    let a = &arte::TECLADO;
+    let chars = arte::CHARS.as_bytes();
+    let idx = |c: u8| chars.iter().position(|&q| q == c);
+    for (py, (linha, tlinha)) in a.px.iter().zip(a.teclas.iter()).enumerate() {
+        for (px, (c, t)) in linha.bytes().zip(tlinha.bytes()).enumerate() {
+            let Some(i) = idx(c) else {
+                continue;
+            };
+            let mut cor = a.cores[i];
+            if pisca && acesa != 0 && t != b'.' {
+                if let Some(j) = idx(t) {
+                    if a.vks[j] == acesa {
+                        cor = aceso_teclado(cor);
+                    }
+                }
+            }
+            cv.fill(x + px as i32 * k, y + py as i32 * k, k, k, cor, 1.0);
+        }
+    }
+}
+
+/// O laranja das teclas acesas (mais forte que no controle: as teclas são
+/// claras).
+fn aceso_teclado(c: u32) -> u32 {
+    let ch = |s: u32| (c >> s & 0xff) as f64;
+    let lum = (ch(16) * 3.0 + ch(8) * 6.0 + ch(0)) / 2550.0;
+    let t = (0.15 + lum * 0.75).min(1.0);
+    let hot = |s: u32| (HOT >> s & 0xff) as f64;
+    let claro = [255.0, 240.0, 200.0];
+    let mut out = 0;
+    for (i, s) in [16u32, 8, 0].into_iter().enumerate() {
+        let lo = hot(s) * 0.55;
+        let hi = hot(s) + (claro[i] - hot(s)) * 0.6;
+        out |= ((lo + (hi - lo) * t).round().clamp(0.0, 255.0) as u32) << s;
+    }
+    out
 }
