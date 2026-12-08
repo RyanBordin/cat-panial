@@ -149,6 +149,9 @@ def todas():
     # --- Rivera (rivera.py) ------------------------------------------------
     import rivera
     out += rivera.todas()
+    # --- deserto (deserto.py): sempre no fim, para não mexer nas de cima ----
+    import deserto
+    out += deserto.todas()
     return out
 
 

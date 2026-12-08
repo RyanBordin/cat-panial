@@ -192,6 +192,8 @@ class Map:
         self.W, self.H = cols * T, rows * T
         self.ground = Image.new('RGBA', (self.W, self.H), (0, 0, 0, 255))
         self.solid = np.zeros((rows, cols), bool)
+        # Água onde o gato entra nadando (blocos com a propriedade `agua`).
+        self.agua = np.zeros((rows, cols), bool)
         self.objs = []      # (nome, peça, x, y_base, tipo, pe)
         self.points = []    # (nome, x, y)
         self.doors = []     # (destino, chegada, x, y, w, h)
@@ -236,7 +238,9 @@ class Map:
                     uniq.append(b)
                 grid[r, c] = index[k]
         cols = 32
-        n = len(uniq) + 1
+        # Água de nadar: mais um bloco especial depois do de bloqueio.
+        wat = len(uniq) + 1 if self.agua.any() else None
+        n = len(uniq) + (2 if wat is not None else 1)
         rows = -(-n // cols)
         ts = np.zeros((rows * T, cols * T, 4), np.uint8)
         for i, b in enumerate(uniq):
@@ -245,12 +249,16 @@ class Map:
         # desenha, o Tiled mostra).
         blk = len(uniq)
         ts[(blk // cols) * T:(blk // cols + 1) * T, (blk % cols) * T:(blk % cols + 1) * T] = (255, 0, 0, 90)
+        if wat is not None:
+            ts[(wat // cols) * T:(wat // cols + 1) * T, (wat % cols) * T:(wat % cols + 1) * T] = (0, 90, 255, 90)
         Image.fromarray(ts).save(os.path.join(OUT, f'{self.name}-chao.png'))
         tsx = ['<?xml version="1.0" encoding="UTF-8"?>',
                f'<tileset version="1.10" tiledversion="1.11.0" name="{self.name}-chao" tilewidth="{T}" tileheight="{T}" tilecount="{rows * cols}" columns="{cols}">',
                f' <image source="{self.name}-chao.png" width="{cols * T}" height="{rows * T}"/>',
-               f' <tile id="{blk}">\n  <properties>\n   <property name="solido" type="bool" value="true"/>\n  </properties>\n </tile>',
-               '</tileset>']
+               f' <tile id="{blk}">\n  <properties>\n   <property name="solido" type="bool" value="true"/>\n  </properties>\n </tile>']
+        if wat is not None:
+            tsx.append(f' <tile id="{wat}">\n  <properties>\n   <property name="agua" type="bool" value="true"/>\n  </properties>\n </tile>')
+        tsx.append('</tileset>')
         open(os.path.join(OUT, f'{self.name}-chao.tsx'), 'w').write('\n'.join(tsx) + '\n')
 
         def csv(g):
@@ -274,6 +282,8 @@ class Map:
               f' <tileset firstgid="{self.obj_first}" source="{self.objs_file}"/>']
         s.append(f' <layer id="1" name="chao" width="{self.cols}" height="{self.rows}">\n  <data encoding="csv">\n{csv(grid + 1)}\n</data>\n </layer>')
         col = np.where(self.solid, blk + 1, 0)
+        if wat is not None:
+            col = np.where(self.agua & ~self.solid, wat + 1, col)
         s.append(f' <layer id="2" name="bloqueio" width="{self.cols}" height="{self.rows}" opacity="0.6">\n  <data encoding="csv">\n{csv(col)}\n</data>\n </layer>')
         for lid, (gname, kinds) in enumerate([('no_chao', ('tapete', 'parede')), ('coisas', ('chao', 'livre'))], start=3):
             out = [f' <objectgroup id="{lid}" name="{gname}">']
@@ -821,6 +831,7 @@ def floresta():
             m.block(x - 60, y - 12, x + 60, y + 12)
             m.thing_c('placa', x + 70, y - 22, pe=6)
             m.doors.append((dest, 'de_floresta', x - 60, y - 52, 120, 30))
+            m.points.append((f'de_{dest}', x, y - 96))
         else:
             m.thing_c('tronco', x, y + 6, pe=14)
             m.thing_c('pedra_musgo', x, y - 26, pe=12)
@@ -829,6 +840,7 @@ def floresta():
             m.thing_c('placa', x + (44 if x < W // 2 else -44), y - 36, pe=6)
             dx = 36 if x < W // 2 else -66
             m.doors.append((dest, 'de_floresta', x + dx, y - 60, 30, 120))
+            m.points.append((f'de_{dest}', x + (110 if x < W // 2 else -120), y))
     barrier(routes[2], 'praia', False)
     barrier(routes[3], 'pantano', True)
     barrier(routes[4], 'deserto', False)

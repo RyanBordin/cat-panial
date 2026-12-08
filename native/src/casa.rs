@@ -1393,7 +1393,7 @@ const GUARD_SPEED: f64 = 28.0;
 pub const SWIM_SPEED: f64 = 44.0;
 pub const SWIM_FAST: f64 = 62.0;
 /// Quanto do gato fica debaixo d'água (pixels do mapa acima dos pés).
-const SWIM_SINK: i32 = 7;
+const SWIM_SINK: i32 = 5;
 /// Arco: velocidade da flecha e pausa entre tiros.
 pub const ARROW_SPEED: f64 = 240.0;
 const SHOT_COOL: f64 = 0.35;

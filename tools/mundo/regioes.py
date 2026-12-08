@@ -1,0 +1,483 @@
+# Gera as regiões grandes que saem da bifurcação da floresta (mapas do Tiled):
+#   deserto.tmx   dunas, platôs de arenito com escadas, um oásis com água
+#                 de nadar, acampamento, ruínas de uma vila antiga e o vale
+#                 dos ossos
+#   (pantano.tmx e praia.tmx vêm depois)
+#
+# Essas regiões não têm subterrâneo: são grandes, com muita área. Usa o
+# terreno e as peças do gen.py (as de cenário são nossas, de tools/cenario:
+# sem contorno preto, as plantas mexem). As peças vão na folha
+# regioes-objetos.tsx (a floresta continua com a dela).
+#
+# Uso: python regioes.py [pasta de saída]   (padrão: pixelartpack/mapas)
+import math, os, random, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from PIL import Image, ImageDraw
+import numpy as np
+from scipy import ndimage
+
+import gen
+from gen import P, Map, T, OUT, sheet, piece_img, terrain_solid, occupied
+from terreno import Terrain, CLIFF, noise, smooth_mask, shade, note_highs
+
+# --- folha de objetos das regiões ------------------------------------------------
+RP = dict(P)
+NAMES = sorted(RP)
+FIRST = 300001
+
+
+def rog(n):
+    return FIRST + NAMES.index(n)
+
+
+def write_objs():
+    s = ['<?xml version="1.0" encoding="UTF-8"?>',
+         f'<tileset version="1.10" tiledversion="1.11.0" name="regioes-objetos" tilewidth="96" tileheight="128" tilecount="{len(NAMES)}" columns="0">',
+         ' <grid orientation="orthogonal" width="1" height="1"/>']
+    for i, n in enumerate(NAMES):
+        src, x, y, w, h = RP[n]
+        im = sheet(src)
+        rel = src[len('mapas/'):] if src.startswith('mapas/') else '../' + src
+        s.append(f' <tile id="{i}" x="{x}" y="{y}" width="{w}" height="{h}">\n  <properties>\n   <property name="nome" value="{n}"/>\n  </properties>\n  <image source="{rel}" width="{im.size[0]}" height="{im.size[1]}"/>\n </tile>')
+    s.append('</tileset>')
+    open(os.path.join(OUT, 'regioes-objetos.tsx'), 'w').write('\n'.join(s) + '\n')
+
+
+def new_map(name, cols, rows, camera=288):
+    m = Map(name, cols, rows, camera)
+    m.objs_file, m.obj_first, m.og, m.pieces = 'regioes-objetos.tsx', FIRST, rog, RP
+    return m
+
+
+# --- ajudas -----------------------------------------------------------------------
+DITH = None
+
+
+def dith(H, W):
+    global DITH
+    if DITH is None or DITH.shape != (H, W):
+        DITH = (np.indices((H, W)).sum(0) % 2) == 0
+    return DITH
+
+
+def mix(a, b, k):
+    return tuple(int(a[i] * (1 - k) + b[i] * k) for i in range(3))
+
+
+def water_tiles(m, t, frac=0.55):
+    """Blocos de 16 que são água de nadar (a maior parte do bloco é água)."""
+    rows, cols = m.rows, m.cols
+    wf = t.water[:rows * T, :cols * T].reshape(rows, T, cols, T).mean(axis=(1, 3))
+    return wf > frac
+
+
+def snap(mask, r=5):
+    """A água encaixada nos blocos de 16 (o jogo sabe da água por bloco):
+    bloco com mais da metade de água vira água inteiro, e a borda é
+    arredondada de novo para não ficar quadrada."""
+    H, W = mask.shape
+    rows, cols = H // T, W // T
+    frac = mask[:rows * T, :cols * T].reshape(rows, T, cols, T).mean(axis=(1, 3)) > 0.5
+    px = np.zeros((H, W), bool)
+    px[:rows * T, :cols * T] = np.kron(frac, np.ones((T, T), bool)).astype(bool)
+    return smooth_mask(px, r) | (ndimage.binary_erosion(px, iterations=r) & px)
+
+
+def lagoa(t, mask, deep_iter, cores, seed, lily=0.0, sparkle=90):
+    """Água parada dentro de `mask`: margem, raso, fundo, brilhos e (se
+    lily) folhas boiando. cores = (margem, raso, meio, fundo, brilho)."""
+    bank, shallow, mid, deep, light = cores
+    inner = ndimage.binary_erosion(mask, iterations=3)
+    meio = ndimage.binary_erosion(mask, iterations=max(4, deep_iter // 2))
+    fundo = ndimage.binary_erosion(mask, iterations=deep_iter)
+    t.img[mask, :3] = bank
+    t.img[inner, :3] = shallow
+    t.img[meio, :3] = mid
+    t.img[fundo, :3] = deep
+    # transição pontilhada entre raso e meio, e entre meio e fundo
+    d = dith(t.H, t.W)
+    e1 = meio & ~ndimage.binary_erosion(meio, iterations=2) & d
+    t.img[e1, :3] = shallow
+    e2 = fundo & ~ndimage.binary_erosion(fundo, iterations=2) & d
+    t.img[e2, :3] = mid
+    # a margem de cima fica na sombra (a água está mais baixa que o chão)
+    top = inner & ~np.roll(inner, 3, 0)
+    t.img[top, :3] = shade(shallow, 0.78)
+    t.water |= mask
+    rr = random.Random(seed)
+    ys, xs = np.nonzero(meio)
+    if len(xs):
+        for i in rr.sample(range(len(xs)), len(xs) // sparkle):
+            y, x = ys[i], xs[i]
+            for j in range(rr.randrange(2, 5)):
+                if x + j < t.W and meio[y, x + j]:
+                    t.img[y, x + j, :3] = light
+    if lily:
+        im = Image.fromarray(t.img)
+        dr = ImageDraw.Draw(im)
+        ys, xs = np.nonzero(ndimage.binary_erosion(mask, iterations=6))
+        for i in rr.sample(range(len(xs)), int(len(xs) / 900 * lily)):
+            x, y = int(xs[i]), int(ys[i])
+            dr.ellipse([x, y, x + 6, y + 3], fill=(84, 150, 92), outline=(44, 88, 60))
+            dr.line([x + 3, y + 1, x + 5, y + 1], fill=(44, 88, 60))
+            if rr.random() < 0.3:
+                dr.point([(x + 2, y + 1), (x + 3, y)], fill=(248, 190, 214))
+        t.img = np.array(im)
+
+
+def bake(t, items, block=True, erode=2):
+    """Desenha peças no chão (ordem de baixo para cima) e bloqueia o que
+    cobrem. items: (y_base, img, x0, y0)."""
+    items.sort(key=lambda i: i[0])
+    t.stamp_many([(im, x0, y0) for _, im, x0, y0 in items])
+    if not block:
+        return
+    for _, im, x0, y0 in items:
+        a = np.array(im)[:, :, 3] >= 128
+        a = ndimage.binary_erosion(a, iterations=erode)
+        ys, xs = np.nonzero(a)
+        ys = ys + y0
+        xs = xs + x0
+        ok = (ys >= 0) & (ys < t.H) & (xs >= 0) & (xs < t.W)
+        t.blocked[ys[ok], xs[ok]] = True
+
+
+_var = {}
+
+
+def var_img(n, v):
+    if (n, v) not in _var:
+        im = piece_img(n)
+        if v == 1:
+            im = im.transpose(Image.FLIP_LEFT_RIGHT)
+        _var[(n, v)] = im
+    return _var[(n, v)]
+
+
+def wall_of(t, allowed, keep_out, pool, seed, r=20):
+    """Parede natural (rochas, cactos, árvores) desenhada no chão e
+    bloqueada: preenche `allowed` sem invadir `keep_out`."""
+    pts = t.poisson(allowed, r, tries=60000, seed=seed)
+    rr = random.Random(seed)
+    names = [p[0] for p in pool]
+    weights = [p[1] for p in pool]
+    pad = np.pad(keep_out, 220)
+    items = []
+    for x, y in pts:
+        n = rr.choices(names, weights)[0]
+        im = var_img(n, rr.randrange(2))
+        w, h = im.size
+        x0, y0 = x - w // 2, y - h + 3
+        if pad[y0 + h // 2 + 220:y + 2 + 220, x0 + 4 + 220:x0 + w - 4 + 220].any():
+            continue
+        items.append((y, im, x0, y0))
+    bake(t, items)
+    note_highs(t, items, min_h=44)
+    return items
+
+
+def scatter(m, t, where, names, r, seed, pe=7, keep=None, tries=8000):
+    """Objetos soltos (o gato passa atrás) dentro de where."""
+    pts = t.poisson(where, r, tries=tries, seed=seed)
+    rr = random.Random(seed)
+    occ = occupied(m, t) if keep is None else keep
+    n_ok = 0
+    for x, y in pts:
+        n = rr.choice(names)
+        w = RP[n][3]
+        if occ[max(0, y - 8):y + 3, max(0, x - w // 2):x + w // 2].any():
+            continue
+        m.thing_c(n, x, y + 2, pe=pe)
+        occ[max(0, y - 12):y + 5, max(0, x - w // 2 - 3):x + w // 2 + 3] = True
+        n_ok += 1
+    return n_ok
+
+
+# --- deserto ---------------------------------------------------------------------
+SAND = {0: ((206, 168, 112), (188, 150, 98), (222, 186, 128)),     # baixadas (mais escuras)
+        1: ((232, 202, 146), (216, 184, 128), (244, 220, 166)),    # dunas
+        2: ((214, 176, 122), (196, 158, 108), (230, 196, 140)),    # alto dos platôs
+        3: ((224, 168, 112), (206, 150, 100), (238, 188, 130))}    # mesas (não se sobe)
+SANDSTONE = (196, 140, 92)
+RIM_SAND = (248, 228, 180)
+PACKED = ((196, 160, 110), (178, 142, 96), (214, 180, 128))      # trilha de areia batida
+OASIS_GRASS = ((126, 160, 82), (106, 140, 72), (150, 180, 96))
+
+
+def areia(t, pals, seed):
+    """Areia com manchas, dunas em ondinhas (linhas escuras com a luz em
+    cima) e grãozinhos."""
+    H, W = t.H, t.W
+    n = noise(W, H, 120, seed + 1, 2)
+    fine = noise(W, H, 16, seed + 2, 1)
+    warp = noise(W, H, 260, seed + 3, 2)
+    yy, xx = np.mgrid[0:H, 0:W]
+    d = dith(H, W)
+    for lvl, (base, dark, light) in pals.items():
+        m = t.height == lvl
+        if not m.any():
+            continue
+        tt = n * 0.7 + fine * 0.3
+        a, b, c = (np.array(v, float) for v in (base, dark, light))
+        col = np.where((tt < 0.3)[..., None], b, np.where((tt > 0.74)[..., None], c, a))
+        mid = ((tt > 0.27) & (tt < 0.34) & d) | ((tt > 0.7) & (tt < 0.77) & d)
+        col[mid] = a
+        t.img[m, :3] = col[m].astype(np.uint8)
+    # ondinhas das dunas: faixas tortas (o vento desenha)
+    ph = xx * 0.055 + yy * 0.21 + warp * 14 + np.sin(xx * 0.013) * 2.2
+    w = np.sin(ph)
+    rid = (w > 0.93)
+    lit = (w > 0.78) & (w <= 0.93) & ~np.roll(rid, -1, 0)
+    strength = noise(W, H, 200, seed + 4, 2) > 0.38     # nem todo canto tem ondinha
+    flat = t.height != 2
+    for mask, k in ((rid & strength & flat, 0.9), (lit & strength & flat & d, 1.05)):
+        t.img[mask, :3] = (t.img[mask, :3].astype(float) * k).clip(0, 255).astype(np.uint8)
+    # grãozinhos (claro e escuro)
+    rr = random.Random(seed + 5)
+    for i in rr.sample(range(H * W), H * W // 110):
+        y, x = divmod(i, W)
+        base = t.img[y, x, :3].astype(int)
+        t.img[y, x, :3] = np.clip(base * (0.82 if i % 3 else 1.12), 0, 255).astype(np.uint8)
+
+
+def rachaduras(t, where, seed, density=1.0):
+    """Barro rachado (fundo de rio seco): linhas finas em polígonos."""
+    rr = random.Random(seed)
+    im = Image.fromarray(t.img)
+    d = ImageDraw.Draw(im)
+    ys, xs = np.nonzero(where)
+    if not len(xs):
+        return
+    n = int(len(xs) / 500 * density)
+    for _ in range(n):
+        i = rr.randrange(len(xs))
+        x, y = int(xs[i]), int(ys[i])
+        L = rr.randrange(3, 6)
+        px, py = x, y
+        for _ in range(L):
+            nx, ny = px + rr.randint(-6, 6), py + rr.randint(-4, 4)
+            if 0 <= nx < t.W and 0 <= ny < t.H and where[ny, nx]:
+                c = tuple(int(v * 0.72) for v in t.img[py, px, :3])
+                d.line([px, py, nx, ny], fill=c)
+                px, py = nx, ny
+    t.img = np.array(im)
+
+
+def detalhes_deserto(t, where, seed, density=1.0):
+    """Pedrinhas, gravetos secos, conchinhas fósseis e pegadas de bicho
+    pintados na areia (o gato anda por cima)."""
+    rr = random.Random(seed)
+    im = Image.fromarray(t.img)
+    d = ImageDraw.Draw(im)
+    ys, xs = np.nonzero(where)
+    if not len(xs):
+        return
+    for _ in range(int(len(xs) / 900 * density)):
+        i = rr.randrange(len(xs))
+        x, y = int(xs[i]), int(ys[i])
+        if x < 6 or y < 6 or x > t.W - 8 or y > t.H - 6:
+            continue
+        k = rr.random()
+        base = tuple(int(v) for v in t.img[y, x, :3])
+        if k < 0.35:
+            for _ in range(rr.randrange(1, 4)):
+                fx, fy = x + rr.randrange(-5, 6), y + rr.randrange(-3, 4)
+                d.rectangle([fx, fy, fx + 1, fy], fill=(176, 142, 108))
+                d.point([(fx, fy + 1), (fx + 1, fy + 1)], fill=(122, 92, 70))
+                d.point([(fx, fy)], fill=(224, 196, 156))
+        elif k < 0.55:
+            # graveto seco
+            c = (128, 92, 62)
+            ang = rr.uniform(0, math.pi)
+            L = rr.randrange(4, 8)
+            d.line([x, y, x + math.cos(ang) * L, y + math.sin(ang) * L * 0.5], fill=c)
+            d.point([(x + 2, y - 1)], fill=c)
+        elif k < 0.7:
+            # pegadas (rastro de bicho)
+            dx = rr.choice([-1, 1])
+            for j in range(rr.randrange(3, 7)):
+                fx, fy = x + dx * j * 5, y + (2 if j % 2 else -1)
+                d.point([(fx, fy), (fx + 1, fy)], fill=shade(base, 0.8))
+        elif k < 0.8:
+            # conchinha fóssil
+            d.point([(x, y), (x + 1, y), (x - 1, y + 1), (x + 2, y + 1)], fill=(244, 232, 210))
+            d.point([(x, y + 1), (x + 1, y + 1)], fill=(198, 170, 140))
+        else:
+            # tufinho seco rasteiro
+            g = rr.choice([(150, 140, 78), (172, 150, 88), (120, 118, 70)])
+            for j in range(-2, 3):
+                h = 3 - abs(j)
+                d.line([x + j, y, x + j * 2, y - h], fill=g)
+    t.img = np.array(im)
+
+
+def deserto():
+    m = new_map('deserto', 180, 136)
+    W, H = m.W, m.H
+    t = Terrain(W, H, 5151)
+    rr = random.Random(5151)
+    # Pontos principais (pixels)
+    ENTRY = (0, 1180)           # vem da floresta (pela esquerda)
+    CAMP = (520, 1150)          # acampamento na entrada
+    OASIS = (1180, 760)         # oásis no meio
+    RUINS = (2280, 620)         # vila antiga (nordeste)
+    BONES = (1640, 1720)        # vale dos ossos (sul)
+    MESA = (720, 420)           # platô grande (noroeste)
+    CANYON = (2380, 1640)       # cânion seco (sudeste)
+    routes = [
+        [ENTRY, (180, 1170), (360, 1190), CAMP, (760, 1080), (960, 920), OASIS],
+        [OASIS, (1420, 700), (1700, 620), (1980, 640), RUINS],
+        [OASIS, (1220, 1060), (1360, 1340), (1500, 1560), BONES],
+        [BONES, (1900, 1700), (2140, 1620), CANYON],
+        [OASIS, (980, 640), (860, 560), MESA],
+        [RUINS, (2440, 860), (2500, 1180), (2460, 1420), CANYON],
+        [CAMP, (520, 1420), (760, 1700), (1100, 1820), (1400, 1800), BONES],
+    ]
+    curves = [t.curve(r) for r in routes]
+    path = np.zeros((H, W), bool)
+    for c in curves:
+        path |= t.route(c, 34, wobble=6)
+    # Áreas abertas (onde se anda à vontade)
+    open_ = np.zeros((H, W), bool)
+    for (x, y), rx, ry in [(CAMP, 260, 190), (OASIS, 420, 320), (RUINS, 380, 300), (BONES, 360, 240),
+                           (MESA, 330, 230), (CANYON, 300, 260), ((1700, 1080), 280, 220), ((620, 1720), 260, 180),
+                           ((1980, 300), 240, 170), ((300, 640), 200, 170), ((2560, 1000), 170, 200)]:
+        open_ |= t.blob(x, y, rx, ry, 0.3, int(x + y))
+    walk = path | open_
+    # Alturas: platôs de arenito (2) e baixadas (0). O cânion e o fundo do
+    # rio seco são baixos.
+    n = noise(W, H, 340, 51, 3)
+    t.height[smooth_mask(n > 0.68, 10)] = 2
+    t.height[smooth_mask(n < 0.24, 10)] = 0
+    mesa = t.blob(MESA[0], MESA[1] - 20, 300, 190, 0.3, 7)
+    t.height[mesa] = 2
+    ruins_hill = t.blob(RUINS[0] + 40, RUINS[1] - 60, 300, 200, 0.25, 8)
+    t.height[ruins_hill] = 2
+    canyon = t.route(t.curve([(1900, 1520), (2150, 1500), CANYON, (2560, 1860), (W + 20, 1980)]), 230, wobble=24)
+    t.height[canyon] = 0
+    rio_seco = t.curve([(560, 320), (900, 380), (1060, 520), OASIS])
+    leito = t.route(rio_seco, 70, wobble=10)
+    t.height[leito] = 0
+    oasis_low = t.blob(OASIS[0], OASIS[1] + 20, 300, 200, 0.2, 9)
+    t.height[oasis_low] = 0
+    # o acampamento e o vale dos ossos no nível do meio
+    for (x, y), rx, ry in [(CAMP, 220, 160), (BONES, 260, 170), ((1700, 1080), 200, 150)]:
+        t.height[t.blob(x, y, rx, ry, 0.2, int(x))] = 1
+    for lvl in (0, 2):
+        lab, k = ndimage.label(t.height == lvl)
+        sizes = ndimage.sum(np.ones_like(lab), lab, range(1, k + 1))
+        for i, sz in enumerate(sizes, 1):
+            if sz < 12000:
+                t.height[lab == i] = 1
+    # Mesas: o miolo de tudo que não é trilha nem área aberta vira um
+    # paredão de arenito (alto demais, ninguém sobe). Na beira, rochas.
+    mesa_zone = smooth_mask(~ndimage.binary_dilation(walk, iterations=44), 12)
+    t.height[mesa_zone] = 3
+    t.blocked |= mesa_zone
+    t.stone[:] = True               # paredes dos platôs: arenito bruto
+    areia(t, SAND, 5151)
+    # Trilhas de areia batida
+    t.paint_path(path, *PACKED)
+    # Fundo do rio seco e do cânion: barro rachado
+    barro = (leito | canyon) & (t.height == 0)
+    t.img[barro & ~path, :3] = (np.array(t.img[barro & ~path, :3], float) * 0.93).astype(np.uint8)
+    rachaduras(t, barro & ~path, 61, density=2.5)
+    # Oásis: grama em volta e a lagoa (de nadar)
+    grama = t.blob(OASIS[0], OASIS[1] + 10, 330, 230, 0.22, 21) & ~path
+    gn = noise(W, H, 30, 23, 2)
+    gcol = np.where((gn < 0.35)[..., None], np.array(OASIS_GRASS[1]), np.where((gn > 0.7)[..., None], np.array(OASIS_GRASS[2]), np.array(OASIS_GRASS[0])))
+    borda = grama & ~ndimage.binary_erosion(grama, iterations=10)
+    t.img[grama & ~borda, :3] = gcol[grama & ~borda]
+    t.img[borda & dith(H, W), :3] = gcol[borda & dith(H, W)]
+    agua = snap(t.blob(OASIS[0] - 20, OASIS[1] + 20, 230, 140, 0.3, 22) & ~t.blob(OASIS[0] + 40, OASIS[1] + 10, 46, 30, 0.2, 23))
+    lagoa(t, agua, 26, ((186, 162, 112), (98, 178, 186), (66, 150, 176), (46, 118, 160), (196, 236, 240)), 24, lily=1.2)
+    # um laguinho pequeno no fundo do cânion (sobra de chuva)
+    poça = snap(t.blob(2520, 1880, 90, 50, 0.3, 25))
+    lagoa(t, poça, 14, ((160, 126, 92), (104, 168, 170), (72, 140, 160), (52, 112, 146), (196, 236, 240)), 26)
+    t.stairs = path.copy()
+    # paredões do deserto bem mais altos que os barrancos da floresta
+    import terreno
+    terreno.CLIFF = 40
+    try:
+        t.cliffs(SANDSTONE, RIM_SAND, outline=(122, 82, 56), stone_col=SANDSTONE, natural=True)
+    finally:
+        terreno.CLIFF = CLIFF
+    # Paredes naturais (rochas altas, cactos e acácias) fechando o mapa e
+    # separando as áreas: tudo que não é trilha nem área aberta.
+    keep = ndimage.binary_dilation(walk | t.water, iterations=8)
+    allowed = ~keep & ~t.face & ~mesa_zone
+    parede = [('rocha_alta', 6), ('rocha_alta_v', 6), ('rocha_alta2', 6), ('rocha_alta2_v', 6),
+              ('rochas_arenito', 5), ('rochas_arenito_v', 5), ('cacto0', 3), ('cacto2', 3), ('cacto1', 2),
+              ('acacia', 2), ('acacia_v', 2), ('pedra_arenito2', 2), ('agave', 2), ('palma0', 2), ('cacto_bola0', 1)]
+    wall_of(t, allowed, keep, parede, 31, r=30)
+    # em cima das mesas: pedras e cactos esparsos (só enfeite)
+    topo = ndimage.binary_erosion(mesa_zone, iterations=10)
+    wall_of(t, topo, ~topo, [('pedra_arenito', 3), ('pedra_arenito3', 3), ('pedras_baixas', 3), ('cacto3', 2),
+                             ('cacto_bola1', 2), ('agave2', 1), ('capim_duna1', 3), ('rochas_arenito', 1)], 33, r=46)
+    # Detalhes miúdos pintados no chão
+    livre = walk & ~t.face & ~t.water
+    detalhes_deserto(t, livre & ~path, 41, density=2.2)
+    detalhes_deserto(t, path, 42, density=0.5)
+    m.ground = Image.fromarray(t.img)
+    # --- objetos ------------------------------------------------------------
+    # Oásis: palmeiras em volta da água (anel), agaves e capim
+    ring = ndimage.binary_dilation(agua, iterations=26) & ~ndimage.binary_dilation(agua, iterations=8) & ~path
+    ring &= ~t.face
+    scatter(m, t, ring, ['palmeira', 'palmeira_v', 'palmeira_fina', 'palmeira_fina_v'], 46, 51, pe=6)
+    scatter(m, t, ring | (grama & ~t.water & ~path), ['agave', 'agave_v', 'agave2', 'agave2_v', 'capim_duna0',
+                                                      'capim_duna1', 'capim_duna2', 'capim0', 'capim2', 'capim1', 'capim3',
+                                                      'flor_amarela0', 'flor_laranja1'], 30, 52, pe=None)
+    ilha_c = (OASIS[0] + 40, OASIS[1] + 10)
+    m.thing_c('palmeira', ilha_c[0] - 10, ilha_c[1] + 6, pe=6)
+    m.thing_c('palmeira_fina_v', ilha_c[0] + 16, ilha_c[1] + 10, pe=6)
+    # Acampamento: tendas, poço, jarros, fogueira de pedras
+    for n, dx, dy in [('tenda', -120, -50), ('tenda_v', 110, -70), ('poco_areia', 0, 40), ('jarro', -40, 60),
+                      ('jarro', 52, 66), ('placa_deserto', -190, 40), ('pedras_baixas', 140, 90),
+                      ('agave', -150, 110), ('palmeira', 200, 20), ('palmeira_fina_v', -230, -40)]:
+        m.thing_c(n, CAMP[0] + dx, CAMP[1] + dy, pe=8 if n != 'tenda' and n != 'tenda_v' else 18)
+    # Vila antiga em ruínas (no alto, dá para subir pela escada da trilha)
+    ruinas = [('arco_portal', -40, 10), ('casa_cupula', -230, -40), ('torre_areia', 210, -90), ('quiosque', 150, 120),
+              ('casa_baixa', -260, 150), ('muro_areia', 40, -150), ('arco_pequeno', -110, 170),
+              ('santuario', 290, 70), ('poco_areia', -40, 220), ('jarro', 80, 200), ('jarro', -170, 60)]
+    for n, dx, dy in ruinas:
+        x, y = RUINS[0] + dx, RUINS[1] + dy
+        h = RP[n][4]
+        m.thing_c(n, x, y, pe=min(26, h // 3))
+    # Vale dos ossos
+    for n, dx, dy in [('cranio', -60, -20), ('fossil', 80, 30), ('ossada', -120, 60), ('cranio_v', 160, -60),
+                      ('fossil_v', -200, -50), ('ossada', 40, 110), ('acacia_pequena', -10, -110),
+                      ('acacia_pequena_v', 220, 90), ('cranio', -250, 110)]:
+        m.thing_c(n, BONES[0] + dx, BONES[1] + dy, pe=6)
+    # Pelo resto do deserto: cactos, pedras, agaves, palmas e capim de duna
+    occ = occupied(m, t)
+    soltos = walk & ~path & ~t.face & ~t.water & ~ndimage.binary_dilation(path, iterations=10)
+    soltos &= ~ndimage.binary_dilation(t.blocked, iterations=4)
+    scatter(m, t, soltos, ['cacto0', 'cacto1', 'cacto2', 'cacto3', 'cacto4', 'cacto_bola0', 'cacto_bola1',
+                           'palma0', 'palma1', 'pedra_arenito', 'pedra_arenito2', 'pedra_arenito3',
+                           'pedra_arenito2_v', 'pedra_arenito3_v', 'pedras_baixas', 'pedras_baixas_v',
+                           'agave', 'agave2_v', 'rochas_arenito', 'acacia_pequena', 'ossada'], 70, 61, pe=7, keep=occ)
+    scatter(m, t, soltos, ['capim_duna0', 'capim_duna1', 'capim_duna2', 'capim_seco'], 40, 62, pe=None, keep=occ)
+    # beira das trilhas: capim seco e pedrinhas
+    beira = ndimage.binary_dilation(path, iterations=8) & ~ndimage.binary_dilation(path, iterations=2)
+    beira &= walk & ~t.face & ~t.water
+    scatter(m, t, beira, ['capim_duna0', 'capim_duna2', 'capim_seco', 'pedrinhas0', 'pedrinhas2'], 46, 63, pe=None, keep=occ)
+    # Bordas do mapa e o que não passa
+    m.block(0, 0, W, 8); m.block(0, H - 8, W, H); m.block(0, 0, 8, H); m.block(W - 8, 0, W, H)
+    terrain_solid(t, m)
+    m.agua = water_tiles(m, t)
+    m.solid &= ~m.agua
+    # Volta para a floresta (borda esquerda)
+    m.free(0, ENTRY[1] - 40, 16, ENTRY[1] + 40)
+    m.doors.append(('floresta', 'de_deserto', 0, ENTRY[1] - 40, 8, 80))
+    m.points.append(('de_floresta', 60, ENTRY[1]))
+    m.points.append(('entrada', 60, ENTRY[1]))
+    m.highs = getattr(t, 'highs', [])
+    m.write()
+    return m, t
+
+
+if __name__ == '__main__':
+    write_objs()
+    which = sys.argv[2:] or ['deserto']
+    if 'deserto' in which:
+        deserto()
