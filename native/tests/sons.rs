@@ -44,3 +44,47 @@ fn grava_previas() {
         std::fs::write(format!("{dir}/{nome}.wav"), som::wav(&a)).unwrap();
     }
 }
+
+#[test]
+fn cada_lugar_tem_seu_tema() {
+    use prismo::casa::tema_do_mapa;
+    use prismo::musica::Tema;
+    assert_eq!(tema_do_mapa("sala"), Tema::Casa);
+    assert_eq!(tema_do_mapa("floresta"), Tema::Floresta);
+    assert_eq!(tema_do_mapa("caverna_masmorra"), Tema::Masmorra);
+    assert_eq!(tema_do_mapa("rivera"), Tema::Rivera);
+    assert_eq!(tema_do_mapa("deserto"), Tema::Deserto);
+}
+
+#[test]
+fn o_jogo_pede_os_sons() {
+    use prismo::casa::{self, House, Input};
+    use prismo::efeitos::Efeito;
+    if !casa::available() {
+        return;
+    }
+    let mut h = House::new().unwrap();
+    h.set_manual(true);
+    let bate = Input { attack: true, ..Default::default() };
+    h.step(1.0 / 60.0, &bate);
+    for _ in 0..20 {
+        h.step(1.0 / 60.0, &Input::default());
+    }
+    assert!(h.sons.contains(&Efeito::Golpe1), "{:?}", h.sons);
+    h.sons.clear();
+    h.hurt();
+    h.step(1.0 / 60.0, &Input::default());
+    assert!(h.sons.contains(&Efeito::Dano), "{:?}", h.sons);
+}
+
+#[test]
+fn tocador_mistura_sem_estourar() {
+    let mut t = prismo::tocador::Tocador::new();
+    t.volumes(4, 4);
+    t.musica(Some(musica::Tema::Floresta));
+    t.toca([efeitos::Efeito::Golpe3, efeitos::Efeito::Acerto, efeitos::Efeito::Golpe3]);
+    let mut out = vec![0i16; 8192];
+    let mut buf = Vec::new();
+    prismo::tocador::preenche(&mut out, &mut buf);
+    assert!(out.iter().any(|&a| a.unsigned_abs() > 500));
+}

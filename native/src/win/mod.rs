@@ -3,6 +3,8 @@
 // (`crate::app`) é o mesmo do Linux; aqui só fica o que é do Windows.
 
 mod audio;
+mod saida;
+pub use saida::som_inicia;
 mod casinha;
 mod gfx;
 mod pad;

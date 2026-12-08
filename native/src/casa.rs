@@ -3152,6 +3152,12 @@ pub struct House {
     pub masmorra: Option<Masmorra>,
     /// O nível mais fundo a que o gato já chegou na masmorra.
     pub recorde_masmorra: u32,
+    /// Os sons deste passo (o app toca e esvazia).
+    pub sons: Vec<crate::efeitos::Efeito>,
+    /// O último quadro do gato (para os passinhos) e o recorde já tocado
+    /// nesta descida.
+    som_quadro: &'static str,
+    som_recorde: bool,
 }
 
 /// Uma centelha de luz no chão: o que sobra de um monstro. Fica boiando
@@ -3428,6 +3434,9 @@ impl House {
             centelhas: Vec::new(),
             masmorra: None,
             recorde_masmorra: 0,
+            sons: Vec::new(),
+            som_quadro: "",
+            som_recorde: false,
             room,
             cat,
             manual: false,
@@ -4789,6 +4798,7 @@ impl House {
 
     /// Sem vidas: desmaia e acorda em casa, com as vidas cheias.
     fn faint(&mut self) {
+        self.sons.push(crate::efeitos::Efeito::Desmaio);
         let home = self.home_name;
         let fundo = self.nivel_masmorra();
         self.go_to(home, "entrada");
@@ -4943,7 +4953,13 @@ impl House {
         }
     }
 
-    pub fn step(&mut self, mut dt: f64, inp: &Input) {
+    pub fn step(&mut self, dt: f64, inp: &Input) {
+        let antes = self.escuta();
+        self.step_sem_som(dt, inp);
+        self.soa_mudancas(antes, inp);
+    }
+
+    fn step_sem_som(&mut self, mut dt: f64, inp: &Input) {
         let mut inp = *inp;
         self.hud.step(&inp, dt);
         if !self.manual {
@@ -5010,6 +5026,13 @@ impl House {
                 self.mood(d);
                 self.ball_mind(d);
                 self.cat.step(&self.room, d);
+            }
+            if let Some(a) = self.cat.shots.first() {
+                self.sons.push(if a.magia {
+                    crate::efeitos::Efeito::Magia
+                } else {
+                    crate::efeitos::Efeito::Flecha
+                });
             }
             self.arrows.append(&mut self.cat.shots);
             self.do_pedidos();
@@ -5520,6 +5543,10 @@ impl House {
     pub fn hurt_from(&mut self, halves: u8, heavy: bool) -> bool {
         if self.cat.invulnerable() || self.hit_cool > 0.0 {
             return false;
+        }
+        let c = &mut self.cat;
+        if c.guarding || (c.classe == Classe::Tanque && c.casca > 0) {
+            self.sons.push(crate::efeitos::Efeito::Escudo);
         }
         let c = &mut self.cat;
         if c.guarding {
@@ -6894,6 +6921,202 @@ pub fn render_ball(house: &House, out: &mut [u32]) {
                     _ => continue,
                 };
                 put(bx - 3 + x as i32, top - 5 + y as i32, c, 1.0);
+            }
+        }
+    }
+}
+
+// --- Sons ----------------------------------------------------------------
+
+/// O que a casinha olha antes de um passo para saber o que soou nele.
+pub struct Escuta {
+    lugar: &'static str,
+    meias: i32,
+    swing: u32,
+    rolando: bool,
+    dash: bool,
+    nadando: bool,
+    no_alto: bool,
+    act: Act,
+    centelhas: usize,
+    pedras: usize,
+    rebatidas: usize,
+    nivel: Option<u32>,
+    aberta: bool,
+    bola_z: f64,
+    coracao: bool,
+    mobs: Vec<(crate::monstros::Kind, (f64, f64), crate::monstros::State, f64, f64)>,
+}
+
+/// Que tema toca em cada mapa.
+pub fn tema_do_mapa(nome: &str) -> crate::musica::Tema {
+    use crate::musica::Tema;
+    match nome {
+        "jardim" | "floresta" | "fundos" => Tema::Floresta,
+        "rivera" => Tema::Rivera,
+        "praia" => Tema::Praia,
+        "pantano" => Tema::Pantano,
+        "deserto" => Tema::Deserto,
+        n if n.starts_with("caverna") => Tema::Masmorra,
+        _ => Tema::Casa,
+    }
+}
+
+impl House {
+    /// A música do lugar onde o gato está.
+    pub fn tema(&self) -> crate::musica::Tema {
+        tema_do_mapa(self.place())
+    }
+
+    fn meias(&self) -> i32 {
+        self.hud.lives as i32 * 2 - self.hud.cracked as i32
+    }
+
+    pub fn escuta(&self) -> Escuta {
+        Escuta {
+            lugar: self.place(),
+            meias: self.meias(),
+            swing: self.cat.swing,
+            rolando: self.cat.roll > 0.0,
+            dash: self.cat.dash > 0.0,
+            nadando: self.cat.swim,
+            no_alto: self.cat.perch.is_some(),
+            act: self.cat.act,
+            centelhas: self.centelhas.len(),
+            pedras: self.pedras.len(),
+            rebatidas: self.pedras.iter().filter(|p| p.do_gato).count(),
+            nivel: self.nivel_masmorra(),
+            aberta: self.masmorra.as_ref().map_or(false, |m| m.aberta.is_some()),
+            bola_z: self.ball.as_ref().map_or(0.0, |b| b.z),
+            coracao: self.heart > 0.0,
+            mobs: self.mobs.iter().map(|m| (m.kind, m.home, m.state, m.hp, m.clink)).collect(),
+        }
+    }
+
+    /// Compara com o antes do passo e enfileira os sons do que mudou.
+    fn soa_mudancas(&mut self, a: Escuta, inp: &Input) {
+        use crate::efeitos::Efeito as E;
+        use crate::monstros::State;
+        let desmaiou = self.sons.contains(&E::Desmaio);
+        let mut s = Vec::new();
+        let lugar = self.place();
+        if lugar != a.lugar && !desmaiou {
+            let desceu = matches!((a.nivel, self.nivel_masmorra()), (Some(x), Some(y)) if y > x);
+            s.push(if desceu { E::DescerEscada } else { E::Porta });
+        }
+        if a.nivel.is_none() && self.nivel_masmorra().is_some() {
+            self.som_recorde = false;
+        }
+        if let (Some(x), Some(y)) = (a.nivel, self.nivel_masmorra()) {
+            // Passou do recorde antigo nesta descida: toca uma vez só.
+            if y > x && y == self.recorde_masmorra && y > 1 && !self.som_recorde {
+                let antigo = y - 1;
+                if antigo >= 2 {
+                    s.push(E::Recorde);
+                }
+                self.som_recorde = true;
+            }
+        }
+        let aberta = self.masmorra.as_ref().map_or(false, |m| m.aberta.is_some());
+        if aberta && !a.aberta && lugar == a.lugar {
+            s.push(E::EscadaAbre);
+        }
+        if !desmaiou && lugar == a.lugar {
+            let m = self.meias();
+            if m < a.meias {
+                s.push(E::Dano);
+            } else if m > a.meias {
+                s.push(E::Cura);
+            }
+        }
+        let c = &self.cat;
+        if c.swing != a.swing {
+            s.push(match c.combo {
+                0 => E::Golpe1,
+                1 => E::Golpe2,
+                _ => E::Golpe3,
+            });
+        }
+        if c.roll > 0.0 && !a.rolando {
+            s.push(E::Rolada);
+        }
+        if c.dash > 0.0 && !a.dash {
+            s.push(E::Dash);
+        }
+        if c.swim && !a.nadando && lugar == a.lugar {
+            s.push(E::Splash);
+        }
+        if c.perch.is_some() != a.no_alto {
+            s.push(if a.no_alto { E::DescerAlto } else { E::Pulo });
+        }
+        if self.manual && inp.action && c.act != a.act && c.act == Act::Sit {
+            s.push(E::Miado);
+        }
+        if self.heart > 0.0 && !a.coracao {
+            s.push(E::Ronron);
+        }
+        // Passinhos: dois por ciclo do andar e da corrida; braçadas no nado.
+        let q = c.frame();
+        if q != self.som_quadro {
+            let chao = match lugar {
+                n if n.starts_with("caverna") || n == "rivera" || n == "deserto" => E::PassoPedra,
+                "jardim" | "floresta" | "fundos" | "praia" | "pantano" => E::PassoGrama,
+                _ => E::PassoMadeira,
+            };
+            match q {
+                "r_walk3" | "r_walk6" | "r_run2" | "r_run5" if c.perch.is_none() => s.push(chao),
+                "r_swim1" | "r_swim3" if c.moving => s.push(E::Nadar),
+                _ => {}
+            }
+            self.som_quadro = q;
+        }
+        if self.centelhas.len() > a.centelhas {
+            s.push(E::CentelhaSurge);
+        }
+        let rebatidas = self.pedras.iter().filter(|p| p.do_gato).count();
+        if rebatidas > a.rebatidas {
+            s.push(E::Acerto);
+        }
+        if self.pedras.len() > a.pedras {
+            s.push(E::SeixoCospe);
+        } else if self.pedras.len() < a.pedras {
+            s.push(E::PedraBate);
+        }
+        if let Some(b) = &self.ball {
+            if a.bola_z > 0.5 && b.z <= 0.0 {
+                s.push(E::Bolinha);
+            }
+        }
+        for m in &self.mobs {
+            let Some(&(_, _, st, hp, clink)) = a
+                .mobs
+                .iter()
+                .find(|o| o.0 == m.kind && (o.1 .0 - m.home.0).abs() < 0.5 && (o.1 .1 - m.home.1).abs() < 0.5)
+            else {
+                continue;
+            };
+            let morreu = matches!(m.state, State::Dying | State::Caido) && m.state != st;
+            if morreu {
+                s.push(E::MonstroMorre);
+            } else if m.hp < hp {
+                s.push(E::Acerto);
+            }
+            if m.clink > clink {
+                s.push(E::Escudo);
+            }
+            if m.state != st && !morreu {
+                match m.state {
+                    State::Windup => s.push(E::MonstroAtaca),
+                    State::Chase if st == State::Idle || st == State::Escondido || st == State::Surgindo => {
+                        s.push(E::MonstroAlerta)
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for e in s {
+            if !self.sons.contains(&e) {
+                self.sons.push(e);
             }
         }
     }

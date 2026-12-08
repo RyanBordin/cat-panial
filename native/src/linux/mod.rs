@@ -6,6 +6,8 @@
 // Windows; aqui só fica o que é do Linux.
 
 mod audio;
+mod saida;
+pub use saida::som_inicia;
 mod casa;
 mod menu;
 mod pad;

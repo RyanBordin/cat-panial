@@ -23,6 +23,7 @@ pub mod pack;
 pub mod povo;
 pub mod rng;
 pub mod som;
+pub mod tocador;
 pub mod ui;
 pub mod world;
 
