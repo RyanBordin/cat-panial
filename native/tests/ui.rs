@@ -51,7 +51,8 @@ fn menu_principal_navega() {
     let mut s = settings();
     let mut ui = Ui::new();
     ui.open(Screen::Main);
-    // Desce até "Prismo" e entra.
+    // Desce até "Prismo" (depois de "Masmorra") e entra.
+    ui.step(&key(|i| i.down = true), &mut s, &mut h);
     ui.step(&key(|i| i.down = true), &mut s, &mut h);
     ui.step(&key(|i| i.enter = true), &mut s, &mut h);
     assert_eq!(ui.screen(), Some(Screen::Prismo));
@@ -71,8 +72,13 @@ fn menu_principal_navega() {
     assert_eq!(ui.screen(), Some(Screen::Main));
     ui.step(&key(|i| i.back = true), &mut s, &mut h);
     assert_eq!(ui.screen(), Some(Screen::Main));
-    // Jogar fecha os menus.
+    // Masmorra desce para o nível 1 e fecha os menus.
     ui.step(&key(|i| i.up = true), &mut s, &mut h);
+    let a = ui.step(&key(|i| i.enter = true), &mut s, &mut h);
+    assert!(a.contains(&Action::Masmorra), "{a:?}");
+    assert!(!ui.active());
+    // Jogar fecha os menus.
+    ui.open(Screen::Main);
     let a = ui.step(&key(|i| i.enter = true), &mut s, &mut h);
     assert!(a.contains(&Action::Resume));
     assert!(!ui.active());
@@ -84,7 +90,7 @@ fn pausa_bolinha_e_configuracoes() {
     let mut s = settings();
     let mut ui = Ui::new();
     ui.open(Screen::Pause);
-    for _ in 0..4 {
+    for _ in 0..5 {
         ui.step(&key(|i| i.down = true), &mut s, &mut h);
     }
     ui.step(&key(|i| i.enter = true), &mut s, &mut h);

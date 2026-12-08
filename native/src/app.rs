@@ -1502,6 +1502,9 @@ impl App {
             };
             crate::ui::upscale(&mut c, &self.casa_fb, w_, h_);
             crate::ui::draw_hint(&mut c, &self.config.name, h.manual, self.hint_hover);
+            if let Some(n) = h.nivel_masmorra() {
+                crate::ui::draw_nivel(&mut c, n, h.recorde_masmorra);
+            }
             if let Some((t, left)) = &h.notice {
                 let text = t.replace("%n", &self.config.name);
                 crate::ui::draw_notice(&mut c, &text, (left / 0.5).min(1.0));
@@ -1634,6 +1637,18 @@ impl App {
                             // Na cidade o jogo é controlar o gato.
                             control = !h.manual;
                         }
+                    }
+                    if control {
+                        self.toggle_control();
+                    }
+                }
+                crate::ui::Action::Masmorra => {
+                    let mut control = false;
+                    if let Some(h) = self.house.as_mut() {
+                        h.comeca_masmorra();
+                        write_save(&h.save);
+                        // Na masmorra o jogo é brigar: controlando o gato.
+                        control = !h.manual;
                     }
                     if control {
                         self.toggle_control();

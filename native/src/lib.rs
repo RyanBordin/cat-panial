@@ -15,6 +15,7 @@ pub mod efeitos;
 pub mod fonte;
 pub mod frames;
 pub mod layout;
+pub mod masmorra;
 pub mod mind;
 pub mod monstros;
 pub mod musica;
