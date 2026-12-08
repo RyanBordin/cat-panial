@@ -476,8 +476,199 @@ def deserto():
     return m, t
 
 
+# --- pântano -----------------------------------------------------------------------
+BOG = {0: ((78, 104, 70), (66, 90, 62), (92, 118, 78)),        # brejo baixo
+       1: ((92, 120, 76), (80, 106, 68), (108, 136, 86)),      # morrinhos
+       2: ((104, 132, 82), (90, 118, 74), (120, 148, 92))}     # barranco alto
+MUD = ((104, 84, 60), (86, 68, 50), (124, 102, 74))
+PLANK = ((128, 92, 62), (104, 72, 50), (152, 112, 76))
+SWAMP_WATER = ((84, 92, 64), (78, 112, 96), (62, 98, 88), (44, 78, 74), (150, 182, 160))
+SHALLOW = (96, 120, 92)
+
+
+def passarela(t, mask):
+    """Passarela de tábuas onde a trilha passa pela água funda: tábuas
+    atravessadas (conforme o rumo de cada pedaço), beirada escura e as
+    estacas aparecendo embaixo."""
+    lab, k = ndimage.label(mask)
+    for i in range(1, k + 1):
+        sel = lab == i
+        ys, xs = np.nonzero(sel)
+        horiz = (xs.max() - xs.min()) > (ys.max() - ys.min())
+        coord = xs if horiz else ys
+        base, dark, light = PLANK
+        cols = np.where((coord % 6 == 0)[:, None], np.array(dark), np.where((coord % 6 == 1)[:, None], np.array(light), np.array(base)))
+        # veio da madeira
+        alt = ((xs // 6 + ys // 6) % 2 == 0) & (coord % 6 > 1)
+        cols[alt] = (np.array(base) * 0.94).astype(int)
+        t.img[ys, xs, :3] = cols.astype(np.uint8)
+        edge = sel & ~ndimage.binary_erosion(sel, iterations=2)
+        t.img[edge, :3] = (70, 48, 34)
+        # sombra e estacas embaixo
+        below = np.zeros_like(sel)
+        below[2:, :] = sel[:-2, :]
+        below &= ~sel & t.water
+        t.img[below, :3] = (np.array(t.img[below, :3], float) * 0.6).astype(np.uint8)
+        for x in range(xs.min() + 3, xs.max(), 14 if horiz else 9999):
+            col = np.nonzero(sel[:, x])[0]
+            if len(col):
+                y = col.max() + 1
+                t.img[y:y + 4, x:x + 2, :3] = (62, 42, 30)
+        t.bridge |= sel
+
+
+def pantano():
+    m = new_map('pantano', 170, 130)
+    W, H = m.W, m.H
+    t = Terrain(W, H, 7373)
+    ENTRY = (1360, 0)           # vem da floresta (por cima)
+    MARGEM = (1320, 300)        # primeira clareira, ainda meio seca
+    VILA = (1900, 900)          # vila de palafitas no meio do brejo
+    MORTA = (600, 1250)         # mata morta (sudoeste)
+    ILHA = (1100, 1500)         # ilha do meio (cabana quebrada)
+    LAGOA = (2300, 1600)        # lagoa grande (sudeste)
+    TRILHA_O = (420, 520)       # clareira dos juncos (oeste)
+    routes = [
+        [ENTRY, (1350, 120), MARGEM, (1500, 520), (1700, 700), VILA],
+        [MARGEM, (1000, 360), (760, 420), TRILHA_O],
+        [TRILHA_O, (440, 800), (520, 1040), MORTA],
+        [MORTA, (800, 1380), ILHA],
+        [ILHA, (1400, 1300), (1640, 1120), VILA],
+        [VILA, (2200, 1100), (2360, 1340), LAGOA],
+        [ILHA, (1500, 1700), (1900, 1800), LAGOA],
+        [VILA, (2300, 700), (2500, 420)],
+    ]
+    curves = [t.curve(r) for r in routes]
+    path = np.zeros((H, W), bool)
+    for c in curves:
+        path |= t.route(c, 30, wobble=6)
+    open_ = np.zeros((H, W), bool)
+    for (x, y), rx, ry in [(MARGEM, 260, 180), (VILA, 360, 280), (MORTA, 330, 260), (ILHA, 240, 180),
+                           (LAGOA, 380, 300), (TRILHA_O, 260, 200), ((2500, 420), 220, 180), ((1000, 900), 260, 220),
+                           ((1500, 1900), 280, 140), ((2100, 400), 160, 130)]:
+        open_ |= t.blob(x, y, rx, ry, 0.35, int(x * 3 + y))
+    walk = path | open_
+    # Alturas: quase tudo baixo (brejo); morrinhos secos e um barranco.
+    n = noise(W, H, 260, 73, 3)
+    t.height[:] = 0
+    t.height[smooth_mask(n > 0.55, 10)] = 1
+    t.height[smooth_mask(n > 0.8, 10)] = 2
+    for (x, y), rx, ry in [(MARGEM, 200, 140), (ILHA, 170, 120), (VILA, 200, 150)]:
+        t.height[t.blob(x, y, rx, ry, 0.2, int(y))] = 1
+    for lvl in (1, 2):
+        lab, k = ndimage.label(t.height == lvl)
+        sizes = ndimage.sum(np.ones_like(lab), lab, range(1, k + 1))
+        for i, sz in enumerate(sizes, 1):
+            if sz < 9000:
+                t.height[lab == i] = lvl - 1
+    mata_zone = smooth_mask(~ndimage.binary_dilation(walk, iterations=40), 12)
+    t.blocked |= mata_zone
+    areia(t, BOG, 7373)          # (o mesmo pintor: manchas e grãozinhos)
+    # sem ondinhas de duna no brejo: repinta as manchas por cima
+    gn = noise(W, H, 60, 74, 2)
+    for lvl, (base, dark, light) in BOG.items():
+        sel = t.height == lvl
+        col = np.where((gn < 0.33)[..., None], np.array(dark), np.where((gn > 0.7)[..., None], np.array(light), np.array(base)))
+        t.img[sel, :3] = col[sel].astype(np.uint8)
+    # barro (manchas marrons) e tufinhos
+    lama = smooth_mask(noise(W, H, 90, 75, 2) > 0.66, 4) & (t.height == 0)
+    mn = noise(W, H, 12, 76, 1)
+    mcol = np.where((mn < 0.35)[..., None], np.array(MUD[1]), np.where((mn > 0.72)[..., None], np.array(MUD[2]), np.array(MUD[0])))
+    t.img[lama, :3] = mcol[lama].astype(np.uint8)
+    bl = lama & ~ndimage.binary_erosion(lama, iterations=2) & dith(H, W)
+    t.img[bl, :3] = BOG[0][0]
+    # Água funda (de nadar): o riacho lento e os poços
+    rio = t.route(t.curve([(-20, 300), (300, 340), (700, 640), (900, 980), (1300, 1080), (1700, 1340),
+                           (2000, 1500), (2300, 1560), (W + 20, 1500)], 10), 90, wobble=16)
+    funda = rio.copy()
+    for (x, y), rx, ry in [(LAGOA, 260, 170), ((1000, 900), 150, 110), ((2100, 650), 130, 90), ((700, 1650), 160, 100),
+                           ((1620, 1560), 120, 70), ((260, 1000), 110, 150)]:
+        funda |= t.blob(x, y, rx, ry, 0.35, int(x + 7 * y))
+    funda &= ~t.blob(LAGOA[0] + 60, LAGOA[1], 60, 40, 0.3, 5)        # ilhota na lagoa
+    funda = snap(funda & ~mata_zone)
+    # rasa: em volta da funda (anda, com juncos); a passarela vai por cima
+    rasa = ndimage.binary_dilation(funda, iterations=16) & ~funda & ~mata_zone
+    rasa = smooth_mask(rasa, 3) & ~funda
+    t.height[funda | rasa] = 0
+    t.img[rasa, :3] = SHALLOW
+    rn = noise(W, H, 18, 77, 1)
+    t.img[rasa & (rn > 0.62) & dith(H, W), :3] = (108, 132, 100)
+    t.img[rasa & (rn < 0.3), :3] = (86, 108, 84)
+    lagoa(t, funda, 22, SWAMP_WATER, 78, lily=2.5, sparkle=160)
+    # trilhas de terra batida (e passarela onde cruzam a água funda)
+    seco = path & ~funda
+    t.paint_path(seco & ~rasa, *MUD)
+    t.img[seco & rasa, :3] = (110, 98, 74)
+    deck = ndimage.binary_dilation(path & funda, iterations=2) & (funda | rasa)
+    passarela(t, deck)
+    t.stairs = path.copy()
+    t.cliffs((96, 76, 56), (128, 156, 100))
+    # Mata do brejo fechando tudo: árvores escuras, mangues, árvores mortas
+    keep = ndimage.binary_dilation(walk | funda | rasa, iterations=6)
+    allowed = ~keep & ~t.face
+    mata = [('arbusto_escuro', 4), ('arbusto_escuro_v', 4), ('mangue', 6), ('mangue_v', 6), ('mangue_baixo', 4),
+            ('mangue_baixo_v', 4), ('cipreste', 3), ('arvore_seca', 2), ('arvore_seca_v', 2), ('arvore_morta_b', 2),
+            ('moita_brejo', 3), ('arvore', 2), ('arvore_v', 2)]
+    wall_of(t, allowed, keep, mata, 81, r=17)
+    wall_of(t, mata_zone & ~keep, ~mata_zone, mata, 82, r=15)
+    livre = walk & ~t.face & ~funda & ~deck
+    t.details(livre & ~path & ~lama, density=0.8)
+    m.ground = Image.fromarray(t.img)
+    # --- objetos ----------------------------------------------------------------
+    occ = occupied(m, t)
+    occ |= deck | funda
+    # Vila de palafitas
+    for n, dx, dy in [('palafita', -140, -60), ('palafita2', 120, -90), ('cabana', -40, -150), ('barraco', 170, 60),
+                      ('deque', -10, 80), ('telheiro', -200, 70), ('poco_velho', 60, -20), ('cerca_podre', -110, 140),
+                      ('barraco_peq', 240, -30), ('palafita_v', 20, 170)]:
+        x, y = VILA[0] + dx, VILA[1] + dy
+        m.thing_c(n, x, y, pe=min(22, RP[n][4] // 3))
+        occ[y - 24:y + 6, x - RP[n][3] // 2:x + RP[n][3] // 2] = True
+    # Ilha do meio: cabana quebrada e árvores mortas
+    for n, dx, dy in [('cabana_quebrada', 0, -20), ('arvore_morta_b', -90, 30), ('galho_morto', 80, 40),
+                      ('toco_brejo0', -40, 70), ('cerca_podre', 60, -70)]:
+        m.thing_c(n, ILHA[0] + dx, ILHA[1] + dy, pe=10)
+    # Mata morta
+    morta_area = t.blob(MORTA[0], MORTA[1], 300, 230, 0.3, 91) & livre & ~path & ~rasa
+    scatter(m, t, morta_area, ['arvore_morta_b', 'arvore_morta_b_v', 'galho_morto', 'galho_morto_v', 'arvore_seca',
+                               'arvore_seca_v', 'toco_brejo0', 'toco_brejo1', 'tronco_musgo', 'toco_grande'], 44, 92, pe=8, keep=occ)
+    m.thing_c('casa_caida', MORTA[0] + 40, MORTA[1] - 60, pe=14)
+    m.thing_c('galpao', 2460, 400, pe=12)
+    # Juncos e taboas na água rasa e na beira
+    beira = (rasa | (ndimage.binary_dilation(rasa, iterations=6) & livre)) & ~path & ~deck
+    scatter(m, t, beira, ['taboa0', 'taboa1', 'taboa2', 'taboa3', 'junco0', 'junco1', 'junco2'], 20, 93, pe=None, keep=occ)
+    # Pelo resto: moitas, árvores soltas, cogumelos, samambaias, tocos
+    soltos = livre & ~path & ~rasa & ~ndimage.binary_dilation(path, iterations=8)
+    soltos &= ~ndimage.binary_dilation(t.blocked, iterations=4)
+    scatter(m, t, soltos, ['mangue_baixo', 'mangue_baixo_v', 'arbusto_escuro', 'moita_brejo', 'moita_brejo_v',
+                           'moita_brejo2', 'toco_brejo0', 'toco_brejo1', 'pedra_musgo', 'pedra_musgo_v', 'tronco_musgo',
+                           'arvore_morta_b', 'mangue'], 64, 94, pe=7, keep=occ)
+    scatter(m, t, soltos, ['samambaia0', 'samambaia1', 'samambaia2', 'cogumelo_marrom', 'cogumelo_roxo', 'junco1',
+                           'capim0', 'capim3', 'flor_lavanda0', 'flor_azul1'], 30, 95, pe=None, keep=occ)
+    m.block(0, 0, W, 8); m.block(0, H - 8, W, H); m.block(0, 0, 8, H); m.block(W - 8, 0, W, H)
+    terrain_solid(t, m)
+    t.water &= ~t.bridge
+    rasa_t = water_tiles(m, t, 0.5)
+    m.agua = rasa_t & ~m.solid | (rasa_t & water_tiles(m, t, 0.5))
+    m.solid &= ~m.agua
+    # a passarela anda por cima: nunca é água nem parede
+    rows, cols = m.rows, m.cols
+    dk = t.bridge[:rows * T, :cols * T].reshape(rows, T, cols, T).mean(axis=(1, 3)) > 0.3
+    m.agua &= ~dk
+    m.solid &= ~dk
+    m.free(ENTRY[0] - 40, 0, ENTRY[0] + 40, 16)
+    m.doors.append(('floresta', 'de_pantano', ENTRY[0] - 40, 0, 80, 8))
+    m.points.append(('de_floresta', ENTRY[0], 60))
+    m.points.append(('entrada', ENTRY[0], 60))
+    m.highs = getattr(t, 'highs', [])
+    m.write()
+    return m, t
+
+
 if __name__ == '__main__':
     write_objs()
-    which = sys.argv[2:] or ['deserto']
+    which = sys.argv[2:] or ['deserto', 'pantano']
     if 'deserto' in which:
         deserto()
+    if 'pantano' in which:
+        pantano()

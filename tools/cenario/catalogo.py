@@ -152,6 +152,9 @@ def todas():
     # --- deserto (deserto.py): sempre no fim, para não mexer nas de cima ----
     import deserto
     out += deserto.todas()
+    # --- pântano (pantano.py) ---------------------------------------------
+    import pantano
+    out += pantano.todas()
     return out
 
 

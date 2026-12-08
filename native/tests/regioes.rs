@@ -216,3 +216,47 @@ fn filme_nado() {
         }
     }
 }
+
+#[test]
+fn floresta_ao_pantano_e_de_volta() {
+    if !has("pantano") {
+        eprintln!("sem o mapa do pântano neste build: pulando");
+        return;
+    }
+    prismo::rng::seed(5);
+    let mut h = House::new().unwrap();
+    h.set_manual(true);
+    assert!(h.go_to("floresta", "de_jardim"));
+    walk_through(&mut h, "pantano");
+    assert_eq!(h.place(), "pantano");
+    assert!(h.room.data.w >= 160 * 16 && h.room.data.h >= 120 * 16);
+    assert!(!h.mobs.is_empty(), "sem monstros no pântano");
+    for m in &h.mobs {
+        assert!(h.room.open_at(m.x.round() as i32, m.y.round() as i32), "{:?} preso", m.kind);
+        assert_eq!(m.kind.regiao(), "Pântano");
+    }
+    assert!(h.room.has_water(), "o brejo tem água funda de nadar");
+    walk_through(&mut h, "floresta");
+    assert_eq!(h.place(), "floresta");
+}
+
+#[test]
+fn gato_nada_no_brejo() {
+    if !has("pantano") {
+        return;
+    }
+    let mut h = House::new().unwrap();
+    h.set_manual(true);
+    assert!(h.go_to("pantano", "de_floresta"));
+    h.mobs.clear();
+    let ((x, y), _) = margem(&h);
+    h.cat.x = x;
+    h.cat.y = y;
+    let mut swam = 0;
+    for _ in 0..90 {
+        h.mobs.clear();
+        h.step(1.0 / 60.0, &input(1.0, 0.0));
+        swam += h.cat.swim as i32;
+    }
+    assert!(swam > 20, "não entrou na água ({swam} quadros nadando)");
+}
