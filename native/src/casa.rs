@@ -3146,11 +3146,31 @@ pub struct House {
     pub climb_hint: bool,
     /// Botão de descer (direito do mouse ou B) no quadro anterior.
     prev_cancel: bool,
+    /// Centelhas de luz que os monstros soltam ao morrer (a vida do gato).
+    pub centelhas: Vec<Centelha>,
     /// Descendo a masmorra infinita (o nível de agora).
     pub masmorra: Option<Masmorra>,
     /// O nível mais fundo a que o gato já chegou na masmorra.
     pub recorde_masmorra: u32,
 }
+
+/// Uma centelha de luz no chão: o que sobra de um monstro. Fica boiando
+/// e brilhando até o gato pegar; cura `meias` meias setas (1, ou 2 dos
+/// monstros fortes). Com a vida cheia, o gato passa por ela e ela fica.
+#[derive(Clone, Copy, Debug)]
+pub struct Centelha {
+    pub x: f64,
+    pub y: f64,
+    /// Altura agora (sai do monstro pulando e assenta boiando).
+    pub z: f64,
+    pub vz: f64,
+    pub meias: u8,
+    /// Relógio dela (balanço e cintilar).
+    pub t: f64,
+}
+
+/// Raio em que o gato pega a centelha.
+pub const CENTELHA_PEGA: f64 = 11.0;
 
 /// A descida na masmorra infinita: o nível, a sala sorteada e a escada.
 #[derive(Clone, Debug)]
@@ -3405,6 +3425,7 @@ impl House {
             look_off: (0.0, 0.0),
             climb_hint: false,
             prev_cancel: false,
+            centelhas: Vec::new(),
             masmorra: None,
             recorde_masmorra: 0,
             room,
@@ -3822,6 +3843,63 @@ impl House {
         true
     }
 
+    /// Monstro que acabou de cair solta a centelha de luz dele (meia seta,
+    /// ou uma inteira dos fortes).
+    fn solta_centelhas(&mut self) {
+        for m in &mut self.mobs {
+            if m.alive() || m.deu_luz {
+                continue;
+            }
+            m.deu_luz = true;
+            self.centelhas.push(Centelha {
+                x: m.x,
+                y: m.y + 1.0,
+                z: m.z + 8.0,
+                vz: 70.0,
+                meias: if m.kind.forte() { 2 } else { 1 },
+                t: crate::rng::rnd() * 3.0,
+            });
+        }
+    }
+
+    /// As centelhas pulam, assentam boiando e o gato pega encostando
+    /// (se estiver faltando vida).
+    fn step_centelhas(&mut self, dt: f64) {
+        if self.centelhas.is_empty() {
+            return;
+        }
+        let (cx, cy) = (self.cat.x, self.cat.y);
+        let mut pegas = Vec::new();
+        for (i, c) in self.centelhas.iter_mut().enumerate() {
+            c.t += dt;
+            c.vz -= 260.0 * dt;
+            c.z += c.vz * dt;
+            if c.z < 5.0 {
+                c.z = 5.0;
+                c.vz = c.vz.abs() * 0.35;
+                if c.vz < 12.0 {
+                    c.vz = 0.0;
+                }
+            }
+            // Puxada de leve quando o gato chega perto.
+            let (dx, dy) = (cx - c.x, cy - c.y);
+            let d = dx.hypot(dy);
+            if d < 26.0 && self.manual && !self.hud.full() {
+                let k = (1.0 - d / 26.0) * 90.0 * dt / d.max(1e-6);
+                c.x += dx * k;
+                c.y += dy * k;
+            }
+            if self.manual && d < CENTELHA_PEGA && !self.hud.full() && c.t > 0.35 {
+                pegas.push(i);
+            }
+        }
+        for i in pegas.into_iter().rev() {
+            let c = self.centelhas.remove(i);
+            self.hud.heal_halves(c.meias);
+            self.burst(c.x, c.y - c.z, 0xfff6c8, 6 + 4 * c.meias as usize);
+        }
+    }
+
     /// Desce para o nível `nivel` da masmorra infinita: uma sala de caverna
     /// sorteada, com pedras e monstros sorteados. Quando o último monstro
     /// cai, a escada abre no meio da sala e leva ao próximo nível.
@@ -3990,10 +4068,7 @@ impl House {
                 {
                     let prox = m.nivel + 1;
                     // Descendo, recupera meia seta.
-                    let total = (self.hud.lives as i32 * 2 - self.hud.cracked as i32 + 1)
-                        .min(MAX_LIVES as i32 * 2);
-                    self.hud.lives = ((total + 1) / 2) as u8;
-                    self.hud.cracked = total % 2 == 1;
+                    self.hud.heal_halves(1);
                     self.entra_masmorra(prox);
                 }
             }
@@ -4001,6 +4076,7 @@ impl House {
     }
 
     fn arrived(&mut self) {
+        self.centelhas.clear();
         self.look_off = (0.0, 0.0);
         self.fade = 0.45;
         self.door_cool = 0.5;
@@ -4775,6 +4851,11 @@ impl House {
                 v.push((x as f64, y as f64, r * pulse));
             }
         }
+        // As centelhas de luz no chão.
+        for c in &self.centelhas {
+            let r = if c.meias >= 2 { 24.0 } else { 17.0 };
+            v.push((c.x, c.y - c.z, r * (1.0 + 0.1 * (c.t * 4.0).sin())));
+        }
         // A escada aberta da masmorra solta uma luz fraca lá de baixo.
         if let Some(Masmorra {
             meio,
@@ -4933,10 +5014,15 @@ impl House {
             self.arrows.append(&mut self.cat.shots);
             self.do_pedidos();
             self.step_arrows(d);
+            self.solta_centelhas();
             self.step_efeitos(d);
+            self.solta_centelhas();
             self.step_ball(d);
             self.step_mobs(d);
+            self.solta_centelhas();
             self.step_pedras(d);
+            self.solta_centelhas();
+            self.step_centelhas(d);
             self.step_masmorra(d);
             self.step_cenario(d);
             self.povo
@@ -5884,6 +5970,19 @@ impl Hud {
         }
     }
 
+    /// Ganha `halves` meias setas (até encher).
+    pub fn heal_halves(&mut self, halves: u8) {
+        let total =
+            (self.lives as i32 * 2 - self.cracked as i32 + halves as i32).min(MAX_LIVES as i32 * 2);
+        self.lives = ((total + 1) / 2) as u8;
+        self.cracked = total % 2 == 1;
+    }
+
+    /// Vida toda cheia.
+    pub fn full(&self) -> bool {
+        self.lives == MAX_LIVES && !self.cracked
+    }
+
     /// Enche tudo.
     pub fn refill(&mut self) {
         self.lives = MAX_LIVES;
@@ -6291,11 +6390,86 @@ pub fn render_fx(house: &House, out: &mut [u32]) {
         shift(out, w, h, sx, sy);
     }
     render_dark(house, out);
+    render_centelhas(house, out);
     // Ao trocar de mapa a tela vem do escuro.
     if house.fade > 0.0 {
         let a = (house.fade / 0.45).min(1.0) * 0.9;
         for p in out.iter_mut() {
             *p = blend(*p, 0x0b0d12, a);
+        }
+    }
+}
+
+/// As centelhas de luz: um prisminha (losango) boiando para cima e para
+/// baixo, com as cores do arco-íris passando devagar, miolo branco, um halo
+/// fraco, a sombra no chão e, de vez em quando, uma estrelinha de brilho.
+/// Desenhadas por cima do escuro (elas são luz).
+pub fn render_centelhas(house: &House, out: &mut [u32]) {
+    if house.centelhas.is_empty() {
+        return;
+    }
+    let (vx, vy, w, h) = house.view();
+    let (sx, sy) = house.shake_offset();
+    let mut put = |x: i32, y: i32, c: u32, a: f64| {
+        let (x, y) = (x - vx + sx, y - vy + sy);
+        if x >= 0 && y >= 0 && x < w && y < h {
+            let i = (y * w + x) as usize;
+            out[i] = blend(out[i], c, a);
+        }
+    };
+    // Cores do prisma, uma depois da outra.
+    const PRISMA: [u32; 6] = [0xff8a8a, 0xffc070, 0xfff08a, 0x9cf0a0, 0x8ac8ff, 0xc49cff];
+    for c in &house.centelhas {
+        let big = c.meias >= 2;
+        let bob = (c.t * 3.2).sin() * 2.5;
+        let (x, gy) = (c.x.round() as i32, c.y.round() as i32);
+        let y = (c.y - c.z - bob).round() as i32;
+        // Sombra no chão (menor quando ela sobe).
+        let sw = if big { 4 } else { 3 };
+        for ox in -sw..=sw {
+            put(x + ox, gy, 0x000000, 0.28);
+        }
+        // Halo.
+        let hr = if big { 9 } else { 7 };
+        for oy in -hr..=hr {
+            for ox in -hr..=hr {
+                let d = ((ox * ox + oy * oy) as f64).sqrt();
+                if d <= hr as f64 && d > 1.5 {
+                    put(
+                        x + ox,
+                        y + oy,
+                        0xfff6d8,
+                        0.34 * (1.0 - d / hr as f64) + 0.03,
+                    );
+                }
+            }
+        }
+        // O prisminha: losango de raio 2 (ou 3), cor que passa.
+        let r: i32 = if big { 4 } else { 3 };
+        let k = ((c.t * 1.5) as usize) % PRISMA.len();
+        for oy in -r..=r {
+            let half = r - oy.abs();
+            for ox in -half..=half {
+                let col = PRISMA[(k + (ox + r) as usize / 2) % PRISMA.len()];
+                put(x + ox, y + oy, col, 1.0);
+            }
+        }
+        put(x, y, 0xffffff, 1.0);
+        put(x - 1, y - 1, 0xffffff, 0.8);
+        put(x + 1, y, 0xffffff, 0.7);
+        put(x, y + 1, 0xffffff, 0.7);
+        // Estrelinha de brilho piscando.
+        let tw = (c.t * 2.3).fract();
+        if tw < 0.18 {
+            let a = 1.0 - tw / 0.18;
+            let l = if big { 5 } else { 4 };
+            for d in 1..=l {
+                let al = a * (1.0 - d as f64 / (l + 1) as f64);
+                put(x + r + d, y, 0xffffff, al);
+                put(x - r - d, y, 0xffffff, al);
+                put(x, y - r - d, 0xffffff, al);
+                put(x, y + r + d, 0xffffff, al);
+            }
         }
     }
 }

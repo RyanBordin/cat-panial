@@ -282,6 +282,11 @@ impl Kind {
         ARTES[self.idx()].regiao
     }
 
+    /// Monstro forte (4 golpes ou mais): solta um coração inteiro de luz.
+    pub fn forte(self) -> bool {
+        self.stats().hp >= 4
+    }
+
     fn stats(self) -> Stats {
         match self {
             Kind::Gosma => Stats {
@@ -606,6 +611,8 @@ pub struct Mob {
     pub cuspe: Option<(f64, f64, f64, (f64, f64))>,
     /// Seixo que mora na areia (o do oásis sem água) em vez da água.
     pub na_terra: bool,
+    /// Já soltou a centelha de luz ao morrer.
+    pub deu_luz: bool,
 }
 
 /// Seixo: até onde enxerga e cospe, a velocidade da pedrinha (pixels do
@@ -665,6 +672,7 @@ impl Mob {
             clink: 0.0,
             cuspe: None,
             na_terra: false,
+            deu_luz: false,
         };
         if kind.is_seixo() {
             // Começa afundado, esperando.

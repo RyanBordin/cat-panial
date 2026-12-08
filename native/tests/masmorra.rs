@@ -157,14 +157,44 @@ fn filme_masmorra() {
     let mut caminho: Vec<(f64, f64)> = Vec::new();
     let mut alvo_nivel = 0;
     let niveis = 3;
+    h.hud.lives = 2;
     for k in 0..60 * 120 {
-        h.hud.refill();
+        // Sem desmaiar no filme, mas mostrando a vida voltando.
+        if h.hud.lives <= 1 {
+            h.hud.lives = 2;
+        }
         let nivel = h.nivel_masmorra().unwrap_or(0);
         if nivel > niveis {
             break;
         }
         let aberta = h.masmorra.as_ref().and_then(|m| m.aberta.map(|_| m.meio));
-        let inp = if let Some(meio) = aberta {
+        let luz = (!h.hud.full())
+            .then(|| {
+                h.centelhas
+                    .iter()
+                    .filter(|c| c.t > 0.4)
+                    .map(|c| (c.x, c.y))
+                    .min_by(|a, b| {
+                        let da = (a.0 - h.cat.x).hypot(a.1 - h.cat.y);
+                        let db = (b.0 - h.cat.x).hypot(b.1 - h.cat.y);
+                        da.total_cmp(&db)
+                    })
+            })
+            .flatten()
+            .filter(|_| h.mobs.iter().all(|m| !m.alive()) || aberta.is_some());
+        let inp = if let Some((lx, ly)) = luz {
+            let g = h.room.nearest_free(lx, ly);
+            let p = g.and_then(|g| h.room.path(h.cat.x, h.cat.y, g));
+            let (tx, ty) = p.and_then(|p| p.first().copied()).unwrap_or((lx, ly));
+            let (dx, dy) = (tx - h.cat.x, ty - h.cat.y);
+            let d = dx.hypot(dy).max(1e-6);
+            alvo_nivel = 0;
+            Input {
+                dx: dx / d * 0.7,
+                dy: dy / d * 0.7,
+                ..Default::default()
+            }
+        } else if let Some(meio) = aberta {
             // Vai até a escada pelo caminho livre.
             if alvo_nivel != nivel {
                 alvo_nivel = nivel;
@@ -224,7 +254,11 @@ fn filme_masmorra() {
             }
         };
         let antes = h.masmorra.as_ref().map(|m| (m.nivel, m.aberta.is_some()));
+        let tinha = h.centelhas.len();
         h.step(1.0 / 60.0, &inp);
+        if h.centelhas.len() != tinha {
+            eprintln!("quadro {n}: centelhas {}", h.centelhas.len());
+        }
         if antes != h.masmorra.as_ref().map(|m| (m.nivel, m.aberta.is_some())) {
             eprintln!(
                 "quadro {n}: {:?}",
@@ -237,6 +271,7 @@ fn filme_masmorra() {
         let (_, _, w, hh) = h.view();
         casa::render_world(&h, &look, &mut buf);
         casa::render_fx(&h, &mut buf);
+        casa::render_hud(&h.hud, w, hh, &mut buf);
         let z = prismo::ui::ZOOM;
         let (cw, ch) = (w * z, hh * z);
         ui.clear();
@@ -260,4 +295,56 @@ fn filme_masmorra() {
         std::fs::write(format!("{dir}/m-{n:05}.ppm"), s).unwrap();
         n += 1;
     }
+}
+
+#[test]
+fn monstro_morto_solta_centelha_que_cura() {
+    use prismo::monstros::{Kind, Mob};
+    let Some(mut h) = casa() else { return };
+    prismo::rng::seed(4);
+    h.comeca_masmorra();
+    let (cx, cy) = (h.cat.x, h.cat.y);
+    h.mobs.clear();
+    // Um fraco (meia seta) e um forte (seta inteira), longe do gato.
+    for (k, dx) in [(Kind::Morcego, 60.0), (Kind::Golem, -60.0)] {
+        let c = h.room.nearest_free(cx + dx, cy).unwrap();
+        let (x, y) = Room::center(c);
+        let mut m = Mob::new(k, x, y);
+        m.awake = true;
+        h.mobs.push(m);
+    }
+    assert!(!Kind::Morcego.forte() && Kind::Golem.forte());
+    for _ in 0..60 {
+        for m in &mut h.mobs {
+            let (x, y) = (m.x, m.y);
+            m.inv = 0.0;
+            m.hit_for(x + 1.0, y, 10.0, 1e6);
+        }
+        h.hit_cool = 9.0;
+        h.step(1.0 / 30.0, &Input::default());
+    }
+    assert_eq!(h.centelhas.len(), 2, "uma centelha por monstro");
+    let mut meias: Vec<u8> = h.centelhas.iter().map(|c| c.meias).collect();
+    meias.sort();
+    assert_eq!(meias, vec![1, 2]);
+    // Boiando no ar, longe do chão.
+    assert!(h.centelhas.iter().all(|c| c.z >= 5.0));
+    // Com a vida cheia o gato passa por cima e ela fica.
+    let c0 = h.centelhas[0];
+    h.put_cat(c0.x, c0.y);
+    h.hud.refill();
+    h.step(0.1, &Input::default());
+    assert_eq!(h.centelhas.len(), 2);
+    // Machucado, pega e cura.
+    h.hud.hurt_by(3);
+    let antes = h.hud.lives as i32 * 2 - h.hud.cracked as i32;
+    for _ in 0..10 {
+        h.step(1.0 / 30.0, &Input::default());
+    }
+    assert_eq!(h.centelhas.len(), 1, "pegou a de perto");
+    let depois = h.hud.lives as i32 * 2 - h.hud.cracked as i32;
+    assert_eq!(depois - antes, c0.meias as i32);
+    // Trocar de mapa leva as centelhas embora.
+    h.comeca_masmorra();
+    assert!(h.centelhas.is_empty());
 }
