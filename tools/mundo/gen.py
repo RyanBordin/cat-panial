@@ -78,6 +78,24 @@ P['arbusto_flores'] = tight(SUN, 16 * 32, 12 * 32, 32, 32)
 for k, (c, r) in {'janela': (0, 8), 'janela2': (2, 8), 'porta_casa': (7, 7)}.items():
     P[k] = tight(SUN, c * 32, r * 32, 32 if k != 'porta_casa' else 96, 32 if k != 'porta_casa' else 96)
 
+# Peças de cenário nossas (tools/cenario): as refeitas em cima das compradas
+# (mesmos nomes) e as novas, com o quadro parado em cenario-pecas.png. O jogo
+# anima as que mexem pelo nome.
+sys.path.insert(0, os.path.join(HERE, '..', 'cenario'))
+import exporta as _cen  # noqa: E402
+_cen_img, _cen_pos = _cen.folha()
+_sheets['mapas/cenario-pecas.png'] = _cen_img
+CEN_KIND = {}
+_de_rivera = _cen.de_rivera()
+for _n, (_x, _y, _w, _h, _k) in _cen_pos.items():
+    if _n in _de_rivera:
+        continue
+    P[_n] = ('mapas/cenario-pecas.png', _x, _y, _w, _h)
+    CEN_KIND[_n] = _k
+_cen_img.save(os.path.join(OUT, 'cenario-pecas.png'))
+if WRITE:
+    _cen.rust()
+
 # Peças desenhadas aqui (cerca de lado, molduras, capacho): vão em
 # mundo-pecas.png.
 EXTRA = {}
@@ -197,6 +215,8 @@ class Map:
 
     def thing(self, n, x, yb, pe=None, name=None, kind='chao'):
         """x = esquerda, yb = linha de baixo (pixels)."""
+        if kind == 'chao' and CEN_KIND.get(n, 'chao') != 'chao':
+            kind = CEN_KIND[n]
         self.objs.append((name or n, n, int(x), int(yb), kind, pe))
 
     def thing_c(self, n, cx, yb, pe=None, name=None, kind='chao'):
@@ -255,7 +275,7 @@ class Map:
         s.append(f' <layer id="1" name="chao" width="{self.cols}" height="{self.rows}">\n  <data encoding="csv">\n{csv(grid + 1)}\n</data>\n </layer>')
         col = np.where(self.solid, blk + 1, 0)
         s.append(f' <layer id="2" name="bloqueio" width="{self.cols}" height="{self.rows}" opacity="0.6">\n  <data encoding="csv">\n{csv(col)}\n</data>\n </layer>')
-        for lid, (gname, kinds) in enumerate([('no_chao', ('tapete', 'parede')), ('coisas', ('chao',))], start=3):
+        for lid, (gname, kinds) in enumerate([('no_chao', ('tapete', 'parede')), ('coisas', ('chao', 'livre'))], start=3):
             out = [f' <objectgroup id="{lid}" name="{gname}">']
             for nm, n, x, yb, kind, pe in sorted(self.objs, key=lambda o: o[3]):
                 if kind not in kinds:
@@ -416,6 +436,61 @@ def scatter(m, t, where, names, r, seed, pe=7, keep=None):
         if keep is not None and keep[max(0, y - 6):y + 2, max(0, x - w // 2):x + w // 2].any():
             continue
         m.thing_c(n, x, y + 2, pe=pe if 'pedra' not in n else 10)
+# Enfeites nossos (tools/cenario): flores do campo, capim, samambaias,
+# cogumelos, galhos, pedrinhas, tocos e troncos. O gato passa por dentro das
+# plantas (e elas sacodem).
+FLORES_CAMPO = [n for n in CEN_KIND if n.startswith('flor_')]
+MATO = ['capim0', 'capim1', 'capim2', 'capim3', 'capim_seco', 'samambaia0', 'samambaia1', 'samambaia2']
+MIUDO = ['galho0', 'galho1', 'galho2', 'galho3', 'pedrinhas0', 'pedrinhas1', 'pedrinhas2',
+         'cogumelo_vermelho', 'cogumelo_marrom', 'cogumelo_roxo']
+TRONCOS = ['tronco', 'tronco_30', 'tronco_55', 'tronco_80', 'tronco_100', 'tronco_125', 'tronco_150', 'tronco_172',
+           'tronco_musgo', 'tronco_fino', 'tronco_fino_v', 'toco', 'toco_pequeno', 'toco_grande']
+
+def occupied(m, t):
+    """Onde já tem objeto (o pé de cada um, com folga)."""
+    occ = t.blocked.copy()
+    for _, n, x, yb, kind, pe in m.objs:
+        if kind in ('parede',):
+            continue
+        w = m.pieces[n][3]
+        occ[max(0, yb - 10):yb + 4, max(0, x - 2):x + w + 2] = True
+    return occ
+
+def enfeitar(m, t, where, seed, r=28, mix=(0.35, 0.35, 0.2, 0.1), tries=12000):
+    """Espalha enfeites onde `where` (flores, mato, miúdos, troncos)."""
+    rr = random.Random(seed)
+    occ = occupied(m, t)
+    pts = t.poisson(where & ~occ, r, tries=tries, seed=seed)
+    pools = [FLORES_CAMPO, MATO, MIUDO, TRONCOS]
+    n_ok = 0
+    for x, y in pts:
+        pool = rr.choices(pools, mix)[0]
+        n = rr.choice(pool)
+        w = m.pieces[n][3]
+        if occ[max(0, y - 8):y + 3, max(0, x - w // 2):x + w // 2].any():
+            continue
+        if pool is TRONCOS:
+            if not where[max(0, y - 14):y + 2, max(0, x - w // 2):min(t.W, x + w // 2)].all():
+                continue
+            m.thing_c(n, x, y + 2, pe=8 if 'toco' in n else 6)
+            occ[max(0, y - 16):y + 6, max(0, x - w // 2 - 4):x + w // 2 + 4] = True
+        else:
+            # tufos em grupinho às vezes (2 a 3 juntos)
+            m.thing_c(n, x, y + 2)
+            occ[max(0, y - 6):y + 4, max(0, x - w // 2):x + w // 2] = True
+            if pool is not MIUDO and rr.random() < 0.35:
+                x2, y2 = x + rr.choice([-1, 1]) * rr.randrange(8, 14), y + rr.randrange(-4, 5)
+                if 0 < x2 < t.W and 0 < y2 < t.H and where[y2, x2] and not occ[y2, x2]:
+                    m.thing_c(rr.choice(pool), x2, y2 + 2)
+                    occ[max(0, y2 - 6):y2 + 4, max(0, x2 - 6):x2 + 6] = True
+        n_ok += 1
+    return n_ok
+
+def ponte_nova(t, x0, y0, x1, y1, seed=0):
+    """Ponte de tábuas nossa por cima do retângulo da ponte."""
+    img = _cen.C.ponte(x1 - x0 - 6, y1 - y0 - 2, seed).img()
+    t.stamp(img, (x0 + x1) // 2 - img.size[0] // 2, y0 + (y1 - y0) // 2 - img.size[1] // 2 - 1)
+
 # --- Corredor das molduras --------------------------------------------------
 def corredor():
     m = Map('corredor', 60, 11)
@@ -600,7 +675,14 @@ def jardim():
     for x, y in [(690, 250), (520, 400), (330, 560), (260, 640)]:
         m.thing_c('poste', x, y, pe=5)
     for x, y in [(240, 380), (440, 690), (860, 470), (190, 560), (620, 650), (900, 560)]:
-        m.thing_c(rr.choice(['arbusto', 'topiaria', 'arbusto_flor']), x, y, pe=8)
+        m.thing_c(rr.choice(['arbusto', 'topiaria', 'arbusto_flor', 'arbusto_v', 'arbusto_flor_v', 'roseira_v']), x, y, pe=8)
+    # Flores do campo e capim pelo gramado (perto da cerca e das árvores).
+    lawn = inside & ~path & ~t.water & ~t.face & ~ndimage.binary_dilation(path | t.water, iterations=4)
+    lawn[:house_base + 30, hx0 - 10:hx1 + 10] = False
+    enfeitar(m, t, lawn, 41, r=34, mix=(0.6, 0.3, 0.1, 0.0))
+    # Fora da cerca: mato e flores na beira da mata.
+    out_rim = outside & ~t.blocked & ~exit_p & ndimage.binary_dilation(t.blocked, iterations=6)
+    enfeitar(m, t, out_rim & ~ndimage.binary_dilation(inside, iterations=10), 42, r=30, mix=(0.3, 0.5, 0.2, 0.0))
     m.thing_c('topiaria_vaso', door[0] + 30, house_base + 22, pe=6)
     m.thing_c('topiaria_vaso', door[0] - 30, house_base + 22, pe=6)
     m.thing_c('vaso_flor', hx0 + 60, house_base + 20, pe=6)
@@ -684,6 +766,7 @@ def floresta():
         x0, x1 = cxm - 18, cxm + 18
         y0, y1 = ys.min() - 6, ys.max() + 6
         t.bridge_at(x0, y0, x1, y1)
+        ponte_nova(t, x0, y0, x1, y1, i)
     t.stairs = path.copy()
     t.cliffs(EARTH, (134, 168, 112))
     # Mata em volta de tudo que não é trilha nem clareira nem água.
@@ -698,7 +781,20 @@ def floresta():
     far_path = ~ndimage.binary_dilation(path, iterations=18)
     scatter(m, t, inner & far_path, ['arvore', 'betula', 'arvore_outono', 'arvore_seca', 'arbusto', 'arbusto_flor',
                                      'pedra', 'pedra2', 'pedra_musgo', 'pedregulho', 'tronco', 'pedra_pequena',
-                                     'cipreste', 'menir'], 64, 12)
+                                     'cipreste', 'menir', 'arvore_v', 'arvore_outono_v', 'betula_v', 'arvore_seca_v',
+                                     'arbusto_v', 'arbusto_escuro', 'arbusto_escuro_v', 'arbusto_outono',
+                                     'arbusto_flor_v', 'pedra_v', 'pedra_musgo_v', 'pedregulho_v', 'menir_v',
+                                     'pedra_media', 'pedra_musgo_grande', 'pedregulho_pequeno', 'pedra_azul',
+                                     'pedra_azul_pequena', 'tronco_30', 'tronco_125', 'tronco_musgo', 'toco_grande'], 58, 12)
+    # Moitas na beira da mata (o gato passa raspando e elas sacodem).
+    rim = walk & ~path & ndimage.binary_dilation(~keep, iterations=3) & ~t.face & ~t.water
+    scatter(m, t, rim, ['arbusto', 'arbusto_v', 'arbusto_escuro', 'arbusto_escuro_v', 'arbusto_flor',
+                        'arbusto_flor_v', 'arbusto_outono', 'samambaia0', 'samambaia2'], 46, 21, keep=occupied(m, t))
+    # Enfeites miúdos: nas clareiras, na beira das trilhas e da mata.
+    edge_path = ndimage.binary_dilation(path, iterations=12) & ~ndimage.binary_dilation(path, iterations=3)
+    soft = walk & ~path & ~t.face & ~t.water & ~ndimage.binary_dilation(t.stairs & ~path, iterations=2)
+    enfeitar(m, t, soft & edge_path, 31, r=26, mix=(0.4, 0.4, 0.2, 0.0))
+    enfeitar(m, t, soft & ~edge_path, 32, r=34, mix=(0.32, 0.32, 0.22, 0.14))
     # Bordas do mapa: bloqueadas (menos as saídas).
     m.ground = Image.fromarray(t.img)
     m.block(0, 0, W, 8); m.block(0, H - 8, W, H); m.block(0, 0, 8, H); m.block(W - 8, 0, W, H)

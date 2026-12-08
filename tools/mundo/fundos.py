@@ -377,7 +377,7 @@ for n, im in [('grade_ferro', make_grade()),
               ('cogumelos_luz', make_mushrooms()), ('ossos', make_bones()), ('lampiao', make_lantern()),
               ('rocha', make_boulder(22, 16, 1)), ('rocha2', make_boulder(14, 10, 2)), ('rocha3', make_boulder(30, 20, 3)),
               ('brilho', make_glint()),
-              ('varal', make_varal()), ('lenha', make_lenha()), ('toco', make_toco()), ('regador', make_regador()),
+              ('varal', make_varal()), ('lenha', make_lenha()), ('regador', make_regador()),
               ('carrinho', make_carrinho()), ('capacho', gen.make_mat())]:
     NEW[n] = im
 
@@ -388,6 +388,8 @@ FROM_GEN = ['poco', 'cerca', 'mudas', 'flores_verm', 'saco', 'flores_brancas', '
             'arbusto', 'arbusto_flor', 'arvore_seca', 'girassol', 'anao', 'repolhos', 'pedra', 'pedra2', 'pedra3',
             'pedra_musgo', 'pedregulho', 'pedra_pequena', 'tronco', 'janela', 'porta_casa', 'arvore_grande']
 FP = {n: P[n] for n in FROM_GEN}
+# As nossas de cenário (tools/cenario): todas, com o toco novo.
+FP.update({n: P[n] for n in gen.CEN_KIND})
 
 def write_pieces():
     W = sum(i.size[0] + 1 for i in NEW.values())
@@ -610,8 +612,11 @@ def quintal():
     # Moitas, pedras e flores soltas pelo resto.
     loose = free & (t.height == 1) & ~ndimage.binary_dilation(path, iterations=6) & ~keep
     scatter(m, t, loose & ~ring, ['arbusto', 'arbusto_flor', 'flores_verm', 'flores_amarelas', 'flores_azuis',
-                                   'flores_brancas', 'roseira', 'girassol', 'pedra_pequena', 'pedra3'], 46, 5,
+                                   'flores_brancas', 'roseira', 'girassol', 'pedra_pequena', 'pedra3', 'arbusto_v',
+                                   'arbusto_flor_v', 'roseira_v', 'pedra_media'], 46, 5,
             keep=t.blocked)
+    # Flores do campo, capim e miudezas (o gato passa por dentro).
+    gen.enfeitar(m, t, loose, 51, r=30, mix=(0.45, 0.35, 0.2, 0.0))
     m.ground = Image.fromarray(t.img)
     m.block(0, 0, W, 8); m.block(0, H - 8, W, H); m.block(0, 0, 8, H); m.block(W - 8, 0, W, H)
     terrain_solid(t, m)

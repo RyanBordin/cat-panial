@@ -89,6 +89,9 @@ fn do_quarto_ate_a_grade_da_caverna_e_de_volta() {
     assert!(walk_rec(&mut h, "caverna", &mut |_| {}));
     assert_eq!(h.place(), "caverna");
     assert!(h.dark());
+    // Os monstros da caverna derrubariam o gato no caminho (ele acordaria
+    // em casa e o teste acharia que a grade abriu): aqui só a grade conta.
+    h.mobs.clear();
     // A grade não abre: aviso de chave, e o gato continua na caverna.
     assert!(!walk_rec(&mut h, "caverna_funda", &mut |_| {}));
     assert_eq!(h.place(), "caverna");
