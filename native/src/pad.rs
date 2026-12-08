@@ -41,6 +41,8 @@ pub struct PadInput {
     /// Segurando A (lá no alto, olhar longe).
     pub roll_held: bool,
     pub toggle: bool,
+    /// Abrir o menu da pausa.
+    pub menu: bool,
     /// Combate: X bate (ou atira mirando), B segura o escudo, gatilho
     /// esquerdo mira (o analógico direito aponta).
     pub attack: bool,
@@ -58,7 +60,10 @@ pub struct PadMap {
 }
 
 impl PadMap {
-    pub fn map(&mut self, raw: Option<RawPad>) -> PadInput {
+    /// Lê o controle com os botões que o jogador escolheu (`c`). O
+    /// analógico esquerdo sempre anda e o direito sempre mira.
+    pub fn map(&mut self, raw: Option<RawPad>, c: &crate::controles::Controles) -> PadInput {
+        use crate::controles::Acao;
         let Some(g) = raw else {
             self.prev = 0;
             return PadInput::default();
@@ -74,21 +79,23 @@ impl PadMap {
         let mut dx = stick(g.lx).clamp(-1.0, 1.0);
         // No controle, para cima é positivo; no mapa, para baixo.
         let mut dy = (-stick(g.ly)).clamp(-1.0, 1.0);
-        let b = g.buttons;
-        if b & DPAD_LEFT != 0 {
+        let b = crate::controles::bits(&g);
+        let held = |a: Acao| c.botao(a, b);
+        if held(Acao::Esquerda) {
             dx = -1.0;
         }
-        if b & DPAD_RIGHT != 0 {
+        if held(Acao::Direita) {
             dx = 1.0;
         }
-        if b & DPAD_UP != 0 {
+        if held(Acao::Cima) {
             dy = -1.0;
         }
-        if b & DPAD_DOWN != 0 {
+        if held(Acao::Baixo) {
             dy = 1.0;
         }
         let pressed = b & !self.prev;
         self.prev = b;
+        let hit = |a: Acao| c.botao(a, pressed);
         let (ax, ay) = (
             stick(g.rx).clamp(-1.0, 1.0),
             (-stick(g.ry)).clamp(-1.0, 1.0),
@@ -96,17 +103,92 @@ impl PadMap {
         PadInput {
             dx,
             dy,
-            run: g.right_trigger > 60 || b & BTN_RB != 0,
-            action: pressed & BTN_Y != 0,
-            roll: pressed & BTN_A != 0,
-            roll_held: b & BTN_A != 0,
-            toggle: pressed & START != 0,
-            attack: pressed & BTN_X != 0,
-            attack_held: b & BTN_X != 0,
-            guard: b & BTN_B != 0,
-            // LT ou LB: a habilidade da classe (o laranja mira o arco).
-            aim: g.left_trigger > 60 || b & BTN_LB != 0,
+            run: held(Acao::Correr),
+            action: hit(Acao::Acao),
+            roll: hit(Acao::Rolar),
+            roll_held: held(Acao::Rolar),
+            toggle: hit(Acao::Controlar),
+            menu: hit(Acao::Menu),
+            attack: hit(Acao::ArmaPrimaria),
+            attack_held: held(Acao::ArmaPrimaria),
+            guard: held(Acao::ArmaSecundaria),
+            aim: held(Acao::Habilidade),
             aim_dir: (ax.hypot(ay) > 0.3).then_some((ax, ay)),
+        }
+    }
+}
+
+/// O controle nos menus (fixo, não muda com a troca de botões): direcional
+/// ou analógico escolhem, A confirma, B volta. Só o aperto conta; segurar
+/// uma direção repete devagar.
+#[derive(Default)]
+pub struct PadMenu {
+    prev: u16,
+    /// Direção segurada e quadros até repetir.
+    hold: (u16, u32),
+}
+
+/// O que o controle fez no menu neste quadro.
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+pub struct PadNav {
+    pub up: bool,
+    pub down: bool,
+    pub left: bool,
+    pub right: bool,
+    pub enter: bool,
+    pub back: bool,
+    /// Botões que desceram agora (para trocar o botão de uma ação).
+    pub novo: u16,
+    /// Nada apertado.
+    pub solto: bool,
+}
+
+impl PadMenu {
+    pub fn read(&mut self, raw: Option<RawPad>) -> PadNav {
+        let Some(g) = raw else {
+            self.prev = 0;
+            return PadNav {
+                solto: true,
+                ..PadNav::default()
+            };
+        };
+        let mut b = crate::controles::bits(&g);
+        let solto = b == 0 && g.lx.unsigned_abs() < 16000 && g.ly.unsigned_abs() < 16000;
+        // O analógico vira direcional nos menus.
+        if g.lx < -16000 {
+            b |= DPAD_LEFT;
+        }
+        if g.lx > 16000 {
+            b |= DPAD_RIGHT;
+        }
+        if g.ly > 16000 {
+            b |= DPAD_UP;
+        }
+        if g.ly < -16000 {
+            b |= DPAD_DOWN;
+        }
+        let novo = crate::controles::bits(&g) & !self.prev;
+        let mut pressed = b & !self.prev;
+        self.prev = b;
+        // Segurando a direção: repete depois de um tempinho.
+        let dir = b & (DPAD_UP | DPAD_DOWN | DPAD_LEFT | DPAD_RIGHT);
+        if dir != 0 && dir == self.hold.0 {
+            self.hold.1 += 1;
+            if self.hold.1 > 24 && self.hold.1 % 6 == 0 {
+                pressed |= dir;
+            }
+        } else {
+            self.hold = (dir, 0);
+        }
+        PadNav {
+            up: pressed & DPAD_UP != 0,
+            down: pressed & DPAD_DOWN != 0,
+            left: pressed & DPAD_LEFT != 0,
+            right: pressed & DPAD_RIGHT != 0,
+            enter: pressed & BTN_A != 0,
+            back: pressed & BTN_B != 0,
+            novo,
+            solto,
         }
     }
 }

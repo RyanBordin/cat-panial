@@ -11,6 +11,7 @@ pub mod casa;
 pub mod cenario;
 pub mod classes;
 pub mod config;
+pub mod controles;
 pub mod efeitos;
 pub mod fonte;
 pub mod frames;
@@ -24,6 +25,7 @@ pub mod povo;
 pub mod rng;
 pub mod som;
 pub mod tocador;
+pub mod tela_controles;
 pub mod ui;
 pub mod world;
 

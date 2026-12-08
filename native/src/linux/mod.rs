@@ -138,9 +138,35 @@ fn keysyms_of(vk: u16) -> &'static [u32] {
         0x6D => &[0xffad],          // - do teclado numérico
         0xBB => &[0x3d, 0x2b],      // = e +
         0xBD => &[0x2d, 0x5f],      // - e _
+        0xBC => &[0x2c, 0x3c],      // , e <
+        0xBE => &[0x2e, 0x3e],      // . e >
+        0x12 => &[0xffe9, 0xffea, 0xfe03], // Alt (e AltGr)
+        // Números de cima: o símbolo sem Shift é o próprio número.
+        0x30..=0x39 => &DIGITOS[(vk - 0x30) as usize..(vk - 0x30) as usize + 1],
+        // Teclado numérico (com e sem o Num Lock).
+        0x60..=0x69 => &NUMPAD[(vk - 0x60) as usize],
+        0x70..=0x7B => &FS[(vk - 0x70) as usize..(vk - 0x70) as usize + 1],
         _ => &[],
     }
 }
+
+const DIGITOS: [u32; 10] = [0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39];
+const FS: [u32; 12] = [
+    0xffbe, 0xffbf, 0xffc0, 0xffc1, 0xffc2, 0xffc3, 0xffc4, 0xffc5, 0xffc6, 0xffc7, 0xffc8,
+    0xffc9,
+];
+const NUMPAD: [[u32; 2]; 10] = [
+    [0xffb0, 0xff9e],
+    [0xffb1, 0xff9c],
+    [0xffb2, 0xff99],
+    [0xffb3, 0xff9b],
+    [0xffb4, 0xff96],
+    [0xffb5, 0xff9d],
+    [0xffb6, 0xff98],
+    [0xffb7, 0xff95],
+    [0xffb8, 0xff97],
+    [0xffb9, 0xff9a],
+];
 
 /// As teclas apertadas agora (uma foto do teclado do X).
 pub struct Keys {
@@ -155,6 +181,7 @@ impl Keys {
         match vk {
             0x01 => return self.mask & u16::from(KeyButMask::BUTTON1) != 0,
             0x02 => return self.mask & u16::from(KeyButMask::BUTTON3) != 0,
+            0x04 => return self.mask & u16::from(KeyButMask::BUTTON2) != 0,
             _ => {}
         }
         let Some(codes) = self.codes.get(vk as usize) else {

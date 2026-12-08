@@ -18,6 +18,8 @@ fn settings() -> Settings {
         has_save: false,
         musica: 3,
         efeitos: 4,
+        controles: Default::default(),
+        controle: false,
     }
 }
 
@@ -145,8 +147,10 @@ fn editor_poe_espelha_apaga_e_desfaz() {
     let mut s = settings();
     let mut ui = Ui::new();
     ui.open(Screen::Pause);
-    ui.step(&key(|i| i.down = true), &mut s, &mut h);
-    ui.step(&key(|i| i.down = true), &mut s, &mut h);
+    // Continuar, Masmorra, Prismo, Quarto.
+    for _ in 0..3 {
+        ui.step(&key(|i| i.down = true), &mut s, &mut h);
+    }
     ui.step(&key(|i| i.enter = true), &mut s, &mut h);
     assert_eq!(ui.screen(), Some(Screen::Editor));
     assert!(ui.paused());
@@ -281,7 +285,8 @@ fn previa() {
             h: hh,
         };
         prismo::ui::upscale(&mut c, &room, h.room.data.w, h.room.data.h);
-        prismo::ui::draw_hint(&mut c, "Prismo", manual, hover);
+        let t = prismo::ui::Teclas::de(&Default::default(), false);
+        prismo::ui::draw_hint(&mut c, "Prismo", manual, hover, &t);
         let mut out = format!("P6 {w} {hh} 255\n").into_bytes();
         for p in px {
             out.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, p as u8]);

@@ -202,9 +202,9 @@ impl Classe {
         }
     }
 
-    /// Só o laranja rola no Espaço.
+    /// Todos os gatos rolam no Espaço (decisão do Ryan, 08/12).
     pub fn rola(self) -> bool {
-        self == Classe::Guerreiro
+        true
     }
 
     /// Velocidade de andar e correr (1 = a normal).
