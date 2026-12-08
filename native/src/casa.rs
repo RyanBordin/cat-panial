@@ -4995,7 +4995,33 @@ impl House {
 
     fn step_sem_som(&mut self, mut dt: f64, inp: &Input) {
         let mut inp = *inp;
-        self.hud.step(&inp, dt);
+        let (recarga, cor, combate) = {
+            let c = &self.cat;
+            let total = c.classe.recarga_f();
+            let mut r = if total > 0.0 { 1.0 - c.f_cool / total } else { 1.0 };
+            if c.classe == Classe::Curandeiro {
+                r = r.max(c.bencao);
+            }
+            let luta = c.atk > 0.0
+                || c.shot > 0.0
+                || c.guarding
+                || c.aiming.is_some()
+                || c.charge.is_some();
+            let (cx, cy) = (c.x, c.y);
+            let ameaca = self.mobs.iter().any(|m| {
+                m.alive()
+                    && matches!(
+                        m.state,
+                        crate::monstros::State::Chase
+                            | crate::monstros::State::Windup
+                            | crate::monstros::State::Dash
+                            | crate::monstros::State::Recover
+                    )
+                    && (m.x - cx).hypot(m.y - cy) < 160.0
+            });
+            (r, c.classe.cor_rgb(), self.manual && (luta || ameaca))
+        };
+        self.hud.tick(dt, recarga, cor, combate);
         if !self.manual {
             let c = &mut self.cat;
             c.roll = 0.0;
@@ -5989,28 +6015,64 @@ impl House {
     }
 }
 
-// --- Setas (vida) --------------------------------------------------------
+// --- Gema (vida e recarga) -------------------------------------------------
 //
-// As quatro teclas das setas (só os quadrados) no canto de baixo à esquerda,
-// transparentes. Cada tecla é uma vida: acende quando o gato anda para aquele lado, e a que
-// se perdeu (dano) fica apagada e não acende mais.
+// Uma gema facetada no canto de baixo à esquerda, sempre na tela, na cor da
+// pelagem. Cada vida é um lado: hexágono, pentágono, losango, triângulo. Meia
+// vida solta uma lasca que pisca. Quanto menos vida, mais cinza. A borda é a
+// recarga da habilidade do F: vai acendendo em volta e, quando fecha, brilha
+// nas cores da luz.
 
-/// Ordem das setas: cima, esquerda, baixo, direita.
-pub const UP: usize = 0;
-pub const LEFT: usize = 1;
-pub const DOWN: usize = 2;
-pub const RIGHT: usize = 3;
 pub const MAX_LIVES: u8 = 4;
-/// Qual seta apaga a cada dano (a de cima é a última que sobra).
-const LOSS_ORDER: [usize; 4] = [RIGHT, DOWN, LEFT, UP];
+/// Raio da gema, em pixels da HUD (cada um vale HUD_PX pixels do mapa).
+pub const GEMA_RAIO: f64 = 9.0;
+/// Tamanho do pixel da HUD em pixels do mapa (o mesmo do gato) quando a
+/// câmera tem HUD_BASE pixels de largura. Em mapas mostrados com outra
+/// largura (o quarto), o pixel acompanha, para a gema ter o mesmo tamanho na
+/// tela em todo lugar.
+pub const HUD_PX: f64 = 2.0;
+pub const HUD_BASE: f64 = 288.0;
+/// Segundos depois do último golpe ou ameaça até a gema sumir.
+pub const GEMA_SOME: f64 = 3.0;
+/// Cores da luz (o brilho quando a habilidade fica pronta).
+const LUZ: [u32; 4] = [0xff5a4e, 0xffd24a, 0x5fe08a, 0x5aa8ff];
+const ESCURO: u32 = 0x1a1622;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Lasca {
+    pub x: f64,
+    pub y: f64,
+    pub vx: f64,
+    pub vy: f64,
+    pub t: f64,
+    pub cor: u32,
+}
 
 #[derive(Clone, Debug)]
 pub struct Hud {
     pub lives: u8,
-    /// A próxima seta a apagar já perdeu metade (dano de meia vida).
+    /// A próxima vida a cair já perdeu metade (dano de meia vida).
     pub cracked: bool,
-    /// Brilho de cada seta, de 0 a 1.
-    pub glow: [f64; 4],
+    /// Relógio da HUD (segundos).
+    pub t: f64,
+    /// Tempo desde o último dano e a última cura.
+    pub hurt_t: f64,
+    pub heal_t: f64,
+    /// Recarga do F, de 0 (acabou de usar) a 1 (pronta).
+    pub recarga: f64,
+    /// Tempo desde que a recarga encheu.
+    pub ready_t: f64,
+    /// Cor da pelagem.
+    pub cor: u32,
+    /// Estilhaços do lado que caiu (em pixels da HUD, relativos ao centro).
+    pub lascas: Vec<Lasca>,
+    /// Quanto a gema aparece (0 = escondida, 1 = inteira). Ela só aparece
+    /// em combate: golpe, dano, cura, habilidade recarregando, monstro atrás.
+    pub visivel: f64,
+    /// Segundos desde o último sinal de combate.
+    pub calmo: f64,
+    last_halves: i32,
+    seed: u32,
 }
 
 impl Default for Hud {
@@ -6018,22 +6080,27 @@ impl Default for Hud {
         Hud {
             lives: MAX_LIVES,
             cracked: false,
-            glow: [0.0; 4],
+            t: 0.0,
+            hurt_t: 9.0,
+            heal_t: 9.0,
+            recarga: 1.0,
+            ready_t: 9.0,
+            cor: 0xe8893f,
+            lascas: Vec::new(),
+            visivel: 0.0,
+            calmo: 99.0,
+            last_halves: MAX_LIVES as i32 * 2,
+            seed: 0x9e37_79b9,
         }
     }
 }
 
 impl Hud {
-    pub fn alive(&self, key: usize) -> bool {
-        let lost = (MAX_LIVES - self.lives) as usize;
-        !LOSS_ORDER[..lost].contains(&key)
-    }
-
     pub fn hurt(&mut self) {
         self.hurt_by(2);
     }
 
-    /// Perde `halves` meias setas.
+    /// Perde `halves` meias vidas.
     pub fn hurt_by(&mut self, halves: u8) {
         let total = (self.lives as i32 * 2 - self.cracked as i32 - halves as i32).max(0);
         self.lives = ((total + 1) / 2) as u8;
@@ -6048,7 +6115,7 @@ impl Hud {
         }
     }
 
-    /// Ganha `halves` meias setas (até encher).
+    /// Ganha `halves` meias vidas (até encher).
     pub fn heal_halves(&mut self, halves: u8) {
         let total =
             (self.lives as i32 * 2 - self.cracked as i32 + halves as i32).min(MAX_LIVES as i32 * 2);
@@ -6067,32 +6134,261 @@ impl Hud {
         self.cracked = false;
     }
 
-    /// A seta que está pela metade, se tem.
-    pub fn cracked_key(&self) -> Option<usize> {
-        (self.cracked && self.lives > 0).then(|| LOSS_ORDER[(MAX_LIVES - self.lives) as usize])
+    /// Meias vidas que restam.
+    pub fn halves(&self) -> i32 {
+        self.lives as i32 * 2 - self.cracked as i32
     }
 
-    /// Acende na hora a seta apertada e apaga devagar a que soltou.
-    pub fn step(&mut self, inp: &Input, dt: f64) {
-        let on = [inp.dy < -0.3, inp.dx < -0.3, inp.dy > 0.3, inp.dx > 0.3];
-        for k in 0..4 {
-            let alive = self.alive(k);
-            let g = &mut self.glow[k];
-            if on[k] && alive {
-                *g = (*g + dt / 0.05).min(1.0);
-            } else {
-                *g = (*g - dt / 0.3).max(0.0);
-            }
+    fn rnd(&mut self) -> f64 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        (self.seed % 10_000) as f64 / 10_000.0
+    }
+
+    /// Anda o relógio: percebe dano e cura (estilhaços, clarão), a recarga
+    /// (0 a 1) e a cor da pelagem.
+    pub fn tick(&mut self, dt: f64, recarga: f64, cor: u32, combate: bool) {
+        self.t += dt;
+        self.calmo += dt;
+        self.hurt_t += dt;
+        self.heal_t += dt;
+        self.ready_t += dt;
+        let recarga = recarga.clamp(0.0, 1.0);
+        if recarga >= 1.0 && self.recarga < 1.0 {
+            self.ready_t = 0.0;
         }
+        self.recarga = recarga;
+        self.cor = cor;
+        let h = self.halves();
+        if h < self.last_halves {
+            self.hurt_t = 0.0;
+            if (h + 1) / 2 < (self.last_halves + 1) / 2 {
+                let cor = cinzento(self.cor, self.lives.max(1));
+                for _ in 0..8 {
+                    let l = Lasca {
+                        x: -4.0 + self.rnd() * 5.0,
+                        y: -5.0 + self.rnd() * 4.0,
+                        vx: -12.0 - self.rnd() * 20.0,
+                        vy: -25.0 - self.rnd() * 20.0,
+                        t: 0.0,
+                        cor,
+                    };
+                    self.lascas.push(l);
+                }
+            }
+        } else if h > self.last_halves {
+            self.heal_t = 0.0;
+        }
+        self.last_halves = h;
+        for l in &mut self.lascas {
+            l.t += dt;
+            l.vy += 120.0 * dt;
+            l.x += l.vx * dt;
+            l.y += l.vy * dt;
+        }
+        self.lascas.retain(|l| l.t < 0.9);
+        if combate || self.recarga < 1.0 || self.hurt_t < 0.3 || self.heal_t < 0.4 {
+            self.calmo = 0.0;
+        }
+        let alvo = if self.calmo < GEMA_SOME { 1.0 } else { 0.0 };
+        let passo = dt / 0.3;
+        self.visivel = if alvo > self.visivel {
+            (self.visivel + passo).min(1.0)
+        } else {
+            (self.visivel - passo).max(0.0)
+        };
+    }
+
+    /// A gema está se mexendo (precisa redesenhar todo quadro).
+    pub fn animating(&self) -> bool {
+        if self.visivel <= 0.0 {
+            return !self.lascas.is_empty() || self.calmo < GEMA_SOME;
+        }
+        !self.lascas.is_empty()
+            || self.visivel < 1.0
+            || self.calmo < GEMA_SOME + 0.5
+            || self.hurt_t < 0.3
+            || self.heal_t < 0.4
+            || self.ready_t < 0.7
+            || self.cracked
+            || self.lives == 1
+            || (self.recarga >= 1.0 && self.t % 3.2 < 0.4)
     }
 
     /// Resumo do que está na tela (para só redesenhar quando muda).
     pub fn key(&self) -> u32 {
-        let mut k = self.lives as u32 * 2 + self.cracked as u32;
-        for g in self.glow {
-            k = k * 16 + (g * 15.0).round() as u32;
+        let mut k = self.halves() as u32;
+        k = k * 97 + (self.recarga * 64.0) as u32;
+        k = k.wrapping_mul(31).wrapping_add(self.cor);
+        k = k.wrapping_mul(17).wrapping_add((self.visivel * 16.0) as u32);
+        if self.animating() {
+            k = k.wrapping_mul(131).wrapping_add((self.t * 30.0) as u32);
         }
         k
+    }
+}
+
+fn rgb(c: u32) -> [f64; 3] {
+    [((c >> 16) & 255) as f64, ((c >> 8) & 255) as f64, (c & 255) as f64]
+}
+
+fn hex(c: [f64; 3]) -> u32 {
+    let f = |v: f64| v.round().clamp(0.0, 255.0) as u32;
+    (f(c[0]) << 16) | (f(c[1]) << 8) | f(c[2])
+}
+
+fn mix(a: u32, b: u32, k: f64) -> u32 {
+    let (a, b) = (rgb(a), rgb(b));
+    hex([
+        a[0] + (b[0] - a[0]) * k,
+        a[1] + (b[1] - a[1]) * k,
+        a[2] + (b[2] - a[2]) * k,
+    ])
+}
+
+/// A cor da gema com `lives` vidas: cheia = cor viva, 1 vida = cinza escuro.
+pub fn cinzento(cor: u32, lives: u8) -> u32 {
+    let m = [0.0, 0.0, 0.2, 0.5, 1.0][lives.min(4) as usize];
+    let c = rgb(cor);
+    let l = (c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11) * 0.7 + 18.0;
+    hex([l + (c[0] - l) * m, l + (c[1] - l) * m, l + (c[2] - l) * m])
+}
+
+/// Pontas da gema com `n` lados (4 = losango), ponta para cima.
+pub fn gema_pontas(n: usize, cx: f64, cy: f64, r: f64) -> Vec<(f64, f64)> {
+    if n == 4 {
+        return vec![(cx, cy - r), (cx + r * 0.78, cy), (cx, cy + r), (cx - r * 0.78, cy)];
+    }
+    (0..n)
+        .map(|i| {
+            let an = -std::f64::consts::FRAC_PI_2 + i as f64 / n as f64 * std::f64::consts::TAU;
+            (cx + an.cos() * r, cy + an.sin() * r)
+        })
+        .collect()
+}
+
+fn dentro(x: f64, y: f64, p: &[(f64, f64)]) -> bool {
+    let mut c = false;
+    let mut j = p.len().wrapping_sub(1);
+    for i in 0..p.len() {
+        let (xi, yi) = p[i];
+        let (xj, yj) = p[j];
+        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+            c = !c;
+        }
+        j = i;
+    }
+    c
+}
+
+/// Pincel da HUD: cada pixel dela vale HUD_PX x HUD_PX pixels do mapa.
+struct Pincel<'a> {
+    out: &'a mut [u32],
+    w: i32,
+    h: i32,
+    /// Pixels do mapa por pixel da HUD.
+    s: f64,
+    /// Transparência de tudo (a gema aparecendo ou sumindo).
+    a: f64,
+}
+
+impl Pincel<'_> {
+    fn px(&mut self, x: f64, y: f64, c: u32, a: f64) {
+        if a <= 0.0 {
+            return;
+        }
+        let a = (a * self.a).min(1.0);
+        let (x, y) = (x.floor(), y.floor());
+        let (x0, y0) = ((x * self.s).floor() as i32, (y * self.s).floor() as i32);
+        let x1 = (((x + 1.0) * self.s).floor() as i32).max(x0 + 1);
+        let y1 = (((y + 1.0) * self.s).floor() as i32).max(y0 + 1);
+        for yy in y0..y1 {
+            for xx in x0..x1 {
+                if xx >= 0 && yy >= 0 && xx < self.w && yy < self.h {
+                    let i = (yy * self.w + xx) as usize;
+                    self.out[i] = blend(self.out[i], c, a);
+                }
+            }
+        }
+    }
+
+    fn line(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, c: u32, a: f64) {
+        let (mut x0, mut y0) = (x0.floor() as i32, y0.floor() as i32);
+        let (x1, y1) = (x1.floor() as i32, y1.floor() as i32);
+        let (dx, dy) = ((x1 - x0).abs(), -(y1 - y0).abs());
+        let (sx, sy) = (if x0 < x1 { 1 } else { -1 }, if y0 < y1 { 1 } else { -1 });
+        let mut e = dx + dy;
+        loop {
+            self.px(x0 as f64, y0 as f64, c, a);
+            if x0 == x1 && y0 == y1 {
+                break;
+            }
+            let e2 = 2 * e;
+            if e2 >= dy {
+                e += dy;
+                x0 += sx;
+            }
+            if e2 <= dx {
+                e += dx;
+                y0 += sy;
+            }
+        }
+    }
+
+    /// Pinta a gema: faces em leque a partir do centro, mesa clara no meio,
+    /// luz vindo de cima à esquerda. `so` limita a área pintada.
+    fn gema(&mut self, v: &[(f64, f64)], c0: (f64, f64), base: u32, a: f64, so: &[(f64, f64)]) {
+        let n = v.len();
+        let luz = -2.4f64;
+        let mesa: Vec<(f64, f64)> = v
+            .iter()
+            .map(|&(x, y)| (c0.0 - 1.0 + (x - c0.0) * 0.42, c0.1 - 1.0 + (y - c0.1) * 0.42))
+            .collect();
+        let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+        for &(x, y) in v {
+            x0 = x0.min(x);
+            x1 = x1.max(x);
+            y0 = y0.min(y);
+            y1 = y1.max(y);
+        }
+        for y in y0.floor() as i32..=y1.ceil() as i32 {
+            for x in x0.floor() as i32..=x1.ceil() as i32 {
+                let (fx, fy) = (x as f64 + 0.5, y as f64 + 0.5);
+                if !dentro(fx, fy, so) {
+                    continue;
+                }
+                let col = if dentro(fx, fy, &mesa) {
+                    mix(base, 0xffffff, 0.28)
+                } else {
+                    let mut best = 0;
+                    let mut bd = f64::MAX;
+                    for i in 0..n {
+                        let (p, q) = (v[i], v[(i + 1) % n]);
+                        let d = (fx - (p.0 + q.0) / 2.0).hypot(fy - (p.1 + q.1) / 2.0);
+                        if d < bd {
+                            bd = d;
+                            best = i;
+                        }
+                    }
+                    let (p, q) = (v[best], v[(best + 1) % n]);
+                    let th = ((p.1 + q.1) / 2.0 - c0.1).atan2((p.0 + q.0) / 2.0 - c0.0);
+                    let k = (th - luz).cos();
+                    if k > 0.0 {
+                        mix(base, 0xffffff, 0.38 * k)
+                    } else {
+                        mix(base, ESCURO, 0.42 * -k)
+                    }
+                };
+                self.px(x as f64, y as f64, col, a);
+            }
+        }
+        let aresta = mix(base, 0xffffff, 0.18);
+        for i in 0..n {
+            self.line(mesa[i].0, mesa[i].1, v[i].0, v[i].1, aresta, 0.45 * a);
+        }
+        self.px(mesa[0].0 - 1.0, mesa[0].1 + 1.0, 0xffffff, 0.9 * a);
+        self.px(mesa[0].0, mesa[0].1 + 1.0, 0xffffff, 0.5 * a);
     }
 }
 
@@ -6167,20 +6463,6 @@ pub fn render_dark(house: &House, out: &mut [u32]) {
     }
 }
 
-/// Tecla: 9x10, com a face de cima e a borda de baixo (o "degrau" da tecla).
-const KEYCAP: [&str; 10] = [
-    ".#######.",
-    "#.......#",
-    "#.......#",
-    "#.......#",
-    "#.......#",
-    "#.......#",
-    "#.......#",
-    "#.......#",
-    "#########",
-    ".#######.",
-];
-
 fn blend(dst: u32, src: u32, a: f64) -> u32 {
     let ch = |s: u32| {
         let d = (dst >> s) & 0xff;
@@ -6190,73 +6472,127 @@ fn blend(dst: u32, src: u32, a: f64) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
-/// Desenha as setas por cima da cena (em pixels do mapa).
+/// Desenha a gema por cima da cena (a imagem tem w x h pixels do mapa).
 pub fn render_hud(hud: &Hud, w: i32, h: i32, out: &mut [u32]) {
-    const KW: i32 = 9;
-    const KH: i32 = 10;
-    const GAP: i32 = 1;
-    const MARGIN: i32 = 4;
-    let x0 = MARGIN;
-    let y0 = h - MARGIN - 2 * KH - GAP;
-    let at = [
-        (x0 + KW + GAP, y0),
-        (x0, y0 + KH + GAP),
-        (x0 + KW + GAP, y0 + KH + GAP),
-        (x0 + 2 * (KW + GAP), y0 + KH + GAP),
-    ];
-    let mut put = |x: i32, y: i32, c: u32, a: f64| {
-        if x >= 0 && y >= 0 && x < w && y < h {
-            let i = (y * w + x) as usize;
-            out[i] = blend(out[i], c, a);
-        }
+    if out.len() < (w.max(0) * h.max(0)) as usize {
+        return;
+    }
+    if hud.visivel <= 0.0 && hud.lascas.is_empty() {
+        return;
+    }
+    let s = (HUD_PX * w as f64 / HUD_BASE).max(1.0);
+    let mut p = Pincel {
+        out,
+        w,
+        h,
+        s,
+        a: 1.0,
     };
-    const WHITE: u32 = 0xffffff;
-    const LIT: u32 = 0xfff2c2;
-    const DEAD: u32 = 0x1a1622;
-    for k in 0..4 {
-        let (kx, ky) = at[k];
-        let alive = hud.alive(k);
-        let half = hud.cracked_key() == Some(k);
-        let g = if alive { hud.glow[k] } else { 0.0 };
-        // Brilho em volta da tecla acesa.
-        if g > 0.0 {
-            for y in -1..=KH {
-                for x in -1..=KW {
-                    let inside = (0..KW).contains(&x) && (0..KH).contains(&y);
-                    if !inside {
-                        put(kx + x, ky + y, LIT, 0.25 * g);
-                    }
-                }
+    let r0 = GEMA_RAIO;
+    let hh = h as f64 / s;
+    let c0 = (r0 + 4.0, hh - 4.0 - r0);
+    let t = hud.t;
+    for l in &hud.lascas {
+        p.px(c0.0 + l.x, c0.1 + l.y, l.cor, 1.0 - l.t / 0.9);
+    }
+    p.a = hud.visivel;
+    if hud.lives == 0 || hud.visivel <= 0.0 {
+        return;
+    }
+    let n = hud.lives as usize + 2;
+    let r = if hud.hurt_t < 0.2 { r0 + 1.0 } else { r0 };
+    let sh = if hud.lives == 1 { ((t * 24.0).sin() * 0.6).round() } else { 0.0 };
+    let cx = c0.0 + sh;
+    let v = gema_pontas(n, cx, c0.1, r);
+    let base = cinzento(hud.cor, hud.lives);
+    let main: Vec<(f64, f64)> = if hud.cracked && n > 3 {
+        v.iter().enumerate().filter(|(i, _)| *i != n - 1).map(|(_, p)| *p).collect()
+    } else {
+        v.clone()
+    };
+    p.gema(&v, (cx, c0.1), base, 1.0, &main);
+    if hud.cracked {
+        // O pedaço que vai cair: solto, piscando, com a rachadura.
+        let fl = if (t * 9.0).sin() > 0.0 { 0.9 } else { 0.45 };
+        let sv: Vec<(f64, f64)> = v.iter().map(|&(x, y)| (x - 1.0, y - 1.0)).collect();
+        let tri = [sv[n - 2], sv[n - 1], sv[0]];
+        p.gema(&sv, (cx - 1.0, c0.1 - 1.0), mix(base, ESCURO, 0.2), fl, &tri);
+        p.line(v[n - 2].0, v[n - 2].1, v[0].0, v[0].1, mix(base, ESCURO, 0.5), 0.9);
+    }
+    // A borda é a recarga da habilidade.
+    let prog = hud.recarga;
+    let edges: Vec<((f64, f64), (f64, f64), f64)> = (0..n)
+        .map(|i| {
+            let (a, b) = (v[i], v[(i + 1) % n]);
+            (a, b, (b.0 - a.0).hypot(b.1 - a.1))
+        })
+        .collect();
+    let tot: f64 = edges.iter().map(|e| e.2).sum();
+    let apagada = mix(base, ESCURO, 0.35);
+    for &(a, b, _) in &edges {
+        p.line(a.0, a.1, b.0, b.1, apagada, 0.9);
+    }
+    let acesa = if prog >= 1.0 { 0xffffff } else { mix(base, 0xffffff, 0.75) };
+    let mut left = prog * tot;
+    for &(a, b, l) in &edges {
+        if left <= 0.0 {
+            break;
+        }
+        let f = (left / l).min(1.0);
+        p.line(a.0, a.1, a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f, acesa, 1.0);
+        left -= l;
+    }
+    if prog < 1.0 {
+        // A ponta que está desenhando a borda.
+        let mut l2 = prog * tot;
+        for &(a, b, l) in &edges {
+            if l2 <= l {
+                p.px(a.0 + (b.0 - a.0) * l2 / l, a.1 + (b.1 - a.1) * l2 / l, 0xffffff, 1.0);
+                break;
+            }
+            l2 -= l;
+        }
+    }
+    let dr = hud.ready_t;
+    if prog >= 1.0 && dr < 0.6 {
+        // Ficou pronta: a borda brilha nas cores da luz e uma faixa de luz
+        // atravessa a gema.
+        let fade = 1.0 - dr / 0.6;
+        for (i, &(a, b, _)) in edges.iter().enumerate() {
+            p.line(a.0, a.1, b.0, b.1, LUZ[(i + (dr * 20.0) as usize) & 3], fade);
+        }
+        let sx = c0.0 - r + dr / 0.6 * 2.0 * r * 1.4;
+        let ri = r as i32;
+        for y in -ri..=ri {
+            let x = (sx + y as f64 * 0.5).round();
+            let yy = c0.1 + y as f64;
+            if dentro(x + 0.5, yy + 0.5, &main) {
+                p.px(x, yy, 0xffffff, 0.8);
             }
         }
-        for (y, r) in KEYCAP.iter().enumerate() {
-            for (x, c) in r.bytes().enumerate() {
-                let (px, py) = (kx + x as i32, ky + y as i32);
-                let edge = c == b'#';
-                let face = !edge && x > 0 && x < 8 && y > 0 && y < 8;
-                // Pela metade: a parte de cima da tecla já apagou.
-                let alive = alive && !(half && y < 5);
-                let g = if alive { g } else { 0.0 };
-                let (col, a) = if !alive {
-                    (
-                        DEAD,
-                        if edge {
-                            0.45
-                        } else if face {
-                            0.2
-                        } else {
-                            0.0
-                        },
-                    )
-                } else if edge {
-                    (blend(WHITE, LIT, g), 0.5 + 0.45 * g)
-                } else if face {
-                    (blend(WHITE, LIT, g), 0.15 + 0.6 * g)
-                } else {
-                    (0, 0.0)
-                };
-                if a > 0.0 {
-                    put(px, py, col, a);
+    }
+    let tw = t % 3.2;
+    if prog >= 1.0 && tw < 0.35 {
+        // Estrelinha na ponta de cima, de vez em quando.
+        let k = 1.0 - (tw - 0.17).abs() / 0.17;
+        let (sx, sy) = (v[0].0, v[0].1 - 1.0);
+        p.px(sx, sy, 0xffffff, 1.0);
+        if k > 0.4 {
+            p.px(sx - 1.0, sy, 0xffffff, 0.7);
+            p.px(sx + 1.0, sy, 0xffffff, 0.7);
+            p.px(sx, sy - 1.0, 0xffffff, 0.7);
+            p.px(sx, sy + 1.0, 0xffffff, 0.5);
+        }
+    }
+    if hud.heal_t < 0.35 {
+        // Cura: o lado volta com um clarão.
+        let a = 0.55 * (1.0 - hud.heal_t / 0.35);
+        let ri = r as i32;
+        for y in -ri..=ri {
+            for x in -ri..=ri {
+                let (fx, fy) = (c0.0 + x as f64, c0.1 + y as f64);
+                if dentro(fx + 0.5, fy + 0.5, &v) {
+                    p.px(fx, fy, 0xffffff, a);
                 }
             }
         }
@@ -6678,7 +7014,8 @@ fn render_efeitos(house: &House, put: &mut impl FnMut(i32, i32, u32, f64)) {
             }
         }
     }
-    // Em cima do gato: defesa ativa, recarga do F e os contadores.
+    // Em cima do gato: defesa ativa, a carga do arco e os contadores (a
+    // recarga do F fica na borda da gema).
     let c = &house.cat;
     if !house.manual {
         return;
@@ -6723,28 +7060,8 @@ fn render_efeitos(house: &House, put: &mut impl FnMut(i32, i32, u32, f64)) {
             );
         }
     }
-    let total = c.classe.recarga_f();
     let y = (cy - 31.0) as i32;
-    if total > 0.0 && c.f_cool > 0.0 {
-        // Recarga do F: barrinha que enche.
-        let f = 1.0 - c.f_cool / total;
-        for k in 0..8 {
-            let on = (k as f64) < f * 8.0;
-            put(
-                (cx - 8.0) as i32 + k * 2,
-                y,
-                if on { 0x9fd0ff } else { 0x2a2c4e },
-                0.8,
-            );
-            put(
-                (cx - 8.0) as i32 + k * 2 + 1,
-                y,
-                if on { 0x9fd0ff } else { 0x2a2c4e },
-                0.8,
-            );
-        }
-    }
-    // Contadores: casca do creme, gotas do roxo, bênção do branco.
+    // Contadores: casca do creme e gotas do roxo.
     let pips: Vec<u32> = match c.classe {
         Classe::Tanque => (0..classes::CASCA_MAX)
             .map(|k| if k < c.casca { 0xe7c48e } else { 0x4a4030 })
@@ -6758,21 +7075,6 @@ fn render_efeitos(house: &House, put: &mut impl FnMut(i32, i32, u32, f64)) {
         let x = (cx - pips.len() as f64 * 2.0) as i32 + k as i32 * 4;
         for (ox, oy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             put(x + ox, y - 4 + oy, *col, 0.9);
-        }
-    }
-    if c.classe == Classe::Curandeiro && c.bencao > 0.0 {
-        let full = c.bencao >= 1.0 && (t * 6.0) as i32 % 2 == 0;
-        for k in 0..8 {
-            let on = (k as f64) < c.bencao * 8.0;
-            let col = if full {
-                0xffffff
-            } else if on {
-                0xfff4b0
-            } else {
-                0x4a4a3a
-            };
-            put((cx - 8.0) as i32 + k * 2, y - 3, col, 0.8);
-            put((cx - 8.0) as i32 + k * 2 + 1, y - 3, col, 0.8);
         }
     }
 }

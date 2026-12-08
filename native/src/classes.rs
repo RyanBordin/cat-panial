@@ -171,6 +171,29 @@ impl Classe {
         }
     }
 
+    /// O id da pelagem de cada classe (o contrário de `da_cor`).
+    pub fn cor(self) -> &'static str {
+        match self {
+            Classe::Guerreiro => "laranja",
+            Classe::Mago => "cinza",
+            Classe::Assassino => "preto",
+            Classe::Curandeiro => "branco",
+            Classe::Tanque => "creme",
+            Classe::Arqueiro => "tricolor",
+            Classe::Relampago => "amarelo",
+            Classe::Bruxo => "roxo",
+        }
+    }
+
+    /// A cor da pelagem (a da skin simples).
+    pub fn cor_rgb(self) -> u32 {
+        let id = self.cor();
+        crate::config::COLORS
+            .iter()
+            .find(|c| c.0 == id)
+            .map_or(0xe8893f, |c| c.2)
+    }
+
     pub fn nome(self) -> &'static str {
         match self {
             Classe::Guerreiro => "Guerreiro",
