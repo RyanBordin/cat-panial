@@ -1,7 +1,7 @@
-# Contribuindo com o Prismo
+# Desenvolvimento do Prismo
 
-Contribuições são bem-vindas, desde quadros novos de animação até melhorias
-no comportamento do gato ou correções de bugs.
+Notas internas de desenvolvimento. O Prismo é um projeto fechado
+(veja [LICENSE](LICENSE)) e não aceita contribuições externas.
 
 ## Rodando localmente
 
@@ -56,8 +56,3 @@ carregar, o gato continua funcionando, só que sem subir nas janelas.
 - JavaScript puro, sem framework de UI.
 - ES modules em todo lugar, exceto `preload.cjs`, que precisa ser CommonJS
   porque scripts de preload em sandbox do Electron não suportam ESM.
-
-## Reportando problemas
-
-Abra uma issue descrevendo o sistema operacional, a versão do Prismo e o
-que aconteceu. Prints ou um GIF ajudam bastante para bugs visuais.
