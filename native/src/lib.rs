@@ -5,12 +5,13 @@
 
 pub mod activity;
 pub mod ball;
-pub mod brain;
 pub mod bestiario;
+pub mod brain;
 pub mod casa;
 pub mod cenario;
 pub mod classes;
 pub mod config;
+pub mod controle_arte;
 pub mod controles;
 pub mod efeitos;
 pub mod fonte;
@@ -24,8 +25,8 @@ pub mod pack;
 pub mod povo;
 pub mod rng;
 pub mod som;
-pub mod tocador;
 pub mod tela_controles;
+pub mod tocador;
 pub mod ui;
 pub mod world;
 
