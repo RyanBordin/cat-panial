@@ -42,8 +42,22 @@ Na primeira vez, o Windows pode mostrar "O Windows protegeu o computador",
 porque o exe não tem assinatura digital paga. Clique em **Mais informações**
 e depois em **Executar assim mesmo**.
 
-No Linux e no macOS, por enquanto, só dá para rodar a versão antiga em
-Electron a partir do código (veja *Rodando a partir do código-fonte* abaixo).
+No **Linux** (x86_64), baixe o `prismo-linux` do mesmo lugar, dê permissão
+de execução e abra:
+
+```bash
+chmod +x prismo-linux
+./prismo-linux        # abre a casinha
+./prismo-linux --pc   # vai direto para a tela, sem a casinha
+```
+
+Funciona em qualquer gerenciador de janelas no X11 (i3, dwm, bspwm, Openbox,
+Xfce, KDE, GNOME...), com ou sem compositor, e no Wayland pelo XWayland. Não
+precisa instalar nada além do que o sistema já tem. No Linux nem todo
+ambiente tem bandeja, então o **botão direito no gato** abre o menu completo.
+
+No macOS, por enquanto, só dá para rodar a versão antiga em Electron a partir
+do código (veja *Rodando a partir do código-fonte* abaixo).
 
 Depois de aberto, o gatinho sentado aparece na bandeja do sistema (ao lado do
 relógio). É por lá que você controla ele.
@@ -186,7 +200,7 @@ npm run dist:mac     # macOS (.dmg), precisa rodar num Mac
 
 Os arquivos saem em `release/`.
 
-## Versão nativa (Windows)
+## Versão nativa (Windows e Linux)
 
 Na pasta `native/` está o mesmo gato reescrito em Rust, sem Electron: um
 `.exe` de uns 400 KB que desenha direto numa janela transparente do Windows.
@@ -216,8 +230,30 @@ Para comparar o consumo com a versão Electron:
 npm run medir -- 30 native/target/release/prismo.exe
 ```
 
-Por enquanto a versão nativa é só para Windows; no Linux continua a versão
-Electron.
+No Linux, o mesmo `cargo build --release` gera `native/target/release/prismo`.
+A parte de cada sistema fica em `native/src/win/` e `native/src/linux/`; o
+resto (o app em `native/src/app.rs`, o cérebro, a casinha) é igual nos dois.
+
+No Linux o Prismo fala direto com o servidor X (pelo crate `x11rb`, sem
+precisar da libX11):
+
+- as janelinhas do gato, da bolinha e das prateleiras ficam fora do
+  gerenciador de janelas (override-redirect), por cima de tudo, e voltam
+  para cima na hora quando outra janela sobe;
+- com compositor (picom, KWin, Mutter, XWayland) a transparência é por pixel;
+  sem compositor (i3, dwm puros) a janela é recortada no formato do desenho
+  (SHAPE). Nos dois casos o clique passa pelos pixels vazios;
+- as janelas para subir vêm da árvore do X (vale para qualquer gerenciador,
+  inclusive os lado a lado), os monitores do RandR e as barras que reservam
+  espaço (polybar, i3bar) são descontadas do chão;
+- a Energia Automática usa o tempo sem mexer no mouse e no teclado
+  (MIT-SCREEN-SAVER), quem está tocando som vem do `pactl` (PulseAudio ou
+  PipeWire), e o controle de videogame é lido direto do kernel (evdev);
+- o menu é desenhado pelo próprio Prismo com a fonte em pixels do jogo;
+- a configuração fica em `~/.config/prismo/`, e **Abrir junto com o
+  computador** cria `~/.config/autostart/prismo.desktop`.
+
+Para ver as janelas que ele encontrou: `PRISMO_DEBUG=1 ./prismo --pc`.
 
 ## A casinha do gato
 
@@ -393,15 +429,12 @@ direto no arquivo e ver o resultado com `npm start`. As cores ficam na lista
 
 ## Limitações conhecidas
 
-- **Subir nas janelas** funciona no Windows e no Linux com X11. No Linux,
-  instale o `wmctrl` (`sudo apt install wmctrl`); o `xprop` e o `xwininfo`
-  normalmente já vêm instalados. No **Wayland** os programas não podem ver as
-  janelas uns dos outros, então ali o gato fica só no chão. No macOS também,
-  por enquanto.
-- No Linux os cliques não atravessam o quadradinho em volta do gato (é uma
-  limitação do Electron lá). No Windows e no macOS atravessam.
-- No Linux, a transparência depende de um compositor ativo; sem ele o gato
-  aparece num quadradinho de fundo preto.
+- **Subir nas janelas** funciona no Windows e no Linux com X11. No
+  **Wayland** o gato roda pelo XWayland, mas só enxerga (e sobe nas) janelas
+  que também rodam pelo XWayland; as nativas do Wayland ainda não. No macOS
+  também, por enquanto.
+- No Linux sem compositor, a folga invisível de 1 pixel em volta do gato
+  (que facilita pegar ele) não existe: pega-se em cima do desenho.
 
 ## Licença
 

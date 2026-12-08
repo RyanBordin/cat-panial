@@ -38,6 +38,12 @@ windows-sys = { version = "0.59", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 
+# No Linux, fala direto com o servidor X (X11, ou XWayland no Wayland), sem
+# precisar da libX11 instalada.
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", default-features = false, features = ["shape", "randr", "screensaver", "render", "allow-unsafe-code"] }
+libc = "0.2"
+
 [profile.release]
 opt-level = "s"
 lto = true

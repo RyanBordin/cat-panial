@@ -8,13 +8,7 @@ use windows_sys::Win32::Foundation::{HWND, POINT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-/// Um pixel do desenho: cor (0xRRGGBB) ou "quase transparente", invisível mas
-/// que ainda pega o mouse (a folga de 1 pixel em volta do gato).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Px {
-    Color(u32),
-    Grip,
-}
+pub use crate::app::Px;
 
 pub struct Sprite {
     pub hwnd: HWND,
@@ -149,6 +143,10 @@ impl Sprite {
         }
         self.x = x;
         self.y = y;
+    }
+
+    pub fn id(&self) -> HWND {
+        self.hwnd
     }
 
     pub fn size(&self) -> (i32, i32) {
