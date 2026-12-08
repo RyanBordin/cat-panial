@@ -2054,9 +2054,9 @@ impl App {
         inp.roll = hit(Acao::Rolar) || p.roll;
         // Combate: arma principal, defesa e a habilidade da classe (o
         // laranja mira o arco). As teclas são as que o jogador escolheu.
-        inp.attack = hit(Acao::Bater) || p.attack;
-        inp.attack_held = held(Acao::Bater) || p.attack_held;
-        inp.guard = held(Acao::Defender) || p.guard;
+        inp.attack = hit(Acao::ArmaPrimaria) || p.attack;
+        inp.attack_held = held(Acao::ArmaPrimaria) || p.attack_held;
+        inp.guard = held(Acao::ArmaSecundaria) || p.guard;
         let aim_key = held(Acao::Habilidade);
         inp.aim = aim_key || p.aim;
         inp.aim_dir = p.aim_dir;

@@ -43,10 +43,10 @@ fn trocar_tecla_usada_troca_com_a_outra_acao() {
     assert_eq!(c.teclas[Acao::Habilidade.i()][0], 0x20);
     // O Esc é fixo.
     assert_eq!(c.liga_tecla(Acao::Menu, 0, 0x51), Troca::Nao);
-    assert_eq!(c.liga_tecla(Acao::Bater, 0, controles::ESC), Troca::Nao);
-    // Botão do controle: Bater no A, Rolar fica com o X.
+    assert_eq!(c.liga_tecla(Acao::ArmaPrimaria, 0, controles::ESC), Troca::Nao);
+    // Botão do controle: Arma primária no A, Rolar fica com o X.
     assert_eq!(
-        c.liga_botao(Acao::Bater, 0, pad::BTN_A),
+        c.liga_botao(Acao::ArmaPrimaria, 0, pad::BTN_A),
         Troca::Trocou(Acao::Rolar)
     );
     assert_eq!(c.botoes[Acao::Rolar.i()][0], pad::BTN_X);
@@ -58,13 +58,13 @@ fn trocar_tecla_usada_troca_com_a_outra_acao() {
 fn texto_vai_e_volta() {
     let mut c = Controles::default();
     c.liga_tecla(Acao::Correr, 1, 0x58);
-    c.liga_botao(Acao::Defender, 1, controles::L3);
-    c.apaga_tecla(Acao::Bater, 0);
+    c.liga_botao(Acao::ArmaSecundaria, 1, controles::L3);
+    c.apaga_tecla(Acao::ArmaPrimaria, 0);
     let t = c.to_text();
     assert_eq!(Controles::from_text(&t), c);
     // Lixo fica no padrão; o que entende, vale.
     let d = Controles::from_text("bater=46,0/4000,0;nada=1,2/3,4;cima=zz");
-    assert_eq!(d.teclas[Acao::Bater.i()], [0x46, 0]);
+    assert_eq!(d.teclas[Acao::ArmaPrimaria.i()], [0x46, 0]);
     assert_eq!(d.teclas[Acao::Cima.i()], Controles::default().teclas[0]);
 }
 
@@ -79,7 +79,7 @@ fn config_guarda_os_controles() {
 #[test]
 fn controle_segue_a_troca() {
     let mut c = Controles::default();
-    c.liga_botao(Acao::Bater, 0, pad::BTN_RB);
+    c.liga_botao(Acao::ArmaPrimaria, 0, pad::BTN_RB);
     let mut m = PadMap::default();
     let raw = RawPad {
         buttons: pad::BTN_RB,

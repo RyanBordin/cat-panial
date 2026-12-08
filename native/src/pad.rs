@@ -109,9 +109,9 @@ impl PadMap {
             roll_held: held(Acao::Rolar),
             toggle: hit(Acao::Controlar),
             menu: hit(Acao::Menu),
-            attack: hit(Acao::Bater),
-            attack_held: held(Acao::Bater),
-            guard: held(Acao::Defender),
+            attack: hit(Acao::ArmaPrimaria),
+            attack_held: held(Acao::ArmaPrimaria),
+            guard: held(Acao::ArmaSecundaria),
             aim: held(Acao::Habilidade),
             aim_dir: (ax.hypot(ay) > 0.3).then_some((ax, ay)),
         }

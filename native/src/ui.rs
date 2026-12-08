@@ -404,12 +404,12 @@ impl Ui {
                 opt(Id::Info, "Classe", classe_da(s.color).nome().into()),
                 opt(
                     Id::Info,
-                    &s.controles.nome_para(Acao::Bater, s.controle),
+                    &s.controles.nome_para(Acao::ArmaPrimaria, s.controle),
                     classe_da(s.color).botoes()[0].into(),
                 ),
                 opt(
                     Id::Info,
-                    &s.controles.nome_para(Acao::Defender, s.controle),
+                    &s.controles.nome_para(Acao::ArmaSecundaria, s.controle),
                     classe_da(s.color).botoes()[1].into(),
                 ),
                 opt(

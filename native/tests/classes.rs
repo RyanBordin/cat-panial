@@ -47,12 +47,12 @@ fn cada_pelagem_tem_sua_classe() {
     vistas.dedup();
     assert_eq!(vistas.len(), 8);
     for c in classes::TODAS {
-        assert_eq!(c.rola(), c == Classe::Guerreiro, "{c:?}");
+        assert!(c.rola(), "{c:?}");
     }
 }
 
 #[test]
-fn so_o_laranja_rola() {
+fn todos_os_gatos_rolam() {
     for c in classes::TODAS {
         let Some(mut h) = casa_com(c) else { return };
         h.step(
@@ -63,7 +63,7 @@ fn so_o_laranja_rola() {
                 ..Default::default()
             },
         );
-        assert_eq!(h.cat.rolling(), c == Classe::Guerreiro, "{c:?}");
+        assert!(h.cat.rolling(), "{c:?}");
     }
 }
 
