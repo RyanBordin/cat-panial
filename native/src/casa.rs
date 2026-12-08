@@ -3158,6 +3158,9 @@ pub struct House {
     /// nesta descida.
     som_quadro: &'static str,
     som_recorde: bool,
+    /// A vida (em meias setas) da última vez que soou: perder ou ganhar
+    /// vida fora do passo (tecla de teste, cura do curandeiro) também soa.
+    som_meias: Option<i32>,
 }
 
 /// Uma centelha de luz no chão: o que sobra de um monstro. Fica boiando
@@ -3437,6 +3440,7 @@ impl House {
             sons: Vec::new(),
             som_quadro: "",
             som_recorde: false,
+            som_meias: None,
             room,
             cat,
             manual: false,
@@ -7021,14 +7025,16 @@ impl House {
         if aberta && !a.aberta && lugar == a.lugar {
             s.push(E::EscadaAbre);
         }
+        let m = self.meias();
+        let antes = self.som_meias.unwrap_or(a.meias);
         if !desmaiou && lugar == a.lugar {
-            let m = self.meias();
-            if m < a.meias {
+            if m < antes {
                 s.push(E::Dano);
-            } else if m > a.meias {
+            } else if m > antes {
                 s.push(E::Cura);
             }
         }
+        self.som_meias = Some(m);
         let c = &self.cat;
         if c.swing != a.swing {
             s.push(match c.combo {
