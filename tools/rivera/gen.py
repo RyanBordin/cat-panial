@@ -559,6 +559,7 @@ def write_pecas():
 class Map:
     def __init__(self):
         self.solid = np.zeros((MH, MW), bool)
+        self.agua = np.zeros((MH, MW), bool)    # o gato entra nadando
         self.objs = []          # (nome, peça, x, y_base, tipo, pe)
         self.points = []
         self.doors = []
@@ -597,19 +598,24 @@ class Map:
                     uniq.append(b)
                 grid[r, c] = index[k]
         cols = 64
-        n = len(uniq) + 1
+        wat = len(uniq) + 1 if self.agua.any() else None
+        n = len(uniq) + (2 if wat is not None else 1)
         rows = -(-n // cols)
         ts = np.zeros((rows * T, cols * T, 4), np.uint8)
         for i, b in enumerate(uniq):
             ts[(i // cols) * T:(i // cols + 1) * T, (i % cols) * T:(i % cols + 1) * T] = b
         blk = len(uniq)
         ts[(blk // cols) * T:(blk // cols + 1) * T, (blk % cols) * T:(blk % cols + 1) * T] = (255, 0, 0, 90)
+        if wat is not None:
+            ts[(wat // cols) * T:(wat // cols + 1) * T, (wat % cols) * T:(wat % cols + 1) * T] = (0, 90, 255, 90)
         Image.fromarray(ts).save(os.path.join(OUT, 'rivera-chao.png'), optimize=True)
         tsx = ['<?xml version="1.0" encoding="UTF-8"?>',
                f'<tileset version="1.10" tiledversion="1.11.0" name="rivera-chao" tilewidth="{T}" tileheight="{T}" tilecount="{rows * cols}" columns="{cols}">',
                f' <image source="rivera-chao.png" width="{cols * T}" height="{rows * T}"/>',
                f' <tile id="{blk}">\n  <properties>\n   <property name="solido" type="bool" value="true"/>\n  </properties>\n </tile>',
                '</tileset>']
+        if wat is not None:
+            tsx.insert(-1, f' <tile id="{wat}">\n  <properties>\n   <property name="agua" type="bool" value="true"/>\n  </properties>\n </tile>')
         open(os.path.join(OUT, 'rivera-chao.tsx'), 'w').write('\n'.join(tsx) + '\n')
         # objetos usados
         used = sorted({o[1] for o in self.objs})
@@ -641,6 +647,8 @@ class Map:
              f' <tileset firstgid="{first}" source="rivera-objetos.tsx"/>']
         s.append(f' <layer id="1" name="chao" width="{MW}" height="{MH}">\n  <data encoding="csv">\n{csv(grid + 1)}\n</data>\n </layer>')
         col = np.where(self.solid, blk + 1, 0)
+        if wat is not None:
+            col = np.where(self.agua & ~self.solid, wat + 1, col)
         s.append(f' <layer id="2" name="bloqueio" width="{MW}" height="{MH}" opacity="0.6">\n  <data encoding="csv">\n{csv(col)}\n</data>\n </layer>')
         for lid, (gname, kinds) in enumerate([('no_chao', ('tapete', 'parede')), ('coisas', ('chao', 'livre'))], start=3):
             out = [f' <objectgroup id="{lid}" name="{gname}">']
@@ -1633,7 +1641,14 @@ def main():
     hb = hard.reshape(MH, T, MW, T).mean(axis=(1, 3))
     eb = t.edge.reshape(MH, T, MW, T).sum(axis=(1, 3))
     wb = (walk_all | t.bridge).reshape(MH, T, MW, T).mean(axis=(1, 3))
+    antes = m.solid.copy()
     m.solid |= (hb > 0.38) | ((eb >= 10) & (wb < 0.3))
+    # o rio: dá para nadar (fora a cascata e as pontes)
+    wet = t.water & ~t.bridge & ~t.face
+    wf = wet.reshape(MH, T, MW, T).mean(axis=(1, 3))
+    bl = t.blocked.reshape(MH, T, MW, T).mean(axis=(1, 3))
+    m.agua = (wf > 0.55) & (bl < 0.38) & ~antes
+    m.solid &= ~m.agua
     m.free(GATE_X - 40, H - 140, GATE_X + 40, H)
     # o gato nasce livre no portão
     write_pecas()

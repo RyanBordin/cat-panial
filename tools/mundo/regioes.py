@@ -665,6 +665,10 @@ def pantano():
         x, y = VILA[0] + dx, VILA[1] + dy
         m.thing_c(n, x, y, pe=min(22, RP[n][4] // 3))
         occ[y - 24:y + 6, x - RP[n][3] // 2:x + RP[n][3] // 2] = True
+    # Moradores da vila de palafitas
+    for papel, dx, dy in [('ribeirinho', -100, 10), ('erveira', -40, -100), ('pescador_brejo', 0, 120),
+                          ('barqueira', 160, 110), ('morador_brejo1', 90, -40), ('morador_brejo2', -200, 120)]:
+        m.points.append((f'npc_{papel}', VILA[0] + dx, VILA[1] + dy))
     # Ilha do meio: cabana quebrada e árvores mortas
     for n, dx, dy in [('cabana_quebrada', 0, -20), ('arvore_morta_b', -90, 30), ('galho_morto', 80, 40),
                       ('toco_brejo0', -40, 70), ('cerca_podre', 60, -70)]:
@@ -706,10 +710,266 @@ def pantano():
     return m, t
 
 
+# --- praia (arquipélago) ----------------------------------------------------------
+BEACH = {0: ((238, 216, 166), (224, 198, 148), (248, 230, 184)),     # areia da praia
+         1: ((116, 172, 84), (98, 152, 74), (136, 190, 98))}         # mato no alto das ilhas
+WET = (206, 182, 136)
+SEA = dict(foam=(236, 246, 240), raso=(104, 206, 206), meio=(64, 168, 196), fundo=(44, 124, 178),
+           abismo=(36, 100, 160), brilho=(200, 240, 246))
+ROCHA_PRAIA = (150, 128, 104)
+
+
+def mar(t, water):
+    """O mar: espuma na beira, raso verde-água, meio e fundo azul. O fundo
+    é um desenho que se repete a cada 64 px (encaixado nos blocos), para o
+    jogo não guardar milhares de blocos de água iguais."""
+    H, W = t.H, t.W
+    dist = ndimage.distance_transform_edt(water)
+    d = dith(H, W)
+    yy, xx = np.mgrid[0:H, 0:W]
+    col = np.zeros((H, W, 3), np.uint8)
+    col[:] = SEA['abismo']
+    # o fundo repetido: manchas mais claras e risquinhos de onda
+    px, py = xx % 64, yy % 64
+    patch = ((px - 20) ** 2 / 300 + (py - 40) ** 2 / 90) < 1
+    col[patch] = SEA['fundo']
+    col[patch & ~(((px - 20) ** 2 / 200 + (py - 40) ** 2 / 50) < 1) & d] = SEA['abismo']
+    onda = ((py == 12) & (px >= 40) & (px < 50)) | ((py == 13) & (px >= 38) & (px < 40)) | \
+           ((py == 44) & (px >= 6) & (px < 14)) | ((py == 45) & (px >= 4) & (px < 6))
+    col[onda] = SEA['meio']
+    brilho = ((py == 11) & (px >= 42) & (px < 47)) | ((py == 28) & (px >= 30) & (px < 32))
+    col[brilho] = SEA['brilho']
+    # perto da terra: raso e meio (com transição pontilhada), espuma
+    for lim, c, dd in ((70, SEA['fundo'], 6), (40, SEA['meio'], 5), (18, SEA['raso'], 4)):
+        sel = dist <= lim
+        col[sel] = c
+        borda = sel & (dist > lim - dd) & d
+        col[borda] = col[borda] // 2 + np.array(c, np.uint8) // 2
+    perto = dist <= 40
+    rr = random.Random(77)
+    # brilhinhos e ondinhas no raso
+    ys, xs = np.nonzero(perto & (dist > 6))
+    for i in rr.sample(range(len(xs)), len(xs) // 260):
+        y, x = ys[i], xs[i]
+        for j in range(rr.randrange(2, 6)):
+            if x + j < W and perto[y, x + j]:
+                col[y, x + j] = SEA['brilho'] if j % 3 else SEA['foam']
+    # espuma: a linha da beira e uma segunda onda mais fraca
+    col[(dist > 0) & (dist <= 2)] = SEA['foam']
+    onda2 = (dist > 5) & (dist <= 6.5) & ((xx // 3 + yy // 2) % 4 != 0)
+    col[onda2] = mix(SEA['raso'], SEA['foam'], 0.55)
+    t.img[water, :3] = col[water]
+    t.water |= water
+
+
+def detalhes_praia(t, where, wet, seed, density=1.0):
+    """Conchas, estrelas-do-mar, pedrinhas e algas pintadas na areia."""
+    im = Image.fromarray(t.img)
+    dr = ImageDraw.Draw(im)
+    rr = random.Random(seed)
+    ys, xs = np.nonzero(where)
+    n = int(len(xs) / 1100 * density)
+    for _ in range(n):
+        i = rr.randrange(len(xs))
+        x, y = int(xs[i]), int(ys[i])
+        if x < 6 or y < 6 or x > t.W - 8 or y > t.H - 6:
+            continue
+        k = rr.random()
+        molhado = wet[y, x]
+        if k < 0.3:      # concha (leque)
+            c = rr.choice([(248, 236, 222), (240, 196, 200), (236, 214, 170)])
+            dr.polygon([(x, y + 3), (x + 2, y), (x + 4, y + 3)], fill=c)
+            dr.point([(x + 1, y + 2), (x + 3, y + 2)], fill=shade(c, 0.78))
+            dr.point([(x + 2, y + 3)], fill=shade(c, 0.7))
+        elif k < 0.42:   # estrela-do-mar
+            c = rr.choice([(232, 120, 72), (226, 92, 84), (240, 170, 80)])
+            dr.point([(x + 2, y), (x, y + 2), (x + 1, y + 2), (x + 2, y + 1), (x + 2, y + 2), (x + 3, y + 2),
+                      (x + 4, y + 2), (x + 1, y + 4), (x + 3, y + 4)], fill=c)
+            dr.point([(x + 2, y + 2)], fill=shade(c, 0.75))
+        elif k < 0.6:    # caramujo
+            dr.ellipse([x, y, x + 3, y + 2], fill=(214, 176, 140), outline=(156, 118, 90))
+        elif k < 0.8 and molhado:     # alga trazida pela onda
+            for j in range(rr.randrange(4, 9)):
+                dr.point([(x + j, y + int(math.sin(j * 1.3) * 1.2))], fill=(70, 120, 80))
+        else:            # pedrinhas
+            for _ in range(rr.randrange(1, 4)):
+                dx, dy = rr.randrange(-3, 4), rr.randrange(-2, 3)
+                dr.rectangle([x + dx, y + dy, x + dx + 1, y + dy], fill=(176, 162, 140))
+                dr.point([(x + dx, y + dy + 1)], fill=(140, 126, 108))
+    t.img = np.array(im)
+
+
+def pier(t, x0, y0, x1, y1):
+    """Píer de tábuas saindo da praia para o mar (o gato anda por cima)."""
+    m = np.zeros((t.H, t.W), bool)
+    m[y0:y1, x0:x1] = True
+    passarela(t, m & (t.water | ndimage.binary_dilation(t.water, iterations=10)))
+    for x in range(x0 + 2, x1 - 2, 18):          # estacas
+        t.img[y1:y1 + 6, x:x + 3, :3] = (78, 56, 40)
+    return m
+
+
+def praia():
+    m = new_map('praia', 220, 150)
+    W, H = m.W, m.H
+    t = Terrain(W, H, 8181)
+    ENTRY = (W, 1220)          # vem da floresta (pela direita)
+    VILA = (3130, 980)         # vila dos pescadores, na beira do continente
+    yy, xx = np.mgrid[0:H, 0:W]
+    costa = 2900 + (noise(W, H, 420, 81, 2) - 0.5) * 320
+    land = xx > costa
+    land &= ~t.blob(2930, 1700, 260, 200, 0.3, 82)      # uma enseada
+    # As ilhas: (x, y, rx, ry). As grandes têm um alto de mato no meio.
+    ILHAS = [(2560, 1150, 170, 120), (2380, 640, 210, 140), (2250, 1640, 240, 160), (1960, 1100, 270, 200),
+             (1900, 400, 190, 120), (1690, 1950, 210, 130), (1560, 700, 240, 170), (1440, 1380, 180, 120),
+             (1140, 1000, 290, 210), (1220, 300, 170, 110), (1080, 1800, 250, 160), (790, 580, 210, 150),
+             (700, 1360, 240, 170), (420, 960, 210, 140), (340, 300, 180, 120), (390, 1930, 260, 170),
+             (140, 1480, 110, 90), (2620, 2150, 150, 100), (2700, 300, 130, 90), (1960, 2250, 140, 70)]
+    ilhas = []
+    for i, (x, y, rx, ry) in enumerate(ILHAS):
+        b = t.blob(x, y, rx, ry, 0.32, 100 + i)
+        ilhas.append(b)
+        land |= b
+    # ilhotas de pedra e areia
+    rr = random.Random(83)
+    for i in range(26):
+        x, y = rr.randrange(120, 2800), rr.randrange(120, H - 120)
+        if not ndimage.binary_dilation(land, iterations=1)[y, x]:
+            land |= t.blob(x, y, rr.randrange(34, 70), rr.randrange(24, 46), 0.35, 200 + i)
+    # bancos de areia ligando algumas ilhas (dá para ir a pé)
+    for a, b in [(0, 3), (6, 4), (8, 7), (12, 13), (10, 5)]:
+        (ax, ay), (bx, by) = ILHAS[a][:2], ILHAS[b][:2]
+        land |= t.route(t.curve([(ax, ay), ((ax + bx) // 2 + 40, (ay + by) // 2 - 30), (bx, by)]), 40, wobble=10)
+    land[:, :24] = False
+    land[:24, :] = False
+    land[-24:, :] = False
+    water = snap(~land)
+    land = ~water
+    # Alturas: areia baixa; o miolo das ilhas grandes e o fundo do continente
+    # sobem (mato, com barranco de pedra).
+    t.height[:] = 0
+    alto = np.zeros((H, W), bool)
+    for (x, y, rx, ry), b in zip(ILHAS, ilhas):
+        if rx >= 200:
+            alto |= ndimage.binary_erosion(b, iterations=56) & t.blob(x, y, rx * 0.8, ry * 0.75, 0.3, x + y)
+    alto |= xx > costa + 300 + (noise(W, H, 200, 84, 2) - 0.5) * 120
+    alto = smooth_mask(alto & land, 8)
+    t.height[alto] = 1
+    # Trilhas: da entrada à vila e à praia; nas ilhas, do mar ao alto
+    routes = [[ENTRY, (W - 140, 1210), (3300, 1150), VILA, (2990, 1020)],
+              [VILA, (3160, 1260), (3080, 1480), (2990, 1520)],
+              [VILA, (3120, 760), (3020, 560), (2960, 420)]]
+    for (x, y, rx, ry) in ILHAS:
+        if rx >= 200:
+            routes.append([(x, y), (x + rx + 30, y + 10)])
+            routes.append([(x, y), (x - rx // 2, y - ry - 30)])
+    path = np.zeros((H, W), bool)
+    for r in routes:
+        path |= t.route(t.curve(r), 30, wobble=5)
+    path &= land
+    # Areia, mato no alto e a areia molhada na beira
+    areia(t, BEACH, 8181)
+    gn = noise(W, H, 50, 85, 2)
+    base, dark, light = BEACH[1]
+    gcol = np.where((gn < 0.33)[..., None], np.array(dark), np.where((gn > 0.7)[..., None], np.array(light), np.array(base)))
+    t.img[alto, :3] = gcol[alto].astype(np.uint8)
+    dl = ndimage.distance_transform_edt(land)
+    wet = land & (dl <= 14)
+    t.img[wet & (dl <= 10), :3] = WET
+    t.img[wet & (dl > 10) & dith(H, W), :3] = WET
+    t.img[land & (dl <= 2), :3] = shade(WET, 0.88)
+    t.paint_path(path & alto, (196, 170, 120), (178, 152, 106), (214, 188, 136))
+    t.stairs = path.copy()
+    mar(t, water)
+    t.cliffs(ROCHA_PRAIA, (176, 214, 120), outline=(96, 78, 64), stone_col=ROCHA_PRAIA, natural=True)
+    # Píeres da vila
+    def costa_em(y):
+        return 2760 + int(np.nonzero(land[y, 2760:])[0][0])
+    piers = []
+    for py in (740, 930):
+        cx = costa_em(py + 12)
+        piers.append((cx - 180, py))
+        pier(t, cx - 180, py, cx + 40, py + 26)
+    # Mata no alto: palmeiras, árvores e moitas (com caminho livre)
+    keep = ndimage.binary_dilation(path, iterations=22) | ~ndimage.binary_erosion(alto, iterations=14)
+    keep |= ndimage.binary_dilation(t.face, iterations=6)
+    keep |= t.blob(VILA[0], VILA[1], 300, 260, 0.2, 86)
+    mata = [('palmeira', 6), ('palmeira_v', 6), ('palmeira_fina', 4), ('palmeira_fina_v', 4), ('arvore', 3),
+            ('arvore_v', 3), ('arbusto', 3), ('arbusto_v', 3), ('arbusto_escuro', 2), ('arbusto_flor', 2),
+            ('mangue_baixo', 2), ('agave', 1)]
+    interior = alto & ~keep
+    wall_of(t, interior, keep, mata, 87, r=26)
+    livre = land & ~t.face & ~t.blocked
+    detalhes_praia(t, livre & ~alto & ~path, wet, 88, density=1.4)
+    t.details(livre & alto & ~path, density=1.0)
+    m.ground = Image.fromarray(t.img)
+    # --- objetos ----------------------------------------------------------------
+    occ = occupied(m, t) | t.water | t.bridge
+    # Vila dos pescadores
+    vila = [('cabana', -60, -120), ('barraco', 100, -150), ('galpao', -40, 120), ('telheiro', 110, 40),
+            ('barraco_peq', 200, 190), ('cabana', 220, -40), ('palafita', -170, -60), ('palafita2', -190, 200),
+            ('poco', 40, -20), ('cerca_podre', -90, 210), ('placa', 280, 230), ('jarro', 150, 70),
+            ('jarro', -10, 140), ('tronco', 60, 260), ('deque', -110, 40)]
+    for n, dx, dy in vila:
+        x, y = VILA[0] + dx, VILA[1] + dy
+        m.thing_c(n, x, y, pe=min(22, RP[n][4] // 3))
+        occ[y - 24:y + 8, x - RP[n][3] // 2 - 4:x + RP[n][3] // 2 + 4] = True
+    for k, (x, y) in enumerate(piers):
+        m.thing_c('palafita_v' if k else 'palafita2', x + 24, y - 2, pe=14)
+    # O que tem em cada ilha
+    def em(i, dx, dy):
+        return ILHAS[i][0] + dx, ILHAS[i][1] + dy
+    especiais = [
+        (8, [('santuario', 0, -10), ('arco_pequeno', -110, 40), ('muro_areia', 120, 20), ('arco_portal', 10, 120),
+             ('jarro', 70, 60)]),                                     # ilha das ruínas
+        (15, [('casa_caida', 0, 0), ('tronco', -80, 30), ('tronco_30', 90, -20), ('galho_morto', 40, 60)]),  # naufrágio
+        (12, [('ossada', 0, 0), ('cranio', -60, 30), ('fossil', 80, -20)]),       # ossos de baleia
+        (6, [('torre_areia', 0, -20), ('placa_deserto', 60, 30)]),               # torre de vigia
+        (3, [('tenda', 0, 20), ('poco_areia', 110, 40), ('jarro', -70, 50)]),   # acampamento
+        (14, [('cabana_quebrada', 0, 0), ('cerca_podre', 70, 40)]),
+    ]
+    for i, coisas in especiais:
+        for n, dx, dy in coisas:
+            x, y = em(i, dx, dy)
+            m.thing_c(n, x, y, pe=min(20, RP[n][4] // 3))
+            occ[y - 24:y + 8, x - RP[n][3] // 2 - 4:x + RP[n][3] // 2 + 4] = True
+    # Palmeiras na areia, perto do mar; pedras, troncos e capim pela praia
+    areia_livre = livre & ~alto & ~path & ~wet & ~ndimage.binary_dilation(t.face, iterations=4)
+    perto_mar = areia_livre & (dl <= 70)
+    scatter(m, t, perto_mar, ['palmeira', 'palmeira_v', 'palmeira_fina', 'palmeira_fina_v', 'palmeira'], 80, 89,
+            pe=6, keep=occ)
+    scatter(m, t, areia_livre, ['pedra', 'pedra_v', 'pedra2', 'pedra_pequena', 'pedregulho_pequeno', 'tronco_30',
+                                'tronco_125', 'capim_duna0', 'capim_duna1', 'capim_duna2', 'agave', 'agave_v',
+                                'pedra_arenito2', 'pedras_baixas'], 72, 90, pe=7, keep=occ)
+    scatter(m, t, areia_livre, ['capim_duna0', 'capim_duna2', 'capim0', 'capim3'], 44, 91, pe=None, keep=occ)
+    m.block(0, 0, W, 8); m.block(0, H - 8, W, H); m.block(0, 0, 8, H); m.block(W - 8, 0, W, H)
+    terrain_solid(t, m)
+    m.agua = water_tiles(m, t, 0.5)
+    rows, cols = m.rows, m.cols
+    dk = t.bridge[:rows * T, :cols * T].reshape(rows, T, cols, T).mean(axis=(1, 3)) > 0.3
+    m.agua &= ~dk
+    m.solid &= ~m.agua
+    m.solid &= ~dk
+    # Moradores da vila
+    papéis = [('pescadora', 40, 30), ('rendeira', -60, -80), ('salva_vidas', -150, 100), ('menina_das_conchas', 30, 200),
+              ('velho_do_mar', 160, -100), ('peixeira', 120, 90), ('morador_praia1', 220, 20), ('morador_praia2', -20, -200)]
+    for papel, dx, dy in papéis:
+        m.points.append((f'npc_{papel}', VILA[0] + dx, VILA[1] + dy))
+    m.free(W - 16, ENTRY[1] - 40, W, ENTRY[1] + 40)
+    m.doors.append(('floresta', 'de_praia', W - 8, ENTRY[1] - 40, 8, 80))
+    m.points.append(('de_floresta', W - 60, ENTRY[1]))
+    m.points.append(('entrada', W - 60, ENTRY[1]))
+    m.highs = getattr(t, 'highs', [])
+    m.write()
+    return m, t
+
+
 if __name__ == '__main__':
     write_objs()
-    which = sys.argv[2:] or ['deserto', 'pantano']
+    which = sys.argv[2:] or ['deserto', 'pantano', 'praia']
     if 'deserto' in which:
         deserto()
     if 'pantano' in which:
         pantano()
+    if 'praia' in which:
+        praia()

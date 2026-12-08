@@ -391,6 +391,7 @@ def plant_woods(t, allowed, keep_out, seed, r=26, big_only_far=True):
 
 def terrain_solid(t, m):
     """Blocos de 16 que o gato não atravessa."""
+    antes = m.solid.copy()      # bordas e bloqueios feitos à mão continuam
     hard = t.blocked | (t.water & ~t.bridge) | (t.face & ~t.stairs)
     hard &= ~t.bridge
     rows, cols = m.rows, m.cols
@@ -399,6 +400,14 @@ def terrain_solid(t, m):
     eb = t.edge[:rows * T, :cols * T].reshape(rows, T, cols, T).sum(axis=(1, 3))
     walk = (t.path | t.bridge)[:rows * T, :cols * T].reshape(rows, T, cols, T).mean(axis=(1, 3))
     m.solid |= (hb > 0.38) | ((eb >= 10) & (walk < 0.3))
+    # Água de nadar: blocos quase todos de água (fora cascata, ponte e o que
+    # tem coisa em cima). O gato entra nadando; o resto não passa.
+    wet = t.water & ~t.bridge & ~t.face
+    wf = wet[:rows * T, :cols * T].reshape(rows, T, cols, T).mean(axis=(1, 3))
+    bl = t.blocked[:rows * T, :cols * T].reshape(rows, T, cols, T).mean(axis=(1, 3))
+    agua = (wf > 0.55) & (bl < 0.38) & ~antes
+    m.agua |= agua
+    m.solid &= ~m.agua
 
 def big_pond(t, cx, cy, rx, ry, seed):
     """Laguinho de borda irregular, com pedras na margem e vitórias-régias."""

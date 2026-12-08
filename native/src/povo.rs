@@ -473,6 +473,23 @@ fn vestir(p: &mut Pecas, papel: &str, d: &mut Dado) {
         }
         "guarda_caravana" => roupa(p, Colete, 0x9a7a52, Some((Pernas::Calca, 0x6e5a48)), Lenco, 0xb5523a),
         "oleira" => roupa(p, Vestido, 0xc8825a, None, Lenco, 0xd9d5bb),
+        // Gente da praia: roupa leve, chapéu de palha.
+        "pescadora" => roupa(p, Regata, AZUL, Some((Pernas::Bermuda, PETROLEO)), Chapeu, 0xe0c890),
+        "rendeira" => roupa(p, Vestido, 0xf0ece0, None, Lenco, 0x3f7a8c),
+        "salva_vidas" => roupa(p, Regata, 0xd84a3a, Some((Pernas::Bermuda, 0xd84a3a)), Bone, 0xf0ece0),
+        "menina_das_conchas" => roupa(p, Vestido, 0xe8a0b0, None, Chapeu, 0xe0c890),
+        "velho_do_mar" => {
+            roupa(p, Jaqueta, MARINHO, Some((Pernas::Calca, 0x5a6a7a)), Bengala, BENGALA);
+            p.cabelo = Careca;
+        }
+        "peixeira" => roupa(p, Vestido, 0x5a8aa0, None, Lenco, 0xe0c890),
+        "morador_praia" => roupa(p, d.pick(&[Regata, Lisa]), d.pick(&[0xf0ece0, 0x7ab8c8, 0xe8b860]), Some((Pernas::Bermuda, 0x6a7a8a)), d.pick(&[Chapeu, Nada]), 0xe0c890),
+        // Gente do brejo: roupa de pano escuro e encardido.
+        "ribeirinho" => roupa(p, Lisa, 0x6a7a4a, Some((Pernas::Calca, TERRA)), Chapeu, 0xa08a5a),
+        "erveira" => roupa(p, Vestido, 0x5a6a3a, None, Lenco, 0x8a5a7a),
+        "pescador_brejo" => roupa(p, Regata, 0x8a8a6a, Some((Pernas::Calca, 0x4a4a3a)), Chapeu, 0xa08a5a),
+        "barqueira" => roupa(p, Jaqueta, 0x4a5a4a, Some((Pernas::Calca, TERRA)), Lenco, 0x8a6a4a),
+        "morador_brejo" => roupa(p, d.pick(&[Lisa, Colete]), d.pick(&[0x6a7a4a, 0x7a6a4a, 0x5a5a4a]), Some((Pernas::Calca, TERRA)), d.pick(&[Chapeu, Nada]), 0xa08a5a),
         "morador_deserto" => roupa(p, d.pick(&[Lisa, Regata]), d.pick(&[0xeadcb8, 0xd9b98a]), Some((Pernas::Calca, 0x9a7a52)), Lenco, d.pick(&[0xb5523a, 0x3f7a8c, 0xc89646])),
         "palhaco" => roupa(
             p,
@@ -925,6 +942,21 @@ fn nome_e_fala(papel: &str) -> (&'static str, &'static str) {
         ),
         "oleira" => ("Oleira", "Cada jarro desses guarda água por uma semana."),
         "morador_deserto" => ("Morador", "Bem-vindo à vila, gatinho. Aqui todo mundo se conhece."),
+        "pescadora" => ("Pescadora", "O mar está calmo hoje. Bom dia para ir até as ilhas."),
+        "rendeira" => ("Rendeira", "Cada renda leva uma semana. A paciência vem do mar."),
+        "salva_vidas" => ("Salva-vidas", "Nadar até as ilhas pode, mas descanse na areia no caminho!"),
+        "menina_das_conchas" => ("Menina", "Achei uma concha cor-de-rosa! Tem mais lá nas ilhas."),
+        "velho_do_mar" => (
+            "Velho do mar",
+            "Na ilha mais longe tem um barco que o mar engoliu. Eu vi afundar.",
+        ),
+        "peixeira" => ("Peixeira", "Peixe fresquinho! Pra gato eu faço preço bom."),
+        "morador_praia" => ("Morador", "Oi, gatinho! Aqui a gente vive do mar."),
+        "ribeirinho" => ("Ribeirinho", "Ande pelas passarelas. Na água funda tem coisa que morde."),
+        "erveira" => ("Erveira", "Essas ervas do brejo curam quase tudo. Quase."),
+        "pescador_brejo" => ("Pescador", "Peixe de brejo é feio, mas é gostoso."),
+        "barqueira" => ("Barqueira", "Quando a névoa baixa, nem eu acho o caminho de volta."),
+        "morador_brejo" => ("Morador", "Pouca gente vem até aqui. Seja bem-vindo, gatinho."),
         "palhaco" => ("Palhaço", "O circo chegou! Mas o show é só à noite."),
         "pescador" => ("Pescador", "Peixe bom dá no fim da tarde. Quer um?"),
         "barqueiro" => ("Barqueiro", "Um dia levo você rio abaixo, até a praia."),
@@ -954,10 +986,29 @@ const FALAS_DESERTO: [&str; 6] = [
     "Dizem que a areia esconde tesouros das ruínas.",
 ];
 
+const FALAS_PRAIA: [&str; 6] = [
+    "Que vento bom vem do mar!",
+    "Já nadou até a ilha da torre?",
+    "Cuidado com os caranguejos, eles beliscam.",
+    "A maré hoje está mansinha.",
+    "Oi, bichano! Quer um peixinho?",
+    "Dizem que tem ruínas numa ilha lá longe.",
+];
+
+const FALAS_PANTANO: [&str; 5] = [
+    "Esse barro gruda no pé que é uma beleza.",
+    "Ouviu esse barulho? Deve ser só um sapo.",
+    "Não saia da passarela, gatinho.",
+    "A névoa da manhã esconde tudo por aqui.",
+    "Na mata morta ninguém vai de noite.",
+];
+
 /// Quantos passantes e o que falam, conforme o lugar.
 fn passantes_do(lugar: &str) -> (usize, &'static [&'static str]) {
     match lugar {
         "deserto" => (8, &FALAS_DESERTO),
+        "praia" => (8, &FALAS_PRAIA),
+        "pantano" => (6, &FALAS_PANTANO),
         _ => (PASSANTES, &FALAS_PASSANTE),
     }
 }
@@ -982,7 +1033,8 @@ fn jeito_npc(papel: &str) -> Jeito {
         | "boticario" | "loja_moveis" | "banco" | "guarda_portao" | "guarda_prefeitura"
         | "guarda_lirios" | "secretaria" | "velho_da_luneta" | "mendigo_sabe_tudo" | "pescador"
         | "barqueiro" | "ferreiro" | "cartomante" | "mercador_deserto" | "aguadeiro"
-        | "tecela" | "oleira" | "guarda_caravana" => Jeito::Fixo,
+        | "tecela" | "oleira" | "guarda_caravana" | "peixeira" | "rendeira" | "salva_vidas"
+        | "erveira" => Jeito::Fixo,
         "correio" | "menino_de_rua" | "catador" | "crianca_rica" | "jardineiro" | "garcom"
         | "contrabandista" | "aprendiz" => Jeito::Andarilho,
         _ => Jeito::Calmo,

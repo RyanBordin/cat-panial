@@ -1390,10 +1390,12 @@ const VERTICAL: f64 = 0.8;
 const GUARD_SPEED: f64 = 28.0;
 /// Nadando: mais devagar que andando (e um pouco mais rápido segurando o
 /// botão de correr).
+/// Os quadros do nado (a cabecinha boiando, de um lado para o outro).
+const SWIM: [&str; 4] = ["r_swim1", "r_swim2", "r_swim3", "r_swim4"];
 pub const SWIM_SPEED: f64 = 44.0;
 pub const SWIM_FAST: f64 = 62.0;
 /// Quanto do gato fica debaixo d'água (pixels do mapa acima dos pés).
-const SWIM_SINK: i32 = 5;
+const SWIM_SINK: i32 = 3;
 /// Arco: velocidade da flecha e pausa entre tiros.
 pub const ARROW_SPEED: f64 = 240.0;
 const SHOT_COOL: f64 = 0.35;
@@ -2598,6 +2600,11 @@ impl Cat {
 
     /// Nome do quadro para agora.
     pub fn frame(&self) -> &'static str {
+        if self.swim && self.perch.is_none() {
+            // Remando: mais rápido quando anda, devagar boiando parado.
+            let fps = if self.moving { 7.0 } else { 3.0 };
+            return SWIM[((self.clock * fps) as usize) % 4];
+        }
         if let Some(p) = self.perch {
             if let Some((k, _)) = p.down {
                 return if k < 0.25 {
@@ -2904,9 +2911,8 @@ pub fn render_view_with(
                 }
             };
             if cat.swim && cat.perch.is_none() {
-                // Nadando: boia (sobe e desce devagar), o que fica debaixo
-                // d'água aparece apagado, e a marola em volta.
-                let bob = ((cat.clock * 3.2).sin() * 1.2).round() as i32;
+                // Nadando: os quadros da cabecinha; as patinhas que remam
+                // ficam debaixo d'água (apagadas), e a marola em volta.
                 let line = y0 - SWIM_SINK;
                 let blend_at = |out: &mut Vec<u32>, x: i32, y: i32, c: u32, a: f64| {
                     let (x, y) = (x - vx, y - vy);
@@ -2916,11 +2922,11 @@ pub fn render_view_with(
                     }
                 };
                 for (dx, dy, c) in look.pixels(frame, cat.face) {
-                    let (x, y) = (x0 + dx, y0 + dy + bob + SWIM_SINK / 2);
+                    let (x, y) = (x0 + dx, y0 + dy);
                     if y < line {
                         put_a(out, x, y, c);
-                    } else if y < line + 4 {
-                        blend_at(out, x, y, c, 0.22 * alpha);
+                    } else {
+                        blend_at(out, x, y, c, 0.45 * alpha);
                     }
                 }
                 for (x, y, a) in swim_ripple(cat) {

@@ -238,6 +238,7 @@ fn floresta_ao_pantano_e_de_volta() {
         assert_eq!(m.kind.regiao(), "Pântano");
     }
     assert!(h.room.has_water(), "o brejo tem água funda de nadar");
+    assert!(!h.povo.is_empty(), "a vila de palafitas está vazia");
     walk_through(&mut h, "floresta");
     assert_eq!(h.place(), "floresta");
 }
@@ -261,4 +262,111 @@ fn gato_nada_no_brejo() {
         swam += h.cat.swim as i32;
     }
     assert!(swam > 20, "não entrou na água ({swam} quadros nadando)");
+}
+
+#[test]
+fn floresta_a_praia_e_de_volta() {
+    if !has("praia") {
+        eprintln!("sem o mapa da praia neste build: pulando");
+        return;
+    }
+    prismo::rng::seed(7);
+    let mut h = House::new().unwrap();
+    h.set_manual(true);
+    assert!(h.go_to("floresta", "de_jardim"));
+    walk_through(&mut h, "praia");
+    assert_eq!(h.place(), "praia");
+    // O arquipélago é o maior mapa de todos.
+    assert!(h.room.data.w >= 200 * 16 && h.room.data.h >= 140 * 16);
+    assert!(!h.mobs.is_empty(), "sem monstros na praia");
+    for m in &h.mobs {
+        assert!(h.room.open_at(m.x.round() as i32, m.y.round() as i32), "{:?} preso", m.kind);
+        assert_eq!(m.kind.regiao(), "Praia");
+    }
+    assert!(!h.povo.is_empty(), "a vila dos pescadores está vazia");
+    walk_through(&mut h, "floresta");
+    assert_eq!(h.place(), "floresta");
+}
+
+/// Nadando, o gato chega da vila até a ilha mais longe (a oeste).
+#[test]
+fn gato_nada_ate_as_ilhas() {
+    if !has("praia") {
+        return;
+    }
+    let mut h = House::new().unwrap();
+    h.set_manual(true);
+    assert!(h.go_to("praia", "de_floresta"));
+    let r = &h.room;
+    let d = r.data;
+    // Busca em largura pelos blocos onde o gato cabe (andando ou nadando).
+    let (cols, rows) = (d.cols as usize, d.rows as usize);
+    let ok = |c: usize, l: usize| r.swim_open_at(c as i32 * 16 + 8, l as i32 * 16 + 8);
+    let start = ((h.cat.x / 16.0) as usize, (h.cat.y / 16.0) as usize);
+    let mut seen = vec![false; cols * rows];
+    let mut q = std::collections::VecDeque::from([start]);
+    seen[start.1 * cols + start.0] = true;
+    let mut ilhas_longe = 0;
+    while let Some((c, l)) = q.pop_front() {
+        if c < 40 && r.open_at(c as i32 * 16 + 8, l as i32 * 16 + 8) {
+            ilhas_longe += 1;
+        }
+        for (dc, dl) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+            let (nc, nl) = (c as i32 + dc, l as i32 + dl);
+            if nc < 0 || nl < 0 || nc >= cols as i32 || nl >= rows as i32 {
+                continue;
+            }
+            let (nc, nl) = (nc as usize, nl as usize);
+            if !seen[nl * cols + nc] && ok(nc, nl) {
+                seen[nl * cols + nc] = true;
+                q.push_back((nc, nl));
+            }
+        }
+    }
+    assert!(ilhas_longe > 200, "não dá para chegar nadando às ilhas do oeste ({ilhas_longe} blocos)");
+}
+
+#[test]
+fn gato_nada_no_mar() {
+    if !has("praia") {
+        return;
+    }
+    let mut h = House::new().unwrap();
+    h.set_manual(true);
+    assert!(h.go_to("praia", "de_floresta"));
+    h.mobs.clear();
+    let ((x, y), _) = margem(&h);
+    h.cat.x = x;
+    h.cat.y = y;
+    let mut swam = 0;
+    for _ in 0..90 {
+        h.mobs.clear();
+        h.step(1.0 / 60.0, &input(1.0, 0.0));
+        swam += h.cat.swim as i32;
+    }
+    assert!(swam > 20, "não entrou no mar ({swam} quadros nadando)");
+}
+
+/// Toda água do jogo é de nadar: o rio de Rivera, o laguinho do jardim e
+/// do quintal, os riachos da floresta e o lago da caverna.
+#[test]
+fn toda_agua_da_para_nadar() {
+    if !casa::available() {
+        return;
+    }
+    for (mapa, chegada) in [
+        ("rivera", "portao"),
+        ("jardim", "de_floresta"),
+        ("quintal", "de_hall"),
+        ("floresta", "de_jardim"),
+        ("caverna", "entrada"),
+    ] {
+        if !House::map_exists(mapa) {
+            continue;
+        }
+        let mut h = House::new().unwrap();
+        h.set_manual(true);
+        assert!(h.go_to(mapa, chegada), "não foi para {mapa}");
+        assert!(h.room.has_water(), "{mapa} sem água de nadar");
+    }
 }
