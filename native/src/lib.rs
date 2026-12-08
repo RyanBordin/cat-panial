@@ -1,6 +1,7 @@
 //! Prismo nativo: o gatinho pixel art que vive na tela.
 //! A lógica (cérebro, bolinha, superfícies, quadros) não depende do sistema
-//! e é testada com `cargo test`; a parte do Windows fica em `win/`.
+//! e é testada com `cargo test`; a parte do Windows fica em `win/`, a do Linux em `linux/`, e o app
+//! que junta tudo em `app.rs`.
 
 pub mod activity;
 pub mod ball;
@@ -21,5 +22,15 @@ pub mod rng;
 pub mod ui;
 pub mod world;
 
+pub mod pad;
+
+#[cfg(any(windows, target_os = "linux"))]
+pub mod app;
 #[cfg(windows)]
 pub mod win;
+#[cfg(windows)]
+pub use win as os;
+#[cfg(target_os = "linux")]
+pub mod linux;
+#[cfg(target_os = "linux")]
+pub use linux as os;

@@ -2,7 +2,8 @@
 // ampliado por um número inteiro (nítido) e centralizado. O desenho é feito
 // em `crate::casa::render`; aqui só mostra, e avisa cliques e o fechar.
 
-use super::{push, w, Ev};
+use super::w;
+use crate::app::{push, Ev};
 use std::cell::RefCell;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
