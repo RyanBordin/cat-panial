@@ -16,6 +16,8 @@ fn settings() -> Settings {
         in_city: false,
         has_city: false,
         has_save: false,
+        musica: 3,
+        efeitos: 4,
     }
 }
 

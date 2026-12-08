@@ -222,6 +222,8 @@ struct App {
     menu_shelf: Option<u64>,
     /// A casinha (se o exe tem mapas e o pacote de gatos) e a janela dela.
     house: Option<crate::casa::House>,
+    /// Efeitos e música do jogo.
+    tocador: crate::tocador::Tocador,
     casa: Option<Wid>,
     /// O gato está dentro da casinha.
     home: bool,
@@ -352,6 +354,7 @@ impl App {
             shelf_drag: None,
             menu_shelf: None,
             house: None,
+            tocador: crate::tocador::Tocador::new(),
             casa: None,
             home: false,
             carry: false,
@@ -393,6 +396,8 @@ impl App {
         }
         app.add_tray();
         app.make_house();
+        os::som_inicia();
+        app.tocador.volumes(app.config.musica, app.config.efeitos);
         app.poll_windows();
         if std::env::var_os("PRISMO_BALL").is_some() {
             app.start_ball();
@@ -1082,6 +1087,7 @@ impl App {
             self.sprite.show(false);
             self.place_ball();
             self.place_shelves();
+            self.tick_som();
             let manual = self.house.as_ref().map_or(false, |h| h.manual);
             self.calm = !walking
                 && !manual
@@ -1091,6 +1097,7 @@ impl App {
             return;
         }
         self.draw_house();
+        self.tick_som();
         loop {
             let dt = elapsed.min(STEP_MAX);
             brain::step(&mut self.cat, dt, &self.world, self.ball.as_mut());
@@ -1413,6 +1420,24 @@ impl App {
         walking
     }
 
+    /// Toca o que a casinha e os menus pediram e põe a música do lugar.
+    /// Com o gato fora (no PC) ou a casinha escondida, fica tudo quieto.
+    fn tick_som(&mut self) {
+        let ouvindo = self.home && self.casa_visible();
+        let mut pedidos = std::mem::take(&mut self.ui.sons);
+        let mut tema = None;
+        if let Some(h) = self.house.as_mut() {
+            pedidos.append(&mut h.sons);
+            tema = Some(h.tema());
+        }
+        if ouvindo {
+            self.tocador.toca(pedidos);
+            self.tocador.musica(tema);
+        } else {
+            self.tocador.musica(None);
+        }
+    }
+
     fn draw_house(&mut self) {
         if !self.casa_visible() {
             return;
@@ -1532,6 +1557,8 @@ impl App {
             in_city: self.house.as_ref().map_or(false, |h| h.in_city()),
             has_city: crate::casa::House::has_city(),
             has_save: self.house.as_ref().map_or(false, |h| h.can_resume()),
+            musica: c.musica,
+            efeitos: c.efeitos,
         }
     }
 
@@ -1572,6 +1599,7 @@ impl App {
         if !self.ui.active() {
             if hit(5) && self.house.is_some() {
                 self.ui.open(crate::ui::Screen::Pause);
+                self.ui.sons.push(crate::efeitos::Efeito::Pausa);
                 self.ui_keys = [true; 14];
                 self.casa_last = None;
                 self.draw_house_now();
@@ -1709,6 +1737,12 @@ impl App {
         if a.autostart != b.autostart {
             os::set_autostart(b.autostart);
             self.autostart_on = os::autostart_enabled();
+        }
+        if a.musica != b.musica || a.efeitos != b.efeitos {
+            self.config.musica = b.musica;
+            self.config.efeitos = b.efeitos;
+            self.tocador.volumes(b.musica, b.efeitos);
+            self.save();
         }
         if a.house_full != b.house_full {
             self.config.house_full = b.house_full;

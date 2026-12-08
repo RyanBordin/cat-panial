@@ -157,6 +157,9 @@ pub struct Settings {
     pub has_city: bool,
     /// No quarto, com uma aventura salva para voltar.
     pub has_save: bool,
+    /// Volume da música e dos efeitos (0 a 4).
+    pub musica: u8,
+    pub efeitos: u8,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -219,6 +222,8 @@ enum Id {
     Autostart,
     HouseFull,
     Controls,
+    Musica,
+    Efeitos,
     Info,
 }
 
@@ -242,6 +247,13 @@ fn opt(id: Id, label: &str, value: String) -> Item {
         id,
         label: label.to_string(),
         value: Some(value),
+    }
+}
+
+fn volume(v: u8) -> String {
+    match v {
+        0 => "Desligado".into(),
+        n => format!("{}%", n as u32 * 25),
     }
 }
 
@@ -272,6 +284,8 @@ pub struct Ui {
     typing: bool,
     pub editor: Editor,
     last_mouse: (f64, f64),
+    /// Os sons dos menus neste passo (o app toca e esvazia).
+    pub sons: Vec<crate::efeitos::Efeito>,
 }
 
 impl Default for Ui {
@@ -289,6 +303,7 @@ impl Ui {
             typing: false,
             editor: Editor::default(),
             last_mouse: (-1.0, -1.0),
+            sons: Vec::new(),
         }
     }
 
@@ -419,7 +434,8 @@ impl Ui {
                 opt(Id::HideFs, "Sumir em tela cheia", on_off(s.hide_fs)),
                 opt(Id::Autostart, "Abrir com o Windows", on_off(s.autostart)),
                 opt(Id::HouseFull, "Casinha em tela cheia", on_off(s.house_full)),
-                opt(Id::Info, "Som", "Em breve".into()),
+                opt(Id::Musica, "Música", volume(s.musica)),
+                opt(Id::Efeitos, "Efeitos sonoros", volume(s.efeitos)),
                 opt(Id::Info, "Idioma", "Português".into()),
                 item(Id::Controls, "Controles"),
                 item(Id::Back, "Voltar"),
@@ -455,6 +471,25 @@ impl Ui {
 
     /// Um quadro dos menus: lê a entrada, muda `s` e devolve as ações.
     pub fn step(&mut self, inp: &UiInput, s: &mut Settings, house: &mut House) -> Vec<Action> {
+        use crate::efeitos::Efeito as E;
+        let editor = self.screen() == Some(Screen::Editor);
+        let (sel, telas, antes, typing) = (self.sel, self.stack.len(), s.clone(), self.typing);
+        let out = self.step_sem_som(inp, s, house);
+        if editor && self.screen() == Some(Screen::Editor) {
+            return out;
+        }
+        let saiu = self.stack.len() < telas || out.contains(&Action::Resume);
+        if inp.back && saiu {
+            self.sons.push(E::MenuVolta);
+        } else if self.stack.len() > telas || saiu || !out.is_empty() || self.typing != typing {
+            self.sons.push(E::MenuConfirma);
+        } else if self.sel != sel || *s != antes {
+            self.sons.push(E::MenuMover);
+        }
+        out
+    }
+
+    fn step_sem_som(&mut self, inp: &UiInput, s: &mut Settings, house: &mut House) -> Vec<Action> {
         let mut out = Vec::new();
         if self.screen() == Some(Screen::Editor) {
             let (w, h) = (house.room.data.w, house.room.data.h);
@@ -598,6 +633,8 @@ impl Ui {
             Id::HideFs => s.hide_fs = !s.hide_fs,
             Id::Autostart => s.autostart = !s.autostart,
             Id::HouseFull => s.house_full = !s.house_full,
+            Id::Musica => s.musica = cycle(s.musica as usize, 5) as u8,
+            Id::Efeitos => s.efeitos = cycle(s.efeitos as usize, 5) as u8,
             _ => {}
         }
         out

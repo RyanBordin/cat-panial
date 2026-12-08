@@ -20,6 +20,9 @@ pub struct Config {
     pub name: String,
     /// A casinha abre em tela cheia.
     pub house_full: bool,
+    /// Volume da música e dos efeitos, de 0 (desligado) a 4.
+    pub musica: u8,
+    pub efeitos: u8,
 }
 
 /// Um nome que cabe no arquivo e na fonte: sem aspas nem barra, até 14
@@ -45,6 +48,8 @@ impl Default for Config {
             shelves: Vec::new(),
             name: "Prismo".into(),
             house_full: false,
+            musica: 3,
+            efeitos: 4,
         }
     }
 }
@@ -102,6 +107,8 @@ impl Config {
                     c.name = clean_name(&s)
                 }
                 ("houseFull", Val::Bool(b)) => c.house_full = b,
+                ("musica", Val::Num(n)) if (0.0..=4.0).contains(&n) => c.musica = n as u8,
+                ("efeitos", Val::Num(n)) if (0.0..=4.0).contains(&n) => c.efeitos = n as u8,
                 _ => {}
             }
         }
@@ -110,7 +117,7 @@ impl Config {
 
     pub fn to_json(&self) -> String {
         format!(
-            "{{\n  \"color\": \"{}\",\n  \"scale\": {},\n  \"climb\": {},\n  \"hideFullscreen\": {},\n  \"energy\": {},\n  \"energyAuto\": {},\n  \"lockDisplay\": {},\n  \"skin\": \"{}\",\n  \"shelves\": \"{}\",\n  \"name\": \"{}\",\n  \"houseFull\": {}\n}}\n",
+            "{{\n  \"color\": \"{}\",\n  \"scale\": {},\n  \"climb\": {},\n  \"hideFullscreen\": {},\n  \"energy\": {},\n  \"energyAuto\": {},\n  \"lockDisplay\": {},\n  \"skin\": \"{}\",\n  \"shelves\": \"{}\",\n  \"name\": \"{}\",\n  \"houseFull\": {},\n  \"musica\": {},\n  \"efeitos\": {}\n}}\n",
             self.color,
             self.scale,
             self.climb,
@@ -125,7 +132,9 @@ impl Config {
                 .collect::<Vec<_>>()
                 .join(";"),
             clean_name(&self.name),
-            self.house_full
+            self.house_full,
+            self.musica,
+            self.efeitos
         )
     }
 }
@@ -227,6 +236,8 @@ mod tests {
                 shelves: Vec::new(),
                 name: "Prismo".into(),
                 house_full: false,
+                musica: 3,
+                efeitos: 4,
             }
         );
     }
@@ -242,6 +253,8 @@ mod tests {
             shelves: vec![(100, 800), (-1500, 320)],
             name: "Prisma Gatão".into(),
             house_full: true,
+            musica: 1,
+            efeitos: 0,
             ..Default::default()
         };
         assert_eq!(Config::parse(&c.to_json()), c);
