@@ -147,8 +147,10 @@ fn editor_poe_espelha_apaga_e_desfaz() {
     let mut s = settings();
     let mut ui = Ui::new();
     ui.open(Screen::Pause);
-    ui.step(&key(|i| i.down = true), &mut s, &mut h);
-    ui.step(&key(|i| i.down = true), &mut s, &mut h);
+    // Continuar, Masmorra, Prismo, Quarto.
+    for _ in 0..3 {
+        ui.step(&key(|i| i.down = true), &mut s, &mut h);
+    }
     ui.step(&key(|i| i.enter = true), &mut s, &mut h);
     assert_eq!(ui.screen(), Some(Screen::Editor));
     assert!(ui.paused());
