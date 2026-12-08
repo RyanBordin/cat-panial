@@ -145,54 +145,20 @@ fn apply_struts(x: &X, out: &mut [Display]) {
             if o.len() < 4 {
                 continue;
             }
-            s = vec![
-                o[0], o[1], o[2], o[3], 0, sh as u32, 0, sh as u32, 0, sw as u32, 0, sw as u32,
-            ];
+            s = vec![o[0], o[1], o[2], o[3], 0, sh as u32, 0, sh as u32, 0, sw as u32, 0, sw as u32];
         }
         let f = |i: usize| s[i] as f64;
         if s[0] > 0 {
-            cut(
-                Rect {
-                    x: 0.0,
-                    y: f(4),
-                    width: f(0),
-                    height: f(5) - f(4) + 1.0,
-                },
-                0,
-            );
+            cut(Rect { x: 0.0, y: f(4), width: f(0), height: f(5) - f(4) + 1.0 }, 0);
         }
         if s[1] > 0 {
-            cut(
-                Rect {
-                    x: sw - f(1),
-                    y: f(6),
-                    width: f(1),
-                    height: f(7) - f(6) + 1.0,
-                },
-                1,
-            );
+            cut(Rect { x: sw - f(1), y: f(6), width: f(1), height: f(7) - f(6) + 1.0 }, 1);
         }
         if s[2] > 0 {
-            cut(
-                Rect {
-                    x: f(8),
-                    y: 0.0,
-                    width: f(9) - f(8) + 1.0,
-                    height: f(2),
-                },
-                2,
-            );
+            cut(Rect { x: f(8), y: 0.0, width: f(9) - f(8) + 1.0, height: f(2) }, 2);
         }
         if s[3] > 0 {
-            cut(
-                Rect {
-                    x: f(10),
-                    y: sh - f(3),
-                    width: f(11) - f(10) + 1.0,
-                    height: f(3),
-                },
-                3,
-            );
+            cut(Rect { x: f(10), y: sh - f(3), width: f(11) - f(10) + 1.0, height: f(3) }, 3);
         }
     }
 }
@@ -290,28 +256,23 @@ pub fn windows(
         if state.contains(&a._NET_WM_STATE_HIDDEN) {
             continue;
         }
-        let pid = get32(x, client, a._NET_WM_PID)
-            .first()
-            .copied()
-            .unwrap_or(0);
+        let pid = get32(x, client, a._NET_WM_PID).first().copied().unwrap_or(0);
         if pid == own_pid {
             continue;
         }
         if r.width >= 120.0 && r.height >= 60.0 {
-            out.push((
-                Win {
-                    key: client as u64,
-                    rect: r,
-                },
-                pid,
-            ));
+            out.push((Win { key: client as u64, rect: r }, pid));
         }
     }
     (out, stack)
 }
 
 /// A janela da frente (chave e retângulo), se for de um programa.
-pub fn foreground(x: &X, own_pid: u32, stack: &[(Window, Window, Rect)]) -> Option<(u64, Rect)> {
+pub fn foreground(
+    x: &X,
+    own_pid: u32,
+    stack: &[(Window, Window, Rect)],
+) -> Option<(u64, Rect)> {
     let active = get32(x, x.root, x.atoms._NET_ACTIVE_WINDOW)
         .first()
         .copied()

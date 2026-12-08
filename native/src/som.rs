@@ -143,11 +143,7 @@ impl Nota {
             }
             Onda::Triangulo => {
                 // Triângulo em 16 degraus, como nos consoles antigos.
-                let tri = if p < 0.5 {
-                    4.0 * p - 1.0
-                } else {
-                    3.0 - 4.0 * p
-                };
+                let tri = if p < 0.5 { 4.0 * p - 1.0 } else { 3.0 - 4.0 * p };
                 (tri * 7.5).round() / 7.5
             }
             Onda::Serra => 2.0 * p - 1.0 - blep(p, dt),
@@ -199,12 +195,7 @@ impl Som {
     pub fn new(mut notas: Vec<Nota>) -> Som {
         notas.sort_by(|a, b| a.t.total_cmp(&b.t));
         let dur = notas.iter().map(|n| n.fim()).fold(0.0, f32::max);
-        Som {
-            notas,
-            dur,
-            laco: None,
-            eco: 0.0,
-        }
+        Som { notas, dur, laco: None, eco: 0.0 }
     }
 
     /// Renderiza o som inteiro (para as prévias e os testes).
@@ -236,14 +227,7 @@ struct Tocando {
 
 impl Tocando {
     fn new(som: std::sync::Arc<Som>, vol: f32) -> Tocando {
-        Tocando {
-            som,
-            pos: 0,
-            vol,
-            ini: 0,
-            prox: 0,
-            vivas: Vec::new(),
-        }
+        Tocando { som, pos: 0, vol, ini: 0, prox: 0, vivas: Vec::new() }
     }
     fn reinicia(&mut self, t: f32) {
         self.pos = (t * TAXA as f32) as usize;

@@ -275,12 +275,7 @@ impl Kind {
         let i = ["floresta", "praia", "pantano", "deserto", "caverna"]
             .iter()
             .position(|r| mapa.starts_with(r))?;
-        Some([
-            TODOS[i * 4],
-            TODOS[i * 4 + 1],
-            TODOS[i * 4 + 2],
-            TODOS[i * 4 + 3],
-        ])
+        Some([TODOS[i * 4], TODOS[i * 4 + 1], TODOS[i * 4 + 2], TODOS[i * 4 + 3]])
     }
 
     pub fn regiao(self) -> &'static str {
@@ -998,10 +993,7 @@ impl Mob {
                 let (dx, dy) = (tx - self.x, ty - self.y);
                 let d = dx.hypot(dy);
                 let step = st.speed * dt;
-                let (nx, ny) = (
-                    self.x + dx / d.max(1e-6) * step,
-                    self.y + dy / d.max(1e-6) * step,
-                );
+                let (nx, ny) = (self.x + dx / d.max(1e-6) * step, self.y + dy / d.max(1e-6) * step);
                 self.face_to(dx, dy);
                 if d < 2.0 || self.t <= 0.0 || !self.meio_ok(room, nx, ny) {
                     self.wander = None;
@@ -1034,11 +1026,7 @@ impl Mob {
                             self.set(State::Windup, st.windup);
                         } else if !em_terra(&c) && d < 60.0 {
                             // Gato nadando por perto: foge pro outro lado.
-                            self.foge_para(
-                                room,
-                                self.x - dx / d.max(1.0) * 40.0,
-                                self.y - dy / d.max(1.0) * 40.0,
-                            );
+                            self.foge_para(room, self.x - dx / d.max(1.0) * 40.0, self.y - dy / d.max(1.0) * 40.0);
                         } else {
                             self.t = 0.3;
                         }
@@ -1071,10 +1059,7 @@ impl Mob {
     pub fn segura_tiro(&mut self) -> bool {
         if self.alive()
             && self.kind.is_seixo()
-            && matches!(
-                self.state,
-                State::Escondido | State::Enterrado | State::Surgindo
-            )
+            && matches!(self.state, State::Escondido | State::Enterrado | State::Surgindo)
         {
             self.clink = 0.2;
             return true;
@@ -1087,10 +1072,7 @@ impl Mob {
         if !self.alive() {
             return false;
         }
-        if matches!(
-            self.state,
-            State::Escondido | State::Enterrado | State::Surgindo
-        ) {
+        if matches!(self.state, State::Escondido | State::Enterrado | State::Surgindo) {
             self.state = State::Recover;
         }
         self.inv = 0.0;
@@ -1256,11 +1238,7 @@ impl Mob {
                             let s = (self.x - cx).signum();
                             (cx + s * len * 0.7, cy + rnd_range(-3.0, 3.0), st.speed)
                         } else {
-                            (
-                                cx + rnd_range(-14.0, 14.0),
-                                cy + rnd_range(-8.0, 8.0),
-                                st.speed,
-                            )
+                            (cx + rnd_range(-14.0, 14.0), cy + rnd_range(-8.0, 8.0), st.speed)
                         }
                     }
                     None => {
@@ -1389,7 +1367,8 @@ impl Mob {
                     (Kind::Fatuo, _) => {
                         // Fica de longe; some e aparece do lado do gato.
                         let want = 70.0;
-                        let (tx, ty) = (cx - dx / d.max(1.0) * want, cy - dy / d.max(1.0) * want);
+                        let (tx, ty) =
+                            (cx - dx / d.max(1.0) * want, cy - dy / d.max(1.0) * want);
                         self.walk_to(room, tx, ty, st.speed, dt);
                         self.face_to(dx, dy);
                         if self.t <= 0.0 {
@@ -1459,8 +1438,7 @@ impl Mob {
                         } else {
                             (cx + wob, cy)
                         };
-                        if self.walk_to(room, tx, ty, st.speed, dt) && self.kind == Kind::Caranguejo
-                        {
+                        if self.walk_to(room, tx, ty, st.speed, dt) && self.kind == Kind::Caranguejo {
                             self.side = -self.side;
                         }
                         if self.kind == Kind::Caranguejo {
@@ -1590,11 +1568,7 @@ impl Mob {
                     let p = self.phase();
                     let reach = len * (p * PI).sin().max(0.0);
                     let ahead = dx * self.face;
-                    if (0.2..0.8).contains(&p)
-                        && ahead > 0.0
-                        && ahead < reach + 4.0
-                        && dy.abs() < 9.0
-                    {
+                    if (0.2..0.8).contains(&p) && ahead > 0.0 && ahead < reach + 4.0 && dy.abs() < 9.0 {
                         return true;
                     }
                 }
@@ -1796,22 +1770,15 @@ impl Mob {
         };
         // Meia largura do que está de fora: só a pedra afundado, o corpo
         // inteiro de fora.
-        let fora = matches!(
-            self.state,
-            State::Windup | State::Dash | State::Recover | State::Knock
-        ) || (self.state == State::Dying && self.phase() < 0.5);
+        let fora = matches!(self.state, State::Windup | State::Dash | State::Recover | State::Knock)
+            || (self.state == State::Dying && self.phase() < 0.5);
         let r = if fora { 11 } else { 9 };
         // Sombra da água em volta, e a marola que vai e volta.
         for dx in -r..=r {
             out.push((dx, 0, escuro, 0.35));
         }
         let onda = ((self.clock * 3.0).sin() * 1.5).round() as i32;
-        for (dx, a) in [
-            (-r - 1 - onda, 0.8),
-            (-r - 2 - onda, 0.5),
-            (r + 1 + onda, 0.8),
-            (r + 2 + onda, 0.5),
-        ] {
+        for (dx, a) in [(-r - 1 - onda, 0.8), (-r - 2 - onda, 0.5), (r + 1 + onda, 0.8), (r + 2 + onda, 0.5)] {
             out.push((dx, 0, claro, a));
             out.push((dx, -1, claro, a * 0.6));
         }
@@ -1821,12 +1788,7 @@ impl Mob {
             for i in 0..10 {
                 let a = i as f64 / 10.0 * PI * 2.0;
                 let rr = 8.0 + k * 10.0;
-                out.push((
-                    (a.cos() * rr) as i32,
-                    (a.sin() * rr * 0.35 - k * 4.0) as i32,
-                    claro,
-                    1.0 - k,
-                ));
+                out.push(((a.cos() * rr) as i32, (a.sin() * rr * 0.35 - k * 4.0) as i32, claro, 1.0 - k));
             }
         }
         let Some(q) = self.quadro() else {
@@ -1838,11 +1800,7 @@ impl Mob {
             1.0
         };
         let shake = if self.state == State::Windup && self.phase() > 0.5 {
-            if (self.clock * 30.0) as i64 % 2 == 0 {
-                1
-            } else {
-                -1
-            }
+            if (self.clock * 30.0) as i64 % 2 == 0 { 1 } else { -1 }
         } else {
             0
         };
@@ -1892,9 +1850,7 @@ impl Mob {
         if st.mov == Mov::Mergulha {
             return self.pixels_seixo();
         }
-        if self.state != State::Enterrado
-            && !(self.state == State::Escondido && self.kind == Kind::Afogado)
-        {
+        if self.state != State::Enterrado && !(self.state == State::Escondido && self.kind == Kind::Afogado) {
             for dx in -sw..=sw {
                 let edge = dx.abs() >= sw - 1;
                 for dy in -1..=0 {
@@ -1909,20 +1865,12 @@ impl Mob {
             || (self.state == State::Escondido && self.kind == Kind::Afogado)
         {
             // Rastro na areia (cobra) ou bolhas na lama (afogado).
-            let cor = if self.kind == Kind::Cobra {
-                0xd9b47a
-            } else {
-                0x55604a
-            };
+            let cor = if self.kind == Kind::Cobra { 0xd9b47a } else { 0x55604a };
             for k in 0..4 {
                 let p = (self.clock * 2.0 + k as f64 * 0.25).fract();
                 let x = (-self.face * (k as f64 * 6.0 + p * 4.0)).round() as i32;
                 let y = ((self.clock * 5.0 + k as f64).sin() * 1.5).round() as i32;
-                let a = if self.kind == Kind::Cobra {
-                    0.9
-                } else {
-                    0.5 * (1.0 - p)
-                };
+                let a = if self.kind == Kind::Cobra { 0.9 } else { 0.5 * (1.0 - p) };
                 for (ox, oy) in [(0, 0), (1, 0), (0, -1), (1, -1)] {
                     out.push((x + ox, y + oy - 1, cor, a));
                 }

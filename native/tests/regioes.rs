@@ -45,10 +45,7 @@ fn walk_through(h: &mut House, dest: &str) {
         let k = dist.max(1e-6);
         h.step(1.0 / 60.0, &input(dx / k, dy / k));
     }
-    panic!(
-        "não chegou de {from} até {dest}: gato em ({:.0}, {:.0})",
-        h.cat.x, h.cat.y
-    );
+    panic!("não chegou de {from} até {dest}: gato em ({:.0}, {:.0})", h.cat.x, h.cat.y);
 }
 
 #[test]
@@ -67,12 +64,8 @@ fn floresta_ao_deserto_e_de_volta() {
     assert!(h.room.data.w >= 160 * 16 && h.room.data.h >= 120 * 16);
     assert!(!h.mobs.is_empty(), "sem monstros no deserto");
     for m in &h.mobs {
-        assert!(
-            (h.room.open_at(m.x.round() as i32, m.y.round() as i32)
-                || (m.kind.is_seixo() && h.room.water_at(m.x, m.y))),
-            "{:?} preso",
-            m.kind
-        );
+        assert!((h.room.open_at(m.x.round() as i32, m.y.round() as i32)
+                || (m.kind.is_seixo() && h.room.water_at(m.x, m.y))), "{:?} preso", m.kind);
         assert_eq!(m.kind.regiao(), "Deserto");
     }
     assert!(h.room.has_water(), "o oásis tem água de nadar");
@@ -134,10 +127,7 @@ fn gato_nada_no_oasis() {
     }
     assert!(swam > 20, "não entrou na água ({swam} quadros nadando)");
     assert!(h.room.water_at(h.cat.x, h.cat.y));
-    assert!(
-        max_v <= casa::SWIM_SPEED + 0.5,
-        "nadando rápido demais: {max_v}"
-    );
+    assert!(max_v <= casa::SWIM_SPEED + 0.5, "nadando rápido demais: {max_v}");
     // Na água não bate nem rola.
     let atk = casa::Input {
         attack: true,
@@ -159,7 +149,9 @@ fn gato_nada_no_oasis() {
     assert!(
         !h.cat.swim,
         "não saiu da água: gato em ({:.0}, {:.0}), margem em ({x:.0}, {y:.0}), v {:.1}",
-        h.cat.x, h.cat.y, h.cat.vx
+        h.cat.x,
+        h.cat.y,
+        h.cat.vx
     );
 }
 
@@ -243,12 +235,8 @@ fn floresta_ao_pantano_e_de_volta() {
     assert!(h.room.data.w >= 160 * 16 && h.room.data.h >= 120 * 16);
     assert!(!h.mobs.is_empty(), "sem monstros no pântano");
     for m in &h.mobs {
-        assert!(
-            (h.room.open_at(m.x.round() as i32, m.y.round() as i32)
-                || (m.kind.is_seixo() && h.room.water_at(m.x, m.y))),
-            "{:?} preso",
-            m.kind
-        );
+        assert!((h.room.open_at(m.x.round() as i32, m.y.round() as i32)
+                || (m.kind.is_seixo() && h.room.water_at(m.x, m.y))), "{:?} preso", m.kind);
         assert_eq!(m.kind.regiao(), "Pântano");
     }
     assert!(h.room.has_water(), "o brejo tem água funda de nadar");
@@ -294,12 +282,8 @@ fn floresta_a_praia_e_de_volta() {
     assert!(h.room.data.w >= 200 * 16 && h.room.data.h >= 140 * 16);
     assert!(!h.mobs.is_empty(), "sem monstros na praia");
     for m in &h.mobs {
-        assert!(
-            (h.room.open_at(m.x.round() as i32, m.y.round() as i32)
-                || (m.kind.is_seixo() && h.room.water_at(m.x, m.y))),
-            "{:?} preso",
-            m.kind
-        );
+        assert!((h.room.open_at(m.x.round() as i32, m.y.round() as i32)
+                || (m.kind.is_seixo() && h.room.water_at(m.x, m.y))), "{:?} preso", m.kind);
         assert_eq!(m.kind.regiao(), "Praia");
     }
     assert!(!h.povo.is_empty(), "a vila dos pescadores está vazia");
@@ -342,10 +326,7 @@ fn gato_nada_ate_as_ilhas() {
             }
         }
     }
-    assert!(
-        ilhas_longe > 200,
-        "não dá para chegar nadando às ilhas do oeste ({ilhas_longe} blocos)"
-    );
+    assert!(ilhas_longe > 200, "não dá para chegar nadando às ilhas do oeste ({ilhas_longe} blocos)");
 }
 
 #[test]

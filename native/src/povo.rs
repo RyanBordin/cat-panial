@@ -258,11 +258,7 @@ fn sortear(d: &mut Dado, pal: &Paleta) -> Pecas {
     let pernas = if camisa == Vestido {
         Pernas::Saia
     } else {
-        d.weighted(&[
-            (Pernas::Calca, w[0]),
-            (Pernas::Bermuda, w[1]),
-            (Pernas::Saia, w[2]),
-        ])
+        d.weighted(&[(Pernas::Calca, w[0]), (Pernas::Bermuda, w[1]), (Pernas::Saia, w[2])])
     };
     let per_c = d.other(pal.calca, &[cam_c]);
     let sapato = d.pick(pal.sapato);
@@ -558,116 +554,32 @@ fn vestir(p: &mut Pecas, papel: &str, d: &mut Dado) {
         "mercador_deserto" => roupa(p, Vestido, 0xc89646, None, Lenco, 0xeadcb8),
         // Papéis das vilas: só cores da paleta da região (regioes.py).
         // Deserto: túnica e lenço cor de areia.
-        "aguadeiro" => roupa(
-            p,
-            Regata,
-            0xeadcb8,
-            Some((Pernas::Calca, 0x8a5a3a)),
-            Chapeu,
-            0xc89646,
-        ),
-        "tecela" => roupa(
-            p,
-            Vestido,
-            d.pick(&[0xb0603e, MARINHO]),
-            None,
-            Lenco,
-            0xeadcb8,
-        ),
+        "aguadeiro" => roupa(p, Regata, 0xeadcb8, Some((Pernas::Calca, 0x8a5a3a)), Chapeu, 0xc89646),
+        "tecela" => roupa(p, Vestido, d.pick(&[0xb0603e, MARINHO]), None, Lenco, 0xeadcb8),
         "anciao_do_deserto" => {
             roupa(p, Vestido, 0xeadcb8, None, Bengala, BENGALA);
             p.cabelo = Careca;
         }
-        "guarda_caravana" => roupa(
-            p,
-            Colete,
-            0xc89646,
-            Some((Pernas::Calca, 0x6a4a36)),
-            Lenco,
-            0xb0603e,
-        ),
+        "guarda_caravana" => roupa(p, Colete, 0xc89646, Some((Pernas::Calca, 0x6a4a36)), Lenco, 0xb0603e),
         "oleira" => roupa(p, Vestido, 0xb0603e, None, Lenco, 0xeadcb8),
-        "morador_deserto" => roupa(
-            p,
-            d.pick(&[Vestido, Colete]),
-            d.pick(&[0xeadcb8, 0xd8c08e, 0xc89646]),
-            Some((Pernas::Calca, 0x8a5a3a)),
-            Lenco,
-            d.pick(&[0xb0603e, MARINHO, 0xeadcb8]),
-        ),
+        "morador_deserto" => roupa(p, d.pick(&[Vestido, Colete]), d.pick(&[0xeadcb8, 0xd8c08e, 0xc89646]), Some((Pernas::Calca, 0x8a5a3a)), Lenco, d.pick(&[0xb0603e, MARINHO, 0xeadcb8])),
         // Praia: roupa leve e clara, regata, bermuda, chapéu e boné.
-        "pescadora" => roupa(
-            p,
-            Regata,
-            AZUL,
-            Some((Pernas::Bermuda, PETROLEO)),
-            Chapeu,
-            0xe0be66,
-        ),
+        "pescadora" => roupa(p, Regata, AZUL, Some((Pernas::Bermuda, PETROLEO)), Chapeu, 0xe0be66),
         "rendeira" => roupa(p, Vestido, 0xecdfb8, None, Chapeu, 0xe0be66),
-        "salva_vidas" => roupa(
-            p,
-            Regata,
-            0xd4786a,
-            Some((Pernas::Bermuda, 0xd4786a)),
-            Bone,
-            0xecdfb8,
-        ),
+        "salva_vidas" => roupa(p, Regata, 0xd4786a, Some((Pernas::Bermuda, 0xd4786a)), Bone, 0xecdfb8),
         "menina_das_conchas" => roupa(p, Vestido, ROSADO, None, Chapeu, 0xe0be66),
         "velho_do_mar" => {
-            roupa(
-                p,
-                Lisa,
-                0x6fb0b0,
-                Some((Pernas::Bermuda, 0x4f7fa8)),
-                Chapeu,
-                0xecdfb8,
-            );
+            roupa(p, Lisa, 0x6fb0b0, Some((Pernas::Bermuda, 0x4f7fa8)), Chapeu, 0xecdfb8);
             p.cabelo = Careca;
         }
         "peixeira" => roupa(p, Vestido, 0x6fb0b0, None, Chapeu, 0xe0be66),
-        "morador_praia" => roupa(
-            p,
-            d.pick(&[Regata, Lisa]),
-            d.pick(&[0xecdfb8, 0x6fb0b0, 0xe0be66, 0xd4786a]),
-            Some((Pernas::Bermuda, d.pick(&[0x4f7fa8, PETROLEO]))),
-            d.pick(&[Chapeu, Bone, Oculos]),
-            0xe0be66,
-        ),
+        "morador_praia" => roupa(p, d.pick(&[Regata, Lisa]), d.pick(&[0xecdfb8, 0x6fb0b0, 0xe0be66, 0xd4786a]), Some((Pernas::Bermuda, d.pick(&[0x4f7fa8, PETROLEO]))), d.pick(&[Chapeu, Bone, Oculos]), 0xe0be66),
         // Pântano: roupa musgo e terra, botas, chapéu e bengala.
-        "ribeirinho" => roupa(
-            p,
-            Jaqueta,
-            0x4f5e3c,
-            Some((Pernas::Calca, 0x3e3428)),
-            Chapeu,
-            0x8a7a5a,
-        ),
+        "ribeirinho" => roupa(p, Jaqueta, 0x4f5e3c, Some((Pernas::Calca, 0x3e3428)), Chapeu, 0x8a7a5a),
         "erveira" => roupa(p, Vestido, 0x6e6a44, None, Bengala, BENGALA),
-        "pescador_brejo" => roupa(
-            p,
-            Colete,
-            0x8a7a5a,
-            Some((Pernas::Calca, 0x4a4e56)),
-            Chapeu,
-            0x3e3428,
-        ),
-        "barqueira" => roupa(
-            p,
-            Jaqueta,
-            0x586470,
-            Some((Pernas::Calca, 0x5e4636)),
-            Chapeu,
-            0x6e6a44,
-        ),
-        "morador_brejo" => roupa(
-            p,
-            d.pick(&[Jaqueta, Colete, Lisa]),
-            d.pick(&[0x4f5e3c, 0x6e6a44, 0x5e4636, 0x586470]),
-            Some((Pernas::Calca, d.pick(&[0x3e3428, 0x4a4e56]))),
-            d.pick(&[Chapeu, Nada, Bengala]),
-            0x8a7a5a,
-        ),
+        "pescador_brejo" => roupa(p, Colete, 0x8a7a5a, Some((Pernas::Calca, 0x4a4e56)), Chapeu, 0x3e3428),
+        "barqueira" => roupa(p, Jaqueta, 0x586470, Some((Pernas::Calca, 0x5e4636)), Chapeu, 0x6e6a44),
+        "morador_brejo" => roupa(p, d.pick(&[Jaqueta, Colete, Lisa]), d.pick(&[0x4f5e3c, 0x6e6a44, 0x5e4636, 0x586470]), Some((Pernas::Calca, d.pick(&[0x3e3428, 0x4a4e56]))), d.pick(&[Chapeu, Nada, Bengala]), 0x8a7a5a),
         "palhaco" => roupa(
             p,
             Jaqueta,
@@ -1107,14 +1019,8 @@ fn nome_e_fala(papel: &str) -> (&'static str, &'static str) {
             "Mercador do deserto",
             "Coisas raras de terras distantes. Olhe à vontade.",
         ),
-        "aguadeiro" => (
-            "Aguadeiro",
-            "Água fresca do oásis! Quem nada lá volta limpinho.",
-        ),
-        "tecela" => (
-            "Tecelã",
-            "Esses panos aguentam o sol do meio-dia. Bonito, né?",
-        ),
+        "aguadeiro" => ("Aguadeiro", "Água fresca do oásis! Quem nada lá volta limpinho."),
+        "tecela" => ("Tecelã", "Esses panos aguentam o sol do meio-dia. Bonito, né?"),
         "anciao_do_deserto" => (
             "Ancião",
             "As ruínas lá de cima eram uma cidade como a nossa, há muito tempo.",
@@ -1124,46 +1030,22 @@ fn nome_e_fala(papel: &str) -> (&'static str, &'static str) {
             "No vale dos ossos, ande rápido e não olhe para trás.",
         ),
         "oleira" => ("Oleira", "Cada jarro desses guarda água por uma semana."),
-        "morador_deserto" => (
-            "Morador",
-            "Bem-vindo à vila, gatinho. Aqui todo mundo se conhece.",
-        ),
-        "pescadora" => (
-            "Pescadora",
-            "O mar está calmo hoje. Bom dia para ir até as ilhas.",
-        ),
-        "rendeira" => (
-            "Rendeira",
-            "Cada renda leva uma semana. A paciência vem do mar.",
-        ),
-        "salva_vidas" => (
-            "Salva-vidas",
-            "Nadar até as ilhas pode, mas descanse na areia no caminho!",
-        ),
-        "menina_das_conchas" => (
-            "Menina",
-            "Achei uma concha cor-de-rosa! Tem mais lá nas ilhas.",
-        ),
+        "morador_deserto" => ("Morador", "Bem-vindo à vila, gatinho. Aqui todo mundo se conhece."),
+        "pescadora" => ("Pescadora", "O mar está calmo hoje. Bom dia para ir até as ilhas."),
+        "rendeira" => ("Rendeira", "Cada renda leva uma semana. A paciência vem do mar."),
+        "salva_vidas" => ("Salva-vidas", "Nadar até as ilhas pode, mas descanse na areia no caminho!"),
+        "menina_das_conchas" => ("Menina", "Achei uma concha cor-de-rosa! Tem mais lá nas ilhas."),
         "velho_do_mar" => (
             "Velho do mar",
             "Na ilha mais longe tem um barco que o mar engoliu. Eu vi afundar.",
         ),
         "peixeira" => ("Peixeira", "Peixe fresquinho! Pra gato eu faço preço bom."),
         "morador_praia" => ("Morador", "Oi, gatinho! Aqui a gente vive do mar."),
-        "ribeirinho" => (
-            "Ribeirinho",
-            "Ande pelas passarelas. Na água funda tem coisa que morde.",
-        ),
+        "ribeirinho" => ("Ribeirinho", "Ande pelas passarelas. Na água funda tem coisa que morde."),
         "erveira" => ("Erveira", "Essas ervas do brejo curam quase tudo. Quase."),
         "pescador_brejo" => ("Pescador", "Peixe de brejo é feio, mas é gostoso."),
-        "barqueira" => (
-            "Barqueira",
-            "Quando a névoa baixa, nem eu acho o caminho de volta.",
-        ),
-        "morador_brejo" => (
-            "Morador",
-            "Pouca gente vem até aqui. Seja bem-vindo, gatinho.",
-        ),
+        "barqueira" => ("Barqueira", "Quando a névoa baixa, nem eu acho o caminho de volta."),
+        "morador_brejo" => ("Morador", "Pouca gente vem até aqui. Seja bem-vindo, gatinho."),
         "palhaco" => ("Palhaço", "O circo chegou! Mas o show é só à noite."),
         "pescador" => ("Pescador", "Peixe bom dá no fim da tarde. Quer um?"),
         "barqueiro" => ("Barqueiro", "Um dia levo você rio abaixo, até a praia."),
@@ -1239,10 +1121,9 @@ fn jeito_npc(papel: &str) -> Jeito {
         "feirante" | "padaria" | "mercearia" | "taverna" | "peixaria" | "alfaiate"
         | "boticario" | "loja_moveis" | "banco" | "guarda_portao" | "guarda_prefeitura"
         | "guarda_lirios" | "secretaria" | "velho_da_luneta" | "mendigo_sabe_tudo" | "pescador"
-        | "barqueiro" | "ferreiro" | "cartomante" | "mercador_deserto" | "aguadeiro" | "tecela"
-        | "oleira" | "guarda_caravana" | "peixeira" | "rendeira" | "salva_vidas" | "erveira" => {
-            Jeito::Fixo
-        }
+        | "barqueiro" | "ferreiro" | "cartomante" | "mercador_deserto" | "aguadeiro"
+        | "tecela" | "oleira" | "guarda_caravana" | "peixeira" | "rendeira" | "salva_vidas"
+        | "erveira" => Jeito::Fixo,
         "correio" | "menino_de_rua" | "catador" | "crianca_rica" | "jardineiro" | "garcom"
         | "contrabandista" | "aprendiz" => Jeito::Andarilho,
         _ => Jeito::Calmo,

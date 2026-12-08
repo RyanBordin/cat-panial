@@ -75,13 +75,7 @@ impl Sprite {
         let a = &x.atoms;
         // Sem sombra e sem efeitos de compositor (picom e companhia), e
         // nome e classe para quem quiser achar a janela.
-        let _ = c.change_property32(
-            PropMode::REPLACE,
-            win,
-            a._COMPTON_SHADOW,
-            AtomEnum::CARDINAL,
-            &[0],
-        );
+        let _ = c.change_property32(PropMode::REPLACE, win, a._COMPTON_SHADOW, AtomEnum::CARDINAL, &[0]);
         let _ = c.change_property32(
             PropMode::REPLACE,
             win,
@@ -89,20 +83,8 @@ impl Sprite {
             AtomEnum::ATOM,
             &[a._NET_WM_WINDOW_TYPE_DND],
         );
-        let _ = c.change_property8(
-            PropMode::REPLACE,
-            win,
-            AtomEnum::WM_CLASS,
-            AtomEnum::STRING,
-            b"prismo\0Prismo\0",
-        );
-        let _ = c.change_property8(
-            PropMode::REPLACE,
-            win,
-            AtomEnum::WM_NAME,
-            AtomEnum::STRING,
-            b"Prismo",
-        );
+        let _ = c.change_property8(PropMode::REPLACE, win, AtomEnum::WM_CLASS, AtomEnum::STRING, b"prismo\0Prismo\0");
+        let _ = c.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, b"Prismo");
         let _ = c.change_property32(
             PropMode::REPLACE,
             win,
@@ -221,13 +203,7 @@ impl Sprite {
                 let _ = c.free_pixmap(self.pix);
             }
             self.pix = c.generate_id().unwrap_or(0);
-            let _ = c.create_pixmap(
-                self.depth,
-                self.pix,
-                self.win,
-                w.max(1) as u16,
-                h.max(1) as u16,
-            );
+            let _ = c.create_pixmap(self.depth, self.pix, self.win, w.max(1) as u16, h.max(1) as u16);
             self.pix_size = (w, h);
         }
         put_image(&self.xc, self.pix, self.gc, self.depth, w, h, &buf);

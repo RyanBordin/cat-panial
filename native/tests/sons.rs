@@ -65,10 +65,7 @@ fn o_jogo_pede_os_sons() {
     }
     let mut h = House::new().unwrap();
     h.set_manual(true);
-    let bate = Input {
-        attack: true,
-        ..Default::default()
-    };
+    let bate = Input { attack: true, ..Default::default() };
     h.step(1.0 / 60.0, &bate);
     for _ in 0..20 {
         h.step(1.0 / 60.0, &Input::default());
@@ -85,11 +82,7 @@ fn tocador_mistura_sem_estourar() {
     let mut t = prismo::tocador::Tocador::new();
     t.volumes(4, 4);
     t.musica(Some(musica::Tema::Floresta));
-    t.toca([
-        efeitos::Efeito::Golpe3,
-        efeitos::Efeito::Acerto,
-        efeitos::Efeito::Golpe3,
-    ]);
+    t.toca([efeitos::Efeito::Golpe3, efeitos::Efeito::Acerto, efeitos::Efeito::Golpe3]);
     let mut out = vec![0i16; 8192];
     let mut buf = Vec::new();
     prismo::tocador::preenche(&mut out, &mut buf);

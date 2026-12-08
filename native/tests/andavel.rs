@@ -85,11 +85,7 @@ fn ilhados(g: &Grade) -> Vec<(i32, i32, i32)> {
                 }
             }
         }
-        out.push((
-            (n * (STEP * STEP) as i64) as i32,
-            (sx / n) as i32 * STEP,
-            (sy / n) as i32 * STEP,
-        ));
+        out.push(((n * (STEP * STEP) as i64) as i32, (sx / n) as i32 * STEP, (sy / n) as i32 * STEP));
     }
     out.sort_by_key(|o| -o.0);
     out
@@ -104,8 +100,8 @@ fn chegada(mapa: &str) -> &'static str {
 }
 
 const MAPAS: [&str; 11] = [
-    "sala", "corredor", "jardim", "floresta", "rivera", "hall", "quintal", "caverna", "deserto",
-    "pantano", "praia",
+    "sala", "corredor", "jardim", "floresta", "rivera", "hall", "quintal", "caverna", "deserto", "pantano",
+    "praia",
 ];
 
 /// Maior pedaço ilhado tolerado (px²): cantinhos atrás de móveis e entre
@@ -135,12 +131,7 @@ fn todos_os_mapas_sao_andaveis() {
             for dy in (-40..=40).step_by(STEP as usize) {
                 for dx in (-40..=40).step_by(STEP as usize) {
                     let (cx, cy) = ((x + dx) / STEP, (y + dy) / STEP);
-                    if cx >= 0
-                        && cy >= 0
-                        && cx < g.gw
-                        && cy < g.gh
-                        && g.seen[(cy * g.gw + cx) as usize]
-                    {
+                    if cx >= 0 && cy >= 0 && cx < g.gw && cy < g.gh && g.seen[(cy * g.gw + cx) as usize] {
                         return true;
                     }
                 }
@@ -149,10 +140,7 @@ fn todos_os_mapas_sao_andaveis() {
         };
         for d in h.doors() {
             if !alc(d.x + d.w / 2, d.y + d.h / 2) {
-                erros.push(format!(
-                    "{mapa}: porta para {} em ({}, {}) fora de alcance",
-                    d.dest, d.x, d.y
-                ));
+                erros.push(format!("{mapa}: porta para {} em ({}, {}) fora de alcance", d.dest, d.x, d.y));
             }
         }
         for &(n, x, y) in h.room.data.points {
@@ -172,9 +160,7 @@ fn todos_os_mapas_sao_andaveis() {
             if a < TOLERA || !regiao {
                 break;
             }
-            erros.push(format!(
-                "{mapa}: chão livre ilhado de {a} px² perto de ({x}, {y})"
-            ));
+            erros.push(format!("{mapa}: chão livre ilhado de {a} px² perto de ({x}, {y})"));
         }
         if let Ok(dir) = std::env::var("ANDAVEL_MAPA") {
             let (w, hh) = (g.gw, g.gh);

@@ -314,7 +314,11 @@ fn teclado_desenhado_acende_as_teclas_padrao() {
     let (w, h) = (TECLADO_W, TECLADO_H);
     let desenha = |vk: u16| {
         let mut px = vec![0u32; (w * h) as usize];
-        let mut cv = Canvas { px: &mut px, w, h };
+        let mut cv = Canvas {
+            px: &mut px,
+            w,
+            h,
+        };
         desenha_teclado(&mut cv, 0, 0, 1, vk, true);
         px
     };

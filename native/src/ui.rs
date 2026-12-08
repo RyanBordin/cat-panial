@@ -499,10 +499,7 @@ impl Ui {
         let mut out = Vec::new();
         let (vw, vh) = house.view_size();
         let antes = s.controles.clone();
-        match self
-            .controles
-            .step(inp, &mut s.controles, vw * ZOOM, vh * ZOOM)
-        {
+        match self.controles.step(inp, &mut s.controles, vw * ZOOM, vh * ZOOM) {
             Saida::Fica => {}
             Saida::Mexeu => self.sons.push(E::MenuMover),
             Saida::Confirmou => self.sons.push(E::MenuConfirma),

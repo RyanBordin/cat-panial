@@ -38,10 +38,7 @@ fn todos_tem_desenho_e_nome() {
     }
     // Os pontos antigos da floresta viram os nossos.
     assert_eq!(Kind::da_floresta_antiga("m_ogro"), Some(Kind::Javali));
-    assert_eq!(
-        Kind::da_regiao("caverna"),
-        Some([Kind::Morcego, Kind::Esqueleto, Kind::Aranha, Kind::Golem])
-    );
+    assert_eq!(Kind::da_regiao("caverna"), Some([Kind::Morcego, Kind::Esqueleto, Kind::Aranha, Kind::Golem]));
 }
 
 #[test]
@@ -123,11 +120,7 @@ fn esqueleto_monta_de_volta_e_bater_nos_ossos_acaba() {
         for _ in 0..300 {
             m.step(&h.room, None, 1.0 / 60.0);
         }
-        assert!(
-            m.alive() && m.hp > 0.0 && m.state != State::Caido,
-            "{:?}",
-            m.state
-        );
+        assert!(m.alive() && m.hp > 0.0 && m.state != State::Caido, "{:?}", m.state);
     }
     // Caiu de novo e apanhou nos ossos: acabou.
     m.state = State::Chase;
@@ -186,26 +179,11 @@ fn sanguessuga_gruda_e_solta_rolando() {
     assert_eq!(h.mobs[0].state, State::Grudado);
     // Vai junto com o gato e continua tirando vida.
     let lives = h.hud.lives;
-    passa(
-        &mut h,
-        2.0,
-        &Input {
-            dx: 1.0,
-            ..Default::default()
-        },
-    );
+    passa(&mut h, 2.0, &Input { dx: 1.0, ..Default::default() });
     assert!((h.mobs[0].x - h.cat.x).abs() < 8.0);
     assert!(h.hud.lives < lives || h.hud.cracked);
     // Rolando, solta.
-    passa(
-        &mut h,
-        0.1,
-        &Input {
-            roll: true,
-            dx: 1.0,
-            ..Default::default()
-        },
-    );
+    passa(&mut h, 0.1, &Input { roll: true, dx: 1.0, ..Default::default() });
     assert_ne!(h.mobs[0].state, State::Grudado);
 }
 
@@ -224,14 +202,7 @@ fn teia_prende_e_esporos_deixam_lento() {
     passa(&mut h, 0.1, &Input::default());
     assert!(h.mal.preso > 0.0, "teia não prendeu");
     let x = h.cat.x;
-    passa(
-        &mut h,
-        0.3,
-        &Input {
-            dx: 1.0,
-            ..Default::default()
-        },
-    );
+    passa(&mut h, 0.3, &Input { dx: 1.0, ..Default::default() });
     assert!((h.cat.x - x).abs() < 1.0);
     // Esporos: anda pela metade.
     let mut h = com(Kind::Cogumelo, 14.0);
@@ -249,11 +220,7 @@ fn teia_prende_e_esporos_deixam_lento() {
     h.hit_cool = 0.0;
     h.mobs.clear();
     passa(&mut h, 4.0, &Input::default());
-    assert_ne!(
-        (h.hud.lives, h.hud.cracked),
-        depois,
-        "veneno não tirou nada"
-    );
+    assert_ne!((h.hud.lives, h.hud.cracked), depois, "veneno não tirou nada");
 }
 
 #[test]
@@ -289,10 +256,7 @@ fn filme_monstros() {
     };
     let mut buf = Vec::new();
     let mut n = 0usize;
-    for (r, reg) in ["floresta", "praia", "pantano", "deserto", "caverna"]
-        .iter()
-        .enumerate()
-    {
+    for (r, reg) in ["floresta", "praia", "pantano", "deserto", "caverna"].iter().enumerate() {
         prismo::rng::seed(21 + r as u64);
         let mut h = House::new().unwrap();
         h.set_manual(true);
@@ -306,10 +270,7 @@ fn filme_monstros() {
         let kinds = Kind::da_regiao(reg).unwrap();
         for (i, k) in kinds.into_iter().enumerate() {
             let a = i as f64 * 1.6 + 0.4;
-            let p = h
-                .room
-                .nearest_free(cx + a.cos() * 70.0, cy + a.sin() * 45.0)
-                .unwrap();
+            let p = h.room.nearest_free(cx + a.cos() * 70.0, cy + a.sin() * 45.0).unwrap();
             let (x, y) = Room::center(p);
             let mut m = Mob::new(k, x, y);
             m.awake = true;

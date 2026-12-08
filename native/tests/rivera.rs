@@ -53,9 +53,7 @@ fn passeio_em_rivera() {
     let mut seed = 12345u64;
     let mut far = 0.0f64;
     for k in 0..400 {
-        seed = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         let (dx, dy) = dirs[(seed >> 33) as usize % dirs.len()];
         let inp = input(dx, dy, k % 3 == 0);
         for _ in 0..12 {

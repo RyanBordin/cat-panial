@@ -10,47 +10,10 @@ use std::process::{Command, Stdio};
 const TOCADORES: [(&str, &[&str]); 3] = [
     (
         "pacat",
-        &[
-            "--playback",
-            "--raw",
-            "--format=s16le",
-            "--rate=44100",
-            "--channels=1",
-            "--latency-msec=60",
-            "--client-name=Prismo",
-        ],
+        &["--playback", "--raw", "--format=s16le", "--rate=44100", "--channels=1", "--latency-msec=60", "--client-name=Prismo"],
     ),
-    (
-        "pw-cat",
-        &[
-            "--playback",
-            "--rate",
-            "44100",
-            "--channels",
-            "1",
-            "--format",
-            "s16",
-            "--latency",
-            "60ms",
-            "-",
-        ],
-    ),
-    (
-        "aplay",
-        &[
-            "-q",
-            "-t",
-            "raw",
-            "-f",
-            "S16_LE",
-            "-r",
-            "44100",
-            "-c",
-            "1",
-            "--buffer-time=80000",
-            "-",
-        ],
-    ),
+    ("pw-cat", &["--playback", "--rate", "44100", "--channels", "1", "--format", "s16", "--latency", "60ms", "-"]),
+    ("aplay", &["-q", "-t", "raw", "-f", "S16_LE", "-r", "44100", "-c", "1", "--buffer-time=80000", "-"]),
 ];
 
 pub fn som_inicia() {
@@ -66,9 +29,7 @@ pub fn som_inicia() {
                 .stderr(Stdio::null())
                 .spawn();
             let Ok(mut filho) = filho else { continue };
-            let Some(mut cano) = filho.stdin.take() else {
-                continue;
-            };
+            let Some(mut cano) = filho.stdin.take() else { continue };
             // Cano curtinho: o som sai logo depois de pedido (sem atraso).
             unsafe {
                 libc::fcntl(cano.as_raw_fd(), libc::F_SETPIPE_SZ, 4096);

@@ -58,14 +58,7 @@ fn layout(items: &[MenuItem], s: i32) -> (i32, i32, Vec<(i32, i32)>) {
 }
 
 impl<'a> Level<'a> {
-    fn open(
-        x: &X,
-        items: &'a [MenuItem],
-        at: (i32, i32),
-        mon: &Display,
-        s: i32,
-        flip: i32,
-    ) -> Option<Level<'a>> {
+    fn open(x: &X, items: &'a [MenuItem], at: (i32, i32), mon: &Display, s: i32, flip: i32) -> Option<Level<'a>> {
         let (w, h, rows) = layout(items, s);
         let b = mon.bounds;
         let (bx, by) = (b.x as i32, b.y as i32);
@@ -109,8 +102,7 @@ impl<'a> Level<'a> {
             &[a._NET_WM_WINDOW_TYPE_POPUP_MENU],
         );
         let gc = c.generate_id().ok()?;
-        c.create_gc(gc, win, &CreateGCAux::new().graphics_exposures(0))
-            .ok()?;
+        c.create_gc(gc, win, &CreateGCAux::new().graphics_exposures(0)).ok()?;
         c.map_window(win).ok()?;
         let mut l = Level {
             items,
@@ -169,9 +161,7 @@ impl<'a> Level<'a> {
                             c.fill(cx + s, cy - 2 * s, 4 * s, 4 * s, ink, 1.0);
                         } else {
                             // Um visto em pixels.
-                            for (dx, dy) in
-                                [(0, 0), (1, 1), (2, 2), (3, 1), (4, 0), (5, -1), (6, -2)]
-                            {
+                            for (dx, dy) in [(0, 0), (1, 1), (2, 2), (3, 1), (4, 0), (5, -1), (6, -2)] {
                                 c.fill(cx + dx * s, cy + dy * s, s, 2 * s, ink, 1.0);
                             }
                         }
@@ -185,14 +175,7 @@ impl<'a> Level<'a> {
                     // Setinha para a direita.
                     let (ax, ay) = (w - 12 * s, top + rh / 2);
                     for k in 0..4 {
-                        c.fill(
-                            ax + k * s,
-                            ay - (3 - k) * s,
-                            s,
-                            (2 * (3 - k) + 1) * s,
-                            INK,
-                            1.0,
-                        );
+                        c.fill(ax + k * s, ay - (3 - k) * s, s, (2 * (3 - k) + 1) * s, INK, 1.0);
                     }
                 }
             }
@@ -233,13 +216,7 @@ pub fn run(x: &X, items: &[MenuItem], at: (i32, i32), mons: &[Display], s: i32) 
         x.arrow,
         x11rb::CURRENT_TIME,
     );
-    let _ = c.grab_keyboard(
-        true,
-        levels[0].win,
-        x11rb::CURRENT_TIME,
-        GrabMode::ASYNC,
-        GrabMode::ASYNC,
-    );
+    let _ = c.grab_keyboard(true, levels[0].win, x11rb::CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC);
     let _ = c.flush();
     let opened = std::time::Instant::now();
     let mut chosen = 0;
@@ -286,20 +263,13 @@ pub fn run(x: &X, items: &[MenuItem], at: (i32, i32), mons: &[Display], s: i32) 
             }
             Event::ButtonRelease(e) => {
                 let (rx, ry) = (e.root_x as i32, e.root_y as i32);
-                let hit = levels
-                    .iter()
-                    .rev()
-                    .find_map(|l| l.at(rx, ry).flatten().map(|r| &l.items[r]));
-                if let Some(MenuItem::Item {
-                    id, enabled: true, ..
-                }) = hit
-                {
+                let hit = levels.iter().rev().find_map(|l| l.at(rx, ry).flatten().map(|r| &l.items[r]));
+                if let Some(MenuItem::Item { id, enabled: true, .. }) = hit {
                     chosen = *id;
                     break;
                 }
                 // Soltou fora logo depois de abrir (era o clique que abriu).
-                if hit.is_none()
-                    && opened.elapsed().as_millis() > 400
+                if hit.is_none() && opened.elapsed().as_millis() > 400
                     && !levels.iter().any(|l| l.at(rx, ry).is_some())
                 {
                     break;
