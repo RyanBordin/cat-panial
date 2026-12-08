@@ -18,6 +18,8 @@ fn settings() -> Settings {
         has_save: false,
         musica: 3,
         efeitos: 4,
+        controles: Default::default(),
+        controle: false,
     }
 }
 
@@ -281,7 +283,8 @@ fn previa() {
             h: hh,
         };
         prismo::ui::upscale(&mut c, &room, h.room.data.w, h.room.data.h);
-        prismo::ui::draw_hint(&mut c, "Prismo", manual, hover);
+        let t = prismo::ui::Teclas::de(&Default::default(), false);
+        prismo::ui::draw_hint(&mut c, "Prismo", manual, hover, &t);
         let mut out = format!("P6 {w} {hh} 255\n").into_bytes();
         for p in px {
             out.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, p as u8]);

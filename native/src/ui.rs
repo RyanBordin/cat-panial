@@ -8,6 +8,7 @@
 
 use crate::casa::{self, House, Layout, Look, Placed, Src, CATEGORIES, PIECES};
 use crate::config::{COLORS, SIZES, SKINS};
+use crate::controles::Acao;
 use crate::fonte;
 use std::collections::HashMap;
 
@@ -96,12 +97,12 @@ pub fn text_w(t: &str, s: i32) -> i32 {
         .sum()
 }
 
-const INK: u32 = 0xfbf2e4;
-const DIM: u32 = 0xb3a6b8;
-const PANEL: u32 = 0x2b2135;
-const EDGE: u32 = 0xf2c48e;
-const HOT: u32 = 0xe8893f;
-const DARK: u32 = 0x1a1420;
+pub(crate) const INK: u32 = 0xfbf2e4;
+pub(crate) const DIM: u32 = 0xb3a6b8;
+pub(crate) const PANEL: u32 = 0x2b2135;
+pub(crate) const EDGE: u32 = 0xf2c48e;
+pub(crate) const HOT: u32 = 0xe8893f;
+pub(crate) const DARK: u32 = 0x1a1420;
 
 // --- Entrada e saída -----------------------------------------------------
 
@@ -133,6 +134,11 @@ pub struct UiInput {
     pub save: bool,
     pub backspace: bool,
     pub chars: Vec<char>,
+    /// Trocando uma tecla: a tecla (ou botão do mouse) que desceu agora, os
+    /// botões do controle que desceram, e se está tudo solto.
+    pub tecla: Option<u16>,
+    pub botao: u16,
+    pub solto: bool,
 }
 
 /// As configurações que os menus mostram e mudam. A janela monta a partir
@@ -160,6 +166,10 @@ pub struct Settings {
     /// Volume da música e dos efeitos (0 a 4).
     pub musica: u8,
     pub efeitos: u8,
+    /// Teclas e botões de cada ação.
+    pub controles: crate::controles::Controles,
+    /// O jogador está usando o controle: a interface mostra os botões dele.
+    pub controle: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -261,20 +271,6 @@ fn on_off(b: bool) -> String {
     if b { "Sim" } else { "Não" }.to_string()
 }
 
-const CONTROLS: [(&str, &str); 11] = [
-    ("Andar", "WASD ou setas"),
-    ("Correr", "Shift (segurar)"),
-    ("Rolar", "Espaço (só o laranja)"),
-    ("Ação", "Ctrl ou E (sentar, falar)"),
-    ("Arma principal", "Clique esquerdo"),
-    ("Defesa", "Botão direito (segurar)"),
-    ("Habilidade", "F (o laranja mira o arco)"),
-    ("Controlar", "Tab"),
-    ("Menu", "Esc"),
-    ("Controle", "A rola, Y ação, X bate"),
-    ("", "B defende, LB habilidade"),
-];
-
 pub struct Ui {
     stack: Vec<Screen>,
     /// O item escolhido em cada tela de baixo (para voltar nele).
@@ -283,6 +279,8 @@ pub struct Ui {
     /// Escrevendo o nome.
     typing: bool,
     pub editor: Editor,
+    /// A tela de Controles (abas, trocar teclas).
+    pub controles: crate::tela_controles::TelaControles,
     last_mouse: (f64, f64),
     /// Os sons dos menus neste passo (o app toca e esvazia).
     pub sons: Vec<crate::efeitos::Efeito>,
@@ -302,6 +300,7 @@ impl Ui {
             sel: 0,
             typing: false,
             editor: Editor::default(),
+            controles: Default::default(),
             last_mouse: (-1.0, -1.0),
             sons: Vec::new(),
         }
@@ -329,6 +328,12 @@ impl Ui {
         self.stack.push(s);
         self.sel = 0;
         self.typing = false;
+    }
+
+    /// Esperando o jogador apertar a tecla (ou botão) nova na tela de
+    /// Controles: as teclas não fazem mais nada até lá.
+    pub fn capturando(&self) -> bool {
+        self.screen() == Some(Screen::Controls) && self.controles.esperando
     }
 
     /// O jogo fica parado (menu do Esc e editor), ou segue vivo atrás
@@ -399,15 +404,19 @@ impl Ui {
                 opt(Id::Info, "Classe", classe_da(s.color).nome().into()),
                 opt(
                     Id::Info,
-                    "Clique esquerdo",
+                    &s.controles.nome_para(Acao::Bater, s.controle),
                     classe_da(s.color).botoes()[0].into(),
                 ),
                 opt(
                     Id::Info,
-                    "Botão direito",
+                    &s.controles.nome_para(Acao::Defender, s.controle),
                     classe_da(s.color).botoes()[1].into(),
                 ),
-                opt(Id::Info, "F", classe_da(s.color).botoes()[2].into()),
+                opt(
+                    Id::Info,
+                    &s.controles.nome_para(Acao::Habilidade, s.controle),
+                    classe_da(s.color).botoes()[2].into(),
+                ),
                 item(Id::Back, "Voltar"),
             ],
             Some(Screen::Config) => vec![
@@ -440,14 +449,6 @@ impl Ui {
                 item(Id::Controls, "Controles"),
                 item(Id::Back, "Voltar"),
             ],
-            Some(Screen::Controls) => {
-                let mut v: Vec<Item> = CONTROLS
-                    .iter()
-                    .map(|(a, b)| opt(Id::Info, a, b.to_string()))
-                    .collect();
-                v.push(item(Id::Back, "Voltar"));
-                v
-            }
             _ => Vec::new(),
         }
     }
@@ -472,6 +473,9 @@ impl Ui {
     /// Um quadro dos menus: lê a entrada, muda `s` e devolve as ações.
     pub fn step(&mut self, inp: &UiInput, s: &mut Settings, house: &mut House) -> Vec<Action> {
         use crate::efeitos::Efeito as E;
+        if self.screen() == Some(Screen::Controls) {
+            return self.step_controles(inp, s, house);
+        }
         let editor = self.screen() == Some(Screen::Editor);
         let (sel, telas, antes, typing) = (self.sel, self.stack.len(), s.clone(), self.typing);
         let out = self.step_sem_som(inp, s, house);
@@ -484,6 +488,27 @@ impl Ui {
         } else if self.stack.len() > telas || saiu || !out.is_empty() || self.typing != typing {
             self.sons.push(E::MenuConfirma);
         } else if self.sel != sel || *s != antes {
+            self.sons.push(E::MenuMover);
+        }
+        out
+    }
+
+    fn step_controles(&mut self, inp: &UiInput, s: &mut Settings, house: &House) -> Vec<Action> {
+        use crate::efeitos::Efeito as E;
+        use crate::tela_controles::Saida;
+        let mut out = Vec::new();
+        let (vw, vh) = house.view_size();
+        let antes = s.controles.clone();
+        match self.controles.step(inp, &mut s.controles, vw * ZOOM, vh * ZOOM) {
+            Saida::Fica => {}
+            Saida::Mexeu => self.sons.push(E::MenuMover),
+            Saida::Confirmou => self.sons.push(E::MenuConfirma),
+            Saida::Volta => {
+                self.sons.push(E::MenuVolta);
+                self.back(&mut out);
+            }
+        }
+        if s.controles != antes && self.sons.is_empty() {
             self.sons.push(E::MenuMover);
         }
         out
@@ -611,7 +636,10 @@ impl Ui {
             }
             Id::Prismo if press => self.push(Screen::Prismo),
             Id::Config if press => self.push(Screen::Config),
-            Id::Controls if press => self.push(Screen::Controls),
+            Id::Controls if press => {
+                self.controles.abre(s.controle);
+                self.push(Screen::Controls);
+            }
             Id::Room if press => {
                 self.editor.begin(house);
                 self.push(Screen::Editor);
@@ -689,6 +717,11 @@ impl Ui {
             self.editor.draw(c, house);
             return;
         }
+        if self.screen() == Some(Screen::Controls) {
+            c.fill(0, 0, c.w, c.h, DARK, 0.55);
+            self.controles.draw(c, &s.controles);
+            return;
+        }
         let items = self.items(s);
         if items.is_empty() {
             return;
@@ -758,7 +791,11 @@ impl Ui {
             c.text_shadow(fx - tw / 2, fy + 14, cls, DIM, 1);
         }
         if self.screen() == Some(Screen::Main) {
-            let hint = "Setas ou mouse para escolher, Enter confirma";
+            let hint = if s.controle {
+                "Direcional escolhe, A confirma, B volta"
+            } else {
+                "Setas ou mouse para escolher, Enter confirma"
+            };
             let tw = text_w(hint, 1);
             c.text_shadow((c.w - tw) / 2, c.h - 18, hint, DIM, 1);
         }
@@ -777,21 +814,47 @@ pub fn upscale(c: &mut Canvas, room: &[u32], mw: i32, mh: i32) {
 
 // --- O aviso de como jogar ---------------------------------------------
 
-fn hint_texts(name: &str, manual: bool) -> (String, &'static str) {
-    if manual {
-        ("Soltar".to_string(), "Tab  (Esc abre o menu)")
-    } else {
-        (
+/// As teclas do aviso: a de controlar e a do menu (as do controle, se é
+/// ele que está em uso).
+pub struct Teclas {
+    pub controlar: String,
+    pub menu: String,
+    pub controle: bool,
+}
+
+impl Teclas {
+    pub fn de(c: &crate::controles::Controles, controle: bool) -> Teclas {
+        Teclas {
+            controlar: c.nome_para(Acao::Controlar, controle),
+            menu: if controle {
+                c.nome_no_controle(Acao::Menu)
+            } else {
+                "Esc".into()
+            },
+            controle,
+        }
+    }
+}
+
+fn hint_texts(name: &str, manual: bool, t: &Teclas) -> (String, String) {
+    let (c, m) = (&t.controlar, &t.menu);
+    match (manual, t.controle) {
+        (true, _) => ("Soltar".to_string(), format!("{c}  ({m} abre o menu)")),
+        (false, true) => (
+            format!("Aperte {c} para controlar o {name}"),
+            format!("({m} abre o menu)"),
+        ),
+        (false, false) => (
             format!("Clique aqui para controlar o {name}"),
-            "ou aperte Tab  (Esc abre o menu)",
-        )
+            format!("ou aperte {c}  ({m} abre o menu)"),
+        ),
     }
 }
 
 /// Onde fica o aviso do canto de cima (pixels da tela ampliada).
-pub fn hint_rect(name: &str, manual: bool) -> (i32, i32, i32, i32) {
-    let (a, b) = hint_texts(name, manual);
-    let w = text_w(&a, 1).max(text_w(b, 1));
+pub fn hint_rect(name: &str, manual: bool, tecla: &Teclas) -> (i32, i32, i32, i32) {
+    let (a, b) = hint_texts(name, manual, tecla);
+    let w = text_w(&a, 1).max(text_w(&b, 1));
     (4, 4, 40 + w + 8, 36)
 }
 
@@ -801,9 +864,9 @@ pub fn in_rect(r: (i32, i32, i32, i32), x: f64, y: f64) -> bool {
 
 /// O botão de jogar (ou de soltar, controlando) com o aviso ao lado, no
 /// canto de cima à esquerda.
-pub fn draw_hint(c: &mut Canvas, name: &str, manual: bool, hover: bool) {
-    let r = hint_rect(name, manual);
-    let (a, b) = hint_texts(name, manual);
+pub fn draw_hint(c: &mut Canvas, name: &str, manual: bool, hover: bool, tecla: &Teclas) {
+    let r = hint_rect(name, manual, tecla);
+    let (a, b) = hint_texts(name, manual, tecla);
     // Fundo escuro para ler em cima de qualquer parede.
     c.fill(r.0, r.1, r.2, r.3, PANEL, if hover { 0.92 } else { 0.72 });
     if hover {
@@ -837,7 +900,7 @@ pub fn draw_hint(c: &mut Canvas, name: &str, manual: bool, hover: bool) {
     }
     let ink = if manual { DIM } else { INK };
     c.text_shadow(bx + 38, by + 3, &a, if hover { EDGE } else { ink }, 1);
-    c.text_shadow(bx + 38, by + 17, b, DIM, 1);
+    c.text_shadow(bx + 38, by + 17, &b, DIM, 1);
 }
 
 /// O contador da masmorra, no canto de cima à direita: o nível da caverna

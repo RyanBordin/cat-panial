@@ -250,7 +250,17 @@ struct App {
     /// Controle de videogame e as teclas do quadro anterior (para pegar só
     /// o aperto).
     pad: crate::pad::PadMap,
-    keys_prev: [bool; 4],
+    /// O controle nos menus, o estado cru dele neste quadro, e se o
+    /// jogador está usando o controle (a interface mostra os botões dele).
+    pad_menu: crate::pad::PadMenu,
+    pad_raw: Option<crate::pad::RawPad>,
+    usando_controle: bool,
+    /// Teclas que dá para escolher, apertadas no quadro anterior (para
+    /// achar a tecla nova na troca e notar o teclado).
+    scan_prev: Vec<bool>,
+    /// Cada ação apertada no quadro anterior (pelo teclado; o clique
+    /// esquerdo conta pelo evento).
+    keys_prev: [bool; crate::controles::N],
     keys_test: [bool; 2],
     /// Clique esquerdo na casinha controlando: bater (ou atirar).
     click_attack: bool,
@@ -372,7 +382,11 @@ impl App {
             autostart_on,
             casa_last: None,
             pad: crate::pad::PadMap::default(),
-            keys_prev: [false; 4],
+            pad_menu: Default::default(),
+            pad_raw: None,
+            usando_controle: false,
+            scan_prev: vec![true; crate::controles::TECLAS.len()],
+            keys_prev: [false; crate::controles::N],
             keys_test: [false; 2],
             click_attack: false,
             casa_press: None,
@@ -1079,6 +1093,7 @@ impl App {
                 self.draw_house_now();
             }
         }
+        self.pad_raw = self.os.pad();
         self.tick_ui();
         if self.home {
             // O gato está na casinha: ele vive lá, e a janelinha do PC some.
@@ -1526,7 +1541,8 @@ impl App {
                 h: ch,
             };
             crate::ui::upscale(&mut c, &self.casa_fb, w_, h_);
-            crate::ui::draw_hint(&mut c, &self.config.name, h.manual, self.hint_hover);
+            let teclas = crate::ui::Teclas::de(&self.config.controles, self.usando_controle);
+            crate::ui::draw_hint(&mut c, &self.config.name, h.manual, self.hint_hover, &teclas);
             if let Some(n) = h.nivel_masmorra() {
                 crate::ui::draw_nivel(&mut c, n, h.recorde_masmorra);
             }
@@ -1559,6 +1575,8 @@ impl App {
             has_save: self.house.as_ref().map_or(false, |h| h.can_resume()),
             musica: c.musica,
             efeitos: c.efeitos,
+            controles: c.controles.clone(),
+            controle: self.usando_controle,
         }
     }
 
@@ -1589,6 +1607,41 @@ impl App {
         let prev = self.ui_keys;
         self.ui_keys = now;
         let hit = |i: usize| focused && now[i] && !prev[i];
+        // As teclas que dá para escolher: qual desceu agora (para trocar a
+        // tecla de uma ação) e se está tudo solto.
+        let mut tecla = None;
+        let mut teclas_soltas = true;
+        for (i, &(vk, _)) in crate::controles::TECLAS.iter().enumerate() {
+            let d = down(vk);
+            if d {
+                teclas_soltas = false;
+                if !self.scan_prev[i] && tecla.is_none() {
+                    tecla = Some(vk);
+                }
+            }
+            self.scan_prev[i] = d;
+        }
+        let tecla = tecla.filter(|_| focused);
+        // O controle nos menus (A confirma, B volta) e quem o jogador está
+        // usando: apertou o controle, a interface mostra os botões dele;
+        // apertou tecla ou o mouse, volta para o teclado.
+        let nav = self.pad_menu.read(self.pad_raw);
+        let mexeu_controle = nav.novo != 0 || nav.up || nav.down || nav.left || nav.right;
+        if focused && mexeu_controle && !self.usando_controle {
+            self.usando_controle = true;
+            self.casa_last = None;
+        } else if focused && (tecla.is_some() || self.ui_click) && self.usando_controle {
+            self.usando_controle = false;
+            self.casa_last = None;
+        }
+        let nav = if focused { nav } else { Default::default() };
+        let capturando = self.ui.capturando();
+        let pad_nav = !capturando;
+        let menu_pad = focused
+            && self
+                .config
+                .controles
+                .botao(crate::controles::Acao::Menu, nav.novo);
         let wheel = std::mem::take(&mut self.ui_wheel);
         let chars = std::mem::take(&mut self.ui_chars);
         let (click, release, rclick) = (
@@ -1597,7 +1650,7 @@ impl App {
             std::mem::take(&mut self.ui_rclick),
         );
         if !self.ui.active() {
-            if hit(5) && self.house.is_some() {
+            if (hit(5) || menu_pad) && self.house.is_some() {
                 self.ui.open(crate::ui::Screen::Pause);
                 self.ui.sons.push(crate::efeitos::Efeito::Pausa);
                 self.ui_keys = [true; 14];
@@ -1625,20 +1678,23 @@ impl App {
             held: self.ui_held,
             rclick,
             wheel,
-            up: hit(0) && typing_keys,
-            down: hit(1) && typing_keys,
-            left: hit(2) && typing_keys,
-            right: hit(3) && typing_keys,
-            enter: hit(4),
-            back: hit(5),
+            up: (hit(0) && typing_keys && !capturando) || (pad_nav && nav.up),
+            down: (hit(1) && typing_keys && !capturando) || (pad_nav && nav.down),
+            left: (hit(2) && typing_keys && !capturando) || (pad_nav && nav.left),
+            right: (hit(3) && typing_keys && !capturando) || (pad_nav && nav.right),
+            enter: (hit(4) && !capturando) || (pad_nav && nav.enter),
+            back: hit(5) || (pad_nav && (nav.back || menu_pad)),
             del: hit(6),
             rotate: hit(7) && !ctrl,
             bigger: hit(12),
             smaller: hit(13),
             undo: hit(8) && ctrl,
             save: hit(9) && ctrl,
-            backspace: hit(10),
+            backspace: hit(10) && !capturando,
             chars,
+            tecla,
+            botao: if focused { nav.novo } else { 0 },
+            solto: teclas_soltas && nav.solto,
         };
         let before = self.ui_settings();
         let mut s = before.clone();
@@ -1651,7 +1707,7 @@ impl App {
             match a {
                 crate::ui::Action::Resume => {
                     self.ui_keys = [true; 14];
-                    self.keys_prev = [true; 4];
+                    self.keys_prev = [true; crate::controles::N];
                 }
                 crate::ui::Action::Quit => self.quit = true,
                 crate::ui::Action::Ball => self.menu_command(ID_CASA_BALL),
@@ -1749,6 +1805,10 @@ impl App {
             self.os.casa_set_full(b.house_full);
             self.save();
         }
+        if a.controles != b.controles {
+            self.config.controles = b.controles.clone();
+            self.save();
+        }
         if a.name != b.name {
             self.config.name = crate::config::clean_name(&b.name);
             self.save();
@@ -1836,7 +1896,11 @@ impl App {
         let (mx, my) = self.os.casa_to_map(x, y);
         let z = crate::ui::ZOOM as f64;
         crate::ui::in_rect(
-            crate::ui::hint_rect(&self.config.name, h.manual),
+            crate::ui::hint_rect(
+                &self.config.name,
+                h.manual,
+                &crate::ui::Teclas::de(&self.config.controles, self.usando_controle),
+            ),
             mx * z,
             my * z,
         )
@@ -1916,25 +1980,35 @@ impl App {
         let mut inp = crate::casa::Input::default();
         let focused = self.casa.is_some() && self.os.casa_focused();
         if !focused || !self.home || self.ui.active() {
-            self.keys_prev = [true; 4];
+            self.keys_prev = [true; crate::controles::N];
             return inp;
         }
+        use crate::controles::{Acao, ACOES, N};
         let keys = self.os.keys();
         let down = |vk: u16| keys.down(vk);
-        let any = |vks: &[u16]| vks.iter().any(|&v| down(v));
-        // Tab liga/desliga, Esc desliga, Ctrl ou E é a ação (sentar,
-        // deitar, dormir, falar com quem está do lado), Espaço rola.
-        let now = [down(0x09), down(0x1B), down(0x11) || down(0x45), down(0x20)];
+        let ctl = self.config.controles.clone();
+        // Cada ação pelo teclado: segurando, e o aperto deste quadro. O
+        // clique esquerdo chega como evento (um clique rápido entre dois
+        // quadros também conta).
+        let click = std::mem::take(&mut self.click_attack);
+        let held = |a: Acao| ctl.tecla(a, down);
+        let mut now = [false; N];
+        for a in ACOES {
+            now[a.i()] = ctl.tecla(a, |vk| vk != 0x01 && down(vk));
+        }
         let prev = self.keys_prev;
-        let hit = |i: usize| now[i] && !prev[i];
-        let (toggle, stop, action, roll) = (hit(0), hit(1), hit(2), hit(3));
         self.keys_prev = now;
+        let hit = |a: Acao| {
+            (now[a.i()] && !prev[a.i()]) || (click && ctl.teclas[a.i()].contains(&0x01))
+        };
         let manual = self.house.as_ref().map_or(false, |h| h.manual);
-        let raw = self.os.pad();
-        let p = self.pad.map(raw);
-        // Esc abre o menu da pausa (em tick_ui).
-        let _ = stop;
-        if toggle || p.toggle {
+        let p = self.pad.map(self.pad_raw, &ctl);
+        // Tecla (ou clique) do jogo: a interface volta para o teclado.
+        if self.usando_controle && (now.iter().zip(prev.iter()).any(|(n, p)| *n && !*p) || click) {
+            self.usando_controle = false;
+            self.casa_last = None;
+        }
+        if hit(Acao::Controlar) || p.toggle {
             self.toggle_control();
             return inp;
         }
@@ -1957,16 +2031,16 @@ impl App {
         }
         let mut dx: f64 = 0.0;
         let mut dy: f64 = 0.0;
-        if any(&[0x41, 0x25]) {
+        if held(Acao::Esquerda) {
             dx -= 1.0;
         }
-        if any(&[0x44, 0x27]) {
+        if held(Acao::Direita) {
             dx += 1.0;
         }
-        if any(&[0x57, 0x26]) {
+        if held(Acao::Cima) {
             dy -= 1.0;
         }
-        if any(&[0x53, 0x28]) {
+        if held(Acao::Baixo) {
             dy += 1.0;
         }
         if dx == 0.0 && dy == 0.0 {
@@ -1975,20 +2049,21 @@ impl App {
         }
         inp.dx = dx;
         inp.dy = dy;
-        inp.run = down(0x10) || p.run;
-        inp.action = action || p.action;
-        inp.roll = roll || p.roll;
-        // Combate: clique esquerdo = arma principal, direito = secundária
-        // (defesa), F = habilidade da classe (o laranja mira o arco).
-        inp.attack = std::mem::take(&mut self.click_attack) || p.attack;
-        inp.attack_held = down(0x01) || p.attack_held;
-        inp.guard = down(0x02) || p.guard;
-        inp.aim = down(0x46) || p.aim;
+        inp.run = held(Acao::Correr) || p.run;
+        inp.action = hit(Acao::Acao) || p.action;
+        inp.roll = hit(Acao::Rolar) || p.roll;
+        // Combate: arma principal, defesa e a habilidade da classe (o
+        // laranja mira o arco). As teclas são as que o jogador escolheu.
+        inp.attack = hit(Acao::Bater) || p.attack;
+        inp.attack_held = held(Acao::Bater) || p.attack_held;
+        inp.guard = held(Acao::Defender) || p.guard;
+        let aim_key = held(Acao::Habilidade);
+        inp.aim = aim_key || p.aim;
         inp.aim_dir = p.aim_dir;
         inp.look = p.aim_dir;
-        // Lá no alto: segurando Espaço (ou A), a direção move a câmera; o
+        // Lá no alto: segurando Rolar, a direção move a câmera; o
         // analógico direito também.
-        inp.look_hold = down(0x20) || p.roll_held;
+        inp.look_hold = held(Acao::Rolar) || p.roll_held;
         inp.stick2 = p.aim_dir;
         // Mouse dentro da casinha: o gato olha, bate e mira para ele.
         if let Some(h) = self.house.as_ref() {
@@ -2000,7 +2075,7 @@ impl App {
                 let (mx, my) = h.to_world(mx, my);
                 let (ox, oz) = h.cat.mouth();
                 inp.look = Some((mx - h.cat.x, my - h.cat.y));
-                if down(0x46) {
+                if aim_key {
                     inp.aim_dir = Some((mx - (h.cat.x + ox), my - (h.cat.y - oz)));
                 }
             }

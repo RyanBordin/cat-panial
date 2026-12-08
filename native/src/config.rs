@@ -23,6 +23,9 @@ pub struct Config {
     /// Volume da música e dos efeitos, de 0 (desligado) a 4.
     pub musica: u8,
     pub efeitos: u8,
+    /// Teclas e botões de cada ação (salvas como o texto de
+    /// `Controles::to_text`).
+    pub controles: crate::controles::Controles,
 }
 
 /// Um nome que cabe no arquivo e na fonte: sem aspas nem barra, até 14
@@ -50,6 +53,7 @@ impl Default for Config {
             house_full: false,
             musica: 3,
             efeitos: 4,
+            controles: Default::default(),
         }
     }
 }
@@ -109,6 +113,9 @@ impl Config {
                 ("houseFull", Val::Bool(b)) => c.house_full = b,
                 ("musica", Val::Num(n)) if (0.0..=4.0).contains(&n) => c.musica = n as u8,
                 ("efeitos", Val::Num(n)) if (0.0..=4.0).contains(&n) => c.efeitos = n as u8,
+                ("controles", Val::Str(s)) => {
+                    c.controles = crate::controles::Controles::from_text(&s)
+                }
                 _ => {}
             }
         }
@@ -117,7 +124,7 @@ impl Config {
 
     pub fn to_json(&self) -> String {
         format!(
-            "{{\n  \"color\": \"{}\",\n  \"scale\": {},\n  \"climb\": {},\n  \"hideFullscreen\": {},\n  \"energy\": {},\n  \"energyAuto\": {},\n  \"lockDisplay\": {},\n  \"skin\": \"{}\",\n  \"shelves\": \"{}\",\n  \"name\": \"{}\",\n  \"houseFull\": {},\n  \"musica\": {},\n  \"efeitos\": {}\n}}\n",
+            "{{\n  \"color\": \"{}\",\n  \"scale\": {},\n  \"climb\": {},\n  \"hideFullscreen\": {},\n  \"energy\": {},\n  \"energyAuto\": {},\n  \"lockDisplay\": {},\n  \"skin\": \"{}\",\n  \"shelves\": \"{}\",\n  \"name\": \"{}\",\n  \"houseFull\": {},\n  \"musica\": {},\n  \"efeitos\": {},\n  \"controles\": \"{}\"\n}}\n",
             self.color,
             self.scale,
             self.climb,
@@ -134,7 +141,8 @@ impl Config {
             clean_name(&self.name),
             self.house_full,
             self.musica,
-            self.efeitos
+            self.efeitos,
+            self.controles.to_text()
         )
     }
 }
@@ -238,6 +246,7 @@ mod tests {
                 house_full: false,
                 musica: 3,
                 efeitos: 4,
+                controles: Default::default(),
             }
         );
     }
