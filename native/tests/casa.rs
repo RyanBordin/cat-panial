@@ -279,30 +279,47 @@ fn mapa_ao_vivo() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-/// As setas do canto: acendem com o movimento, e a vida perdida não acende.
+/// A gema do canto: cada vida é um lado, a cor apaga com o dano, e a borda
+/// mostra a recarga do F.
 #[test]
-fn setas_acendem_e_a_vida_perdida_apaga() {
+fn gema_perde_lados_e_cor() {
     let mut hud = casa::Hud::default();
-    let right = casa::Input {
-        dx: 1.0,
-        ..Default::default()
-    };
-    hud.step(&right, 0.1);
-    assert_eq!(hud.glow[casa::RIGHT], 1.0);
-    assert_eq!(hud.glow[casa::LEFT], 0.0);
-    hud.step(&casa::Input::default(), 1.0);
-    assert_eq!(hud.glow[casa::RIGHT], 0.0);
+    let laranja = 0xe8893f;
+    hud.tick(0.1, 1.0, laranja);
+    assert_eq!(casa::cinzento(laranja, 4), laranja);
+    assert!(hud.lascas.is_empty());
     hud.hurt();
+    hud.tick(0.1, 1.0, laranja);
     assert_eq!(hud.lives, 3);
-    assert!(!hud.alive(casa::RIGHT));
-    hud.step(&right, 0.1);
-    assert_eq!(hud.glow[casa::RIGHT], 0.0);
+    assert!(!hud.lascas.is_empty(), "perder um lado solta estilhaços");
+    assert!(hud.animating());
+    // Meia vida não solta estilhaço (a lasca fica presa, piscando).
+    hud.tick(2.0, 1.0, laranja);
+    hud.hurt_by(1);
+    hud.tick(0.1, 1.0, laranja);
+    assert!(hud.cracked && hud.lascas.is_empty());
+    // Menos vida = mais cinza.
+    let sat = |c: u32| {
+        let (r, g, b) = ((c >> 16) & 255, (c >> 8) & 255, c & 255);
+        r.max(g).max(b) - r.min(g).min(b)
+    };
+    assert!(sat(casa::cinzento(laranja, 3)) < sat(laranja));
+    assert!(sat(casa::cinzento(laranja, 2)) < sat(casa::cinzento(laranja, 3)));
+    assert!(sat(casa::cinzento(laranja, 1)) < 8);
+    // Recarga: quando enche, a borda brilha.
+    hud.tick(0.1, 0.4, laranja);
+    assert!(hud.recarga < 1.0);
+    hud.tick(0.1, 1.0, laranja);
+    assert!(hud.ready_t < 0.2);
+    // Lados: hexágono cheio, triângulo na última vida.
+    assert_eq!(casa::gema_pontas(4 + 2, 0.0, 0.0, 9.0).len(), 6);
+    assert_eq!(casa::gema_pontas(1 + 2, 0.0, 0.0, 9.0).len(), 3);
     for _ in 0..9 {
         hud.hurt();
     }
     assert_eq!(hud.lives, 0);
     hud.heal();
-    assert!(hud.alive(casa::UP));
+    assert_eq!(hud.lives, 1);
 }
 
 /// Rolada: vai rápido para o lado mandado, é invencível no começo, e depois
