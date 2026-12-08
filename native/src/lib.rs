@@ -11,14 +11,17 @@ pub mod casa;
 pub mod cenario;
 pub mod classes;
 pub mod config;
+pub mod efeitos;
 pub mod fonte;
 pub mod frames;
 pub mod layout;
 pub mod mind;
 pub mod monstros;
+pub mod musica;
 pub mod pack;
 pub mod povo;
 pub mod rng;
+pub mod som;
 pub mod ui;
 pub mod world;
 
