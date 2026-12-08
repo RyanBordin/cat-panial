@@ -5,8 +5,8 @@
   "description": "Um gatinho pixel art que vive na sua tela: anda, corre, pula em cima das janelas, brinca, dorme e pode ser carregado pelo cangote com o mouse.",
   "main": "src/main.js",
   "type": "module",
-  "author": "prismo contributors",
-  "license": "MIT",
+  "author": "Ryan Bordin",
+  "license": "UNLICENSED",
   "private": true,
   "repository": {
     "type": "git",

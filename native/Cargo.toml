@@ -3,7 +3,8 @@ name = "prismo"
 version = "4.0.0"
 edition = "2021"
 description = "Um gatinho pixel art que vive na sua tela."
-license = "MIT"
+license-file = "../LICENSE"
+publish = false
 
 [features]
 # Exe de teste: lê os mapas direto de pixelartpack/mapas e recarrega quando

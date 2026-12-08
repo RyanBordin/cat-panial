@@ -14,6 +14,10 @@
   <a href="../../releases/latest">Baixar</a>
 </p>
 
+<p align="center">
+  <i>Em desenvolvimento, a caminho da Steam.</i>
+</p>
+
 ---
 
 O Prismo não é uma imagem passeando pela tela: é um bichinho com vontade
@@ -223,6 +227,8 @@ teclado ele só sabe *quando* você usou, nunca quais teclas.
 Abrir o Prismo de novo com ele já aberto também chama o gato até o mouse.
 
 ## Rodando a partir do código-fonte
+
+O código é fechado: esta parte é para quem tem acesso ao repositório.
 
 Pré-requisito: [Node.js](https://nodejs.org/) 18 ou mais recente.
 
@@ -512,7 +518,7 @@ Os quadros ficam em [`src/cat/frames.js`](src/cat/frames.js), desenhados
 como texto: cada `#` é um pixel do gato e cada `.` é vazio. Dá para editar
 direto no arquivo e ver o resultado com `npm start`. As cores ficam na lista
 `COLORS`, no topo de [`src/main.js`](src/main.js). Mais detalhes em
-[CONTRIBUTING.md](CONTRIBUTING.md).
+[DESENVOLVIMENTO.md](DESENVOLVIMENTO.md).
 
 ## Limitações conhecidas
 
@@ -567,4 +573,10 @@ direto no arquivo e ver o resultado com `npm start`. As cores ficam na lista
 
 ## Licença
 
-[MIT](LICENSE): use, modifique e distribua como quiser.
+© 2026 Ryan Bordin. Todos os direitos reservados. O Prismo é um jogo
+comercial em desenvolvimento, a caminho da Steam: o código, os desenhos, os
+mapas, os sons e o resto deste repositório não podem ser copiados,
+modificados nem distribuídos sem autorização. Veja [LICENSE](LICENSE).
+
+As versões até a 4.0.0 foram publicadas sob a licença MIT, e quem já baixou
+continua com elas sob essa licença.
