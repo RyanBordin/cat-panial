@@ -9,12 +9,20 @@ pub enum Tema {
     Casa,
     Floresta,
     Masmorra,
+    Rivera,
+    Praia,
+    Pantano,
+    Deserto,
 }
 
 pub const TEMAS: &[(Tema, &str, &str)] = &[
     (Tema::Casa, "tema-casa", "Casa (o quarto do gatinho)"),
     (Tema::Floresta, "tema-floresta", "Floresta (aventura)"),
     (Tema::Masmorra, "tema-masmorra", "Caverna e masmorra"),
+    (Tema::Rivera, "tema-rivera", "Rivera (a cidade)"),
+    (Tema::Praia, "tema-praia", "Praia (o arquipélago)"),
+    (Tema::Pantano, "tema-pantano", "Pântano"),
+    (Tema::Deserto, "tema-deserto", "Deserto"),
 ];
 
 /// Como um canal soa.
@@ -261,6 +269,9 @@ fn bateria(padrao: &str, compassos: u32, bpm: f32, vol: f32, t0: f32) -> Vec<Not
                     Nota::new(t, 0.05, 140.0, Onda::Triangulo, 0.5 * vol).ate(45.0).env(0.001, 0.0, 1.0, 0.06),
                 ),
                 's' => out.push(Nota::new(t, 0.03, 2600.0, Onda::Ruido, 0.16 * vol).ate(1400.0).env(0.002, 0.0, 1.0, 0.09)),
+                't' => out.push(
+                    Nota::new(t, 0.04, 330.0, Onda::Triangulo, 0.35 * vol).ate(180.0).env(0.001, 0.0, 1.0, 0.07),
+                ),
                 'h' => out.push(Nota::new(t, 0.008, 11000.0, Onda::Ruido, 0.09 * vol).env(0.001, 0.0, 1.0, 0.025)),
                 _ => {}
             }
@@ -282,6 +293,10 @@ pub fn som(t: Tema) -> Som {
         Tema::Casa => casa(),
         Tema::Floresta => floresta(),
         Tema::Masmorra => masmorra(),
+        Tema::Rivera => rivera(),
+        Tema::Praia => praia(),
+        Tema::Pantano => pantano(),
+        Tema::Deserto => deserto(),
     }
 }
 
@@ -389,4 +404,136 @@ fn masmorra() -> Som {
         t += d;
     }
     tema(partes, t, 0.55)
+}
+
+/// Rivera: a cidade, alegre e saltitante, em Dó maior.
+fn rivera() -> Som {
+    let bpm = 112.0;
+    let melodia = "o5 e4 e g >c4 <g4 | o5 a4 g e c4 e4 | o5 f4 a >c <a4 f4 | o5 g4. f e4 d4 |
+                   o5 e4 g >c e4 d4 | o6 c4 <a >c e4 <a4 | o5 d4 f a g4 b4 | o6 c2 r4 o5 g4 |
+                   o5 a4. g f4 a4 | o5 b4. a g4 d4 | o5 e4 g b >e4 d4 | o6 c2 o5 a4 >c4 |
+                   o5 a4 >c <a f4 a4 | o5 g4 b >d g4 f4 | o6 f4 e d c4 <a4 | o5 b2 >d4 <g4 |";
+    let acordes = "C Am F G C Am Dm:G C F G Em Am F G Dm G";
+    let l8 = |m: &str| format!("l8 {m}");
+    let lider = Inst::new(Onda::Pulso(0.5), 0.12).env(0.005, 0.12, 0.6, 0.05).legato(0.75).vib(0.2);
+    let lider2 = Inst::new(Onda::Pulso(0.25), 0.12).env(0.005, 0.12, 0.6, 0.05).legato(0.75).vib(0.2);
+    let eco = Inst::new(Onda::Pulso(0.125), 0.045).env(0.005, 0.12, 0.5, 0.05).legato(0.6);
+    let baixo = Inst::new(Onda::Triangulo, 0.36).env(0.003, 0.15, 0.6, 0.03).legato(0.7);
+    let tchic = Inst::new(Onda::Pulso(0.25), 0.05).env(0.002, 0.06, 0.2, 0.03).legato(0.5);
+    let mut partes = Vec::new();
+    let mut t = 0.0;
+    for volta in 0..2 {
+        let (m, d) = mml(&l8(melodia), bpm, if volta == 0 { lider } else { lider2 }, t);
+        partes.push(m);
+        if volta == 1 {
+            // Um eco da melodia, um pouco atrasado, como se respondesse.
+            partes.push(mml(&l8(melodia), bpm, eco, t + 15.0 / bpm * 3.0).0);
+        }
+        partes.push(acomp(acordes, bpm, 16, &[(Some(0), 4), (Some(2), 4), (Some(0), 4), (Some(2), 2), (Some(3), 2)], 36, baixo, t).0);
+        partes.push(acomp(acordes, bpm, 16, &[(None, 2), (Some(1), 2)], 60, tchic, t).0);
+        partes.push(acomp(acordes, bpm, 16, &[(None, 2), (Some(2), 2)], 60, tchic, t).0);
+        partes.push(bateria("k.h.s.h.k.k.s.h.", 16, bpm, 0.7, t));
+        t += d;
+    }
+    tema(partes, t, 0.2)
+}
+
+/// A praia: o arquipélago, balançando em 6/8, Ré maior, com ondas.
+fn praia() -> Som {
+    let bpm = 90.0;
+    let melodia = "o5 f+4 a >d4 <a | o5 b4. a4 f+ | o5 g4 b >d4 <b | o5 a4. e4. |
+                   o5 f+4 a >d4 e | o6 f+4. d4 <b | o5 e4 g a4 >c+ | o6 d2. |
+                   o5 b4 a g4 b | o6 c+4 <b a4. | o5 a4 f+ c+4 f+ | o5 b4. f+4. |
+                   o5 g4 b >d4 <b | o5 a4 >c+ e4 c+ | o5 g4 f+ e4 c+ | o5 d2. |";
+    let acordes = "D Bm G A D Bm Em:A D G A F#m Bm G A Em:A D";
+    let flauta = Inst::new(Onda::Pulso(0.125), 0.13).env(0.03, 0.2, 0.7, 0.12).legato(0.9).vib(0.35);
+    let flauta2 = Inst::new(Onda::Seno, 0.20).env(0.03, 0.2, 0.7, 0.12).legato(0.9).vib(0.35);
+    let arp = Inst::new(Onda::Triangulo, 0.14).env(0.004, 0.15, 0.4, 0.1).legato(0.7);
+    let baixo = Inst::new(Onda::Triangulo, 0.30).env(0.01, 0.3, 0.6, 0.1).legato(0.9);
+    let mut partes = Vec::new();
+    let mut t = 0.0;
+    for volta in 0..2 {
+        let (m, d) = mml(&format!("l8 {melodia}"), bpm, flauta, t);
+        partes.push(m);
+        if volta == 1 {
+            partes.push(mml(&format!("l8 {}", melodia.replace("o5", "o4").replace("o6", "o5")), bpm, flauta2, t).0);
+        }
+        partes.push(acomp(acordes, bpm, 12, &[(Some(0), 2), (Some(2), 2), (Some(3), 2), (Some(4), 2), (Some(3), 2), (Some(2), 2)], 50, arp, t).0);
+        partes.push(acomp(acordes, bpm, 12, &[(Some(0), 6), (Some(2), 6)], 38, baixo, t).0);
+        // As ondas: um chiado que cresce e some a cada dois compassos.
+        let c = 12.0 * 15.0 / bpm;
+        for k in 0..8 {
+            let q = t + k as f32 * 2.0 * c + 0.2;
+            partes.push(vec![Nota::new(q, c * 0.9, 1800.0, Onda::Ruido, 0.06).ate(700.0).env(c * 0.8, 0.0, 1.0, c * 0.9)]);
+        }
+        t += d;
+    }
+    tema(partes, t, 0.35)
+}
+
+/// O pântano: meio sapeca, meio misterioso, em Mi dórico, com sapinhos.
+fn pantano() -> Som {
+    let bpm = 84.0;
+    let melodia = "l8 o4 e4 g b a g e4 | o4 c+4 e f+ e4 r4 | o4 g4 b >d c+ <b g4 | o4 a2 r4 e g |
+                   o4 g4. e c4 e4 | o4 f+4. d+ <b4 >d+4 | o4 e4 g b >e4 d4 | o4 b2 a4 f+4 |";
+    let acordes = "Em A Em A C B7 Em B7";
+    let clarinete = Inst::new(Onda::Pulso(0.5), 0.12).env(0.02, 0.2, 0.7, 0.08).legato(0.8).vib(0.35);
+    let alto = Inst::new(Onda::Pulso(0.125), 0.05).env(0.02, 0.2, 0.6, 0.08).legato(0.7);
+    let baixo = Inst::new(Onda::Triangulo, 0.36).env(0.003, 0.15, 0.5, 0.03).legato(0.55);
+    let pingo = Inst::new(Onda::Pulso(0.25), 0.05).env(0.002, 0.1, 0.2, 0.08).legato(0.4);
+    let mut partes = Vec::new();
+    let mut t = 0.0;
+    for volta in 0..3 {
+        let (b, d) = acomp(acordes, bpm, 16, &[(Some(0), 4), (Some(2), 4), (Some(3), 4), (Some(2), 4)], 33, baixo, t);
+        partes.push(b);
+        partes.push(acomp(acordes, bpm, 16, &[(None, 6), (Some(4), 2), (None, 4), (Some(5), 2), (None, 2)], 52, pingo, t).0);
+        if volta >= 1 {
+            partes.push(mml(melodia, bpm, clarinete, t).0);
+        }
+        if volta == 2 {
+            partes.push(mml(&melodia.replace("o4", "o5"), bpm, alto, t).0);
+        }
+        partes.push(bateria("..h...h.s...h.h.", 8, bpm, 0.6, t));
+        // Sapinhos coaxando aqui e ali.
+        for (k, &q) in [2.3f32, 7.9, 13.6, 19.1].iter().enumerate() {
+            let q = t + q + volta as f32 * 0.4;
+            let f = if k % 2 == 0 { 210.0 } else { 170.0 };
+            for j in 0..2 {
+                let qj = q + j as f32 * 0.13;
+                partes.push(vec![Nota::new(qj, 0.06, f, Onda::Pulso(0.25), 0.10).ate(f * 0.6).env(0.005, 0.0, 1.0, 0.03)]);
+            }
+        }
+        t += d;
+    }
+    tema(partes, t, 0.4)
+}
+
+/// O deserto: Mi frígio (com a terça maior), tambor de mão e calor.
+fn deserto() -> Som {
+    let bpm = 96.0;
+    let melodia = "l8 o5 e4 f g+ a4 g+ f | o5 f4. e d4 c4 | o4 b4 >c <b g+4 b4 | o5 e2. r4 |
+                   o5 f4 a g f4 e4 | o5 d4 c d e4 f4 | o5 g+4 f e f4 d4 | o5 e1 |";
+    let acordes = "E F E E Dm F E E";
+    let oud = Inst::new(Onda::Pulso(0.25), 0.12).env(0.004, 0.18, 0.5, 0.08).legato(0.85).vib(0.5);
+    let oud2 = Inst::new(Onda::Serra, 0.06).env(0.004, 0.18, 0.5, 0.08).legato(0.85).vib(0.5);
+    let arp = Inst::new(Onda::Pulso(0.125), 0.06).env(0.002, 0.08, 0.2, 0.05).legato(0.5);
+    let drone = Inst::new(Onda::Triangulo, 0.28).env(0.2, 0.5, 0.8, 0.3).legato(1.0);
+    let mut partes = Vec::new();
+    let mut t = 0.0;
+    for volta in 0..3 {
+        let (a, d) = acomp(acordes, bpm, 16, &[(Some(0), 2), (Some(1), 2), (Some(2), 2), (Some(1), 2)], 52, arp, t);
+        partes.push(a);
+        // O bordão em Mi não sai do lugar: o deserto é largo.
+        partes.push(acomp("E E E E E E E E", bpm, 16, &[(Some(0), 16)], 28, drone, t).0);
+        partes.push(acomp("E E E E E E E E", bpm, 16, &[(None, 8), (Some(2), 8)], 28, drone, t).0);
+        if volta >= 1 {
+            partes.push(mml(melodia, bpm, oud, t).0);
+        }
+        if volta == 2 {
+            partes.push(mml(&melodia.replace("o5", "o4").replace("o4 b4", "o3 b4"), bpm, oud2, t).0);
+        }
+        partes.push(bateria("t..t..k.t.t.k...", 8, bpm, 0.6, t));
+        t += d;
+    }
+    tema(partes, t, 0.3)
 }
