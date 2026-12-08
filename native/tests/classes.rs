@@ -508,3 +508,19 @@ fn tem_mapa_para_testar() {
         assert!(House::new().is_some());
     }
 }
+
+/// A recarga do F vai para a borda da gema, na cor da pelagem.
+#[test]
+fn recarga_do_f_vai_para_a_gema() {
+    let Some(mut h) = casa_com(Classe::Mago) else {
+        return;
+    };
+    h.cat.f_cool = Classe::Mago.recarga_f() / 2.0;
+    h.step(0.001, &Input::default());
+    assert!((h.hud.recarga - 0.5).abs() < 0.01, "{}", h.hud.recarga);
+    assert_eq!(h.hud.cor, 0x8c95a3);
+    // O guerreiro não tem recarga no F: a borda fica sempre cheia.
+    h.set_classe(Classe::Guerreiro);
+    h.step(0.001, &Input::default());
+    assert_eq!(h.hud.recarga, 1.0);
+}
