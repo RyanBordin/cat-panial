@@ -68,14 +68,14 @@ impl Pad {
             };
             let fd = f.as_raw_fd();
             let mut keys = [0u8; KEY_MAX / 8 + 1];
-            let r = unsafe { libc::ioctl(fd, ioc_read(0x20 + EV_KEY as u32, keys.len()), keys.as_mut_ptr()) };
+            let r = unsafe { libc::ioctl(fd, ioc_read(0x20 + EV_KEY as u32, keys.len()) as libc::Ioctl, keys.as_mut_ptr()) };
             if r < 0 || !has_bit(&keys, BTN_SOUTH as usize) {
                 continue;
             }
             // Faixa de cada eixo (os controles não concordam entre si).
             for (i, ax) in self.axes.iter_mut().enumerate() {
                 let mut info = [0i32; 6];
-                let r = unsafe { libc::ioctl(fd, ioc_read(0x40 + i as u32, 24), info.as_mut_ptr()) };
+                let r = unsafe { libc::ioctl(fd, ioc_read(0x40 + i as u32, 24) as libc::Ioctl, info.as_mut_ptr()) };
                 if r >= 0 {
                     *ax = Axis {
                         min: info[1],

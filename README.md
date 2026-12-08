@@ -9,6 +9,11 @@
   companhia enquanto você usa o computador.
 </p>
 
+<p align="center">
+  <b>Versão 4.0.0</b> · Windows 10/11 e Linux (X11 e XWayland) ·
+  <a href="../../releases/latest">Baixar</a>
+</p>
+
 ---
 
 O Prismo não é uma imagem passeando pela tela: é um bichinho com vontade
@@ -33,27 +38,34 @@ em **Rivera**, uma cidade enorme cheia de gente, gatos e segredos.
 
 ## Baixar e usar
 
-Vá em [Releases](../../releases) e baixe o `Prismo-x.x.x.exe` (Windows
-10 e 11). É um arquivo só, de uns 9 MB (os mapas vão dentro dele), que roda
-sem instalar: é só abrir. Para ele abrir junto com o computador, marque **Abrir com o Windows**
-no menu.
+Vá em [Releases](../../releases/latest) e baixe o arquivo do seu sistema:
+
+| Sistema | Arquivo | Como abrir |
+| --- | --- | --- |
+| Windows 10 e 11 | `Prismo-4.0.0.exe` | Dois cliques. Não precisa instalar. |
+| Linux x86_64 | `prismo-linux-4.0.0.tar.gz` | Extraia e rode `./prismo-linux` |
+
+No Windows é um arquivo só (os mapas e os desenhos vão dentro dele), que
+roda sem instalar: é só abrir. Para ele abrir junto com o computador, marque
+**Abrir com o Windows** no menu.
 
 Na primeira vez, o Windows pode mostrar "O Windows protegeu o computador",
 porque o exe não tem assinatura digital paga. Clique em **Mais informações**
 e depois em **Executar assim mesmo**.
 
-No **Linux** (x86_64), baixe o `prismo-linux` do mesmo lugar, dê permissão
-de execução e abra:
+No **Linux** (x86_64), baixe o `prismo-linux-4.0.0.tar.gz` do mesmo
+lugar, extraia e abra:
 
 ```bash
-chmod +x prismo-linux
+tar xzf prismo-linux-4.0.0.tar.gz
 ./prismo-linux        # abre a casinha
 ./prismo-linux --pc   # vai direto para a tela, sem a casinha
 ```
 
 Funciona em qualquer gerenciador de janelas no X11 (i3, dwm, bspwm, Openbox,
-Xfce, KDE, GNOME...), com ou sem compositor, e no Wayland pelo XWayland. Não
-precisa instalar nada além do que o sistema já tem. No Linux nem todo
+Xfce, KDE, GNOME...), com ou sem compositor, e no Wayland pelo XWayland. O
+binário é estático (musl): roda em qualquer distribuição x86_64, sem
+instalar nada. No Linux nem todo
 ambiente tem bandeja, então o **botão direito no gato** abre o menu completo.
 
 No macOS, por enquanto, só dá para rodar a versão antiga em Electron a partir
@@ -61,6 +73,55 @@ do código (veja *Rodando a partir do código-fonte* abaixo).
 
 Depois de aberto, o gatinho sentado aparece na bandeja do sistema (ao lado do
 relógio). É por lá que você controla ele.
+
+### Opções da linha de comando
+
+| Comando | O que faz |
+| --- | --- |
+| `Prismo-4.0.0.exe` / `./prismo-linux` | Abre a casinha (o jogo). Se já estiver aberto, chama o gato até o mouse. |
+| `--pc` | Vai direto para a tela do computador, sem abrir a casinha (é o que o **Abrir com o computador** usa). |
+| `PRISMO_DEBUG=1` (Linux) | Mostra no terminal as janelas e monitores que o gato encontrou. |
+
+## Comandos do jogo
+
+Na casinha, clique em **Controlar o gato** (ou aperte **Tab**) para pegar o
+controle. **Esc** abre o menu de pausa; na tela **Configurações > Controles**
+o jogo mostra esta mesma lista.
+
+| Ação | Teclado e mouse | Controle (Xbox/XInput) |
+| --- | --- | --- |
+| Andar | WASD ou setas (ou clique no chão) | Analógico esquerdo ou direcional |
+| Correr | Shift (segurar) | RT ou RB |
+| Rolar (só o laranja; invencível no começo) | Espaço | A |
+| Ação: sentar, deitar, dormir, falar | E ou Ctrl | Y |
+| Arma principal (combo de 3 clicando de novo) | Clique esquerdo | X |
+| Defesa (escudo do laranja) | Botão direito (segurar) | B (segurar) |
+| Habilidade da classe (arco do laranja) | F (segurar mira, clique atira) | LB ou LT (analógico direito mira) |
+| Subir em árvore, poste ou casa | Correr contra ela | Correr contra ela |
+| Lá no alto: olhar longe / descer | Espaço + direção / botão direito | A + analógico / B |
+| Nadar | Só entrar na água | Só entrar na água |
+| Pegar e soltar o controle | Tab | Start |
+| Menu de pausa | Esc | |
+
+Fora do controle, o mouse é do gato da tela: clique e segure para pegar ele,
+arraste para fora da casinha para soltar no PC e solte em cima dela para
+guardar de volta.
+
+### As classes (uma por pelagem)
+
+Cada pelagem é uma classe, sempre nos mesmos botões (clique esquerdo, botão
+direito e F). Troque a pelagem em **Prismo**, no menu.
+
+| Pelagem | Classe | Arma (esquerdo) | Defesa (direito) | Habilidade (F) |
+| --- | --- | --- | --- | --- |
+| Laranja | Guerreiro | Espada com combo de 3 | Escudo | Arco (e é o único que rola) |
+| Cinza | Mago | Faísca arcana | Escudo de runas | Chuva de estrelas |
+| Preto | Assassino | Garras | Passo sombrio | Sumir na sombra |
+| Branco | Curandeiro | Cajado | Bolha | Bênção (o único que se cura) |
+| Creme | Tanque | Maça | Escudão | Modo pãozinho |
+| Tricolor | Arqueiro | Flecha (segure para carregar) | Salto com armadilha | Chuva de flechas |
+| Amarelo | Relâmpago | Faísca que pula | Escudo estático | Corrida trovão |
+| Roxo | Bruxo | Chicote de sombra | Casulo | Gatinhos fantasmas |
 
 ## Como brincar com ele
 
@@ -192,6 +253,22 @@ então a CPU fica quase zerada.
 
 ## Gerando o executável
 
+A versão dos Releases é a nativa, em Rust (`native/`). Com os mapas em
+`pixelartpack/mapas` e o pacote de gatos em `cats_clipart/cats` (os dois
+fora do Git, veja abaixo):
+
+```bash
+cd native
+cargo build --release                                     # Linux: target/release/prismo
+cargo build --release --target x86_64-pc-windows-gnu      # Windows (mingw-w64): .../prismo.exe
+cargo build --release --target x86_64-unknown-linux-musl  # Linux estático, o dos Releases
+```
+
+Outra pasta para os mapas ou para o pacote: `PRISMO_MAPAS=caminho` e
+`PRISMO_PACK=caminho`.
+
+A versão antiga, em Electron, ainda gera pacotes pelo npm:
+
 ```bash
 npm run dist:win     # Windows (instalador .exe e portable)
 npm run dist:linux   # Linux (.AppImage)
@@ -202,8 +279,9 @@ Os arquivos saem em `release/`.
 
 ## Versão nativa (Windows e Linux)
 
-Na pasta `native/` está o mesmo gato reescrito em Rust, sem Electron: um
-`.exe` de uns 400 KB que desenha direto numa janela transparente do Windows.
+Na pasta `native/` está o mesmo gato reescrito em Rust, sem Electron: é a
+versão que vai nos Releases desde a 3.0. Um executável só, que desenha
+direto numa janela transparente.
 Mesmo cérebro, mesmos quadros, mesmos menus e o mesmo arquivo de
 configuração. Precisa do [Rust](https://rustup.rs/):
 
@@ -336,8 +414,17 @@ vegetação (geradores em `tools/mundo` e `tools/rivera`).
 - **Floresta:** árvores, pedras, barrancos e os primeiros **monstros**
   (gosma, cogumelo-bufão, javali-espinho e gralha), cada um com o seu
   jeito de atacar. Cada golpe tira um pedaço das setas de vida; sem vidas, o
-  gato desmaia e acorda em casa. A floresta tem bifurcações: uma leva a
-  Rivera e as outras (praia, pântano, deserto) ainda estão fechadas.
+  gato desmaia e acorda em casa. A floresta tem bifurcações para Rivera,
+  a praia, o pântano e o deserto.
+- **Praia:** um arquipélago grande, com várias ilhas, vilas com moradores e
+  mar para atravessar nadando (o gato nada com a cabecinha de fora em
+  qualquer água).
+- **Pântano:** brejo grande com vila de palafitas, lagoa de nadar com
+  passarela, mata morta e juncos.
+- **Deserto:** mesas de pedra, oásis de nadar, acampamento, ruínas com uma
+  vila em volta e o vale dos ossos.
+- **Seixo:** o inimigo da água. Fica afundado, surge e cospe pedra; uma
+  flecha ou a própria pedra rebatida derruba. Tem uma cor para cada região.
 - **Monstros:** desenhados por nós no estilo do gato (tools/monstros), 37
   quadros cada, quatro por região. Praia: caranguejo (o casco segura o golpe
   de frente), eremita, água-viva (dá choque em quem bate) e gaivota. Pântano:
@@ -435,6 +522,48 @@ direto no arquivo e ver o resultado com `npm start`. As cores ficam na lista
   também, por enquanto.
 - No Linux sem compositor, a folga invisível de 1 pixel em volta do gato
   (que facilita pegar ele) não existe: pega-se em cima do desenho.
+
+## Versões
+
+### 4.0.0 (08/12/2026): o gatinho ganhou um mundo
+
+- **Nome novo:** o projeto inteiro agora se chama Prismo.
+- **Linux nativo:** o mesmo Prismo do Windows rodando direto no X11 (qualquer
+  gerenciador de janelas, com ou sem compositor) e no Wayland pelo XWayland,
+  com o menu completo no botão direito do gato.
+- **A casinha:** o exe abre o quarto do Prismo, onde ele vive, brinca com a
+  bolinha e dorme na caminha. Dá para soltar o gato no PC e guardar de volta.
+- **Menus:** menu principal, pausa no Esc, nome e pelagem do gato,
+  configurações, controles e um editor do quarto com todos os móveis.
+- **Virou jogo:** controle pelo teclado, mouse ou controle de videogame,
+  rolada, combate com combo de três golpes, escudo e arco, e as setas do
+  canto como vidas.
+- **Classes:** cada uma das 8 pelagens luta de um jeito.
+- **O mundo:** corredor, jardim, floresta, hall e quintal dos fundos, a
+  caverna escura, a praia em arquipélago, o pântano e o deserto, todos
+  grandes, com câmera que segue o gato. Nadar, subir em lugares altos e olhar
+  longe lá de cima.
+- **Rivera:** a cidade de encosta com 51 moradores, 40 passantes e 14 gatos,
+  e vilas com moradores na praia, no pântano e no deserto.
+- **Monstros:** 20 monstros nossos, quatro por região, cada um com o seu
+  jeito de lutar, e o Seixo, que cospe pedra da água.
+- **Save da aventura:** voltar para o quarto guarda onde o gato parou.
+
+### 3.0.1 e 3.0.0 (06/12/2026): Cat Panial nativo
+
+- Reescrito em Rust, sem Electron: um exe de uns 430 KB que gasta quase
+  nada do computador.
+- Gato esperto: vontades (brincar, curiosidade, carência, se limpar),
+  Energia Automática que acompanha o seu ritmo, companheiro na janela em que
+  você trabalha e quieto quando você assiste a um vídeo.
+- Bolinha na boca, prateleiras na tela, jogar o gato e ver ele voltar, skins
+  Simples e Detalhada em 8 pelagens.
+
+### 2.0.0 (06/12/2026): o gatinho da tela
+
+- Gato em visão lateral com gravidade (Electron): cai, anda, pula e escala
+  as janelas, passa entre monitores, brinca com a bolinha, tem 5 níveis de
+  energia e pode ser pego e arremessado com o mouse. Logo nova.
 
 ## Licença
 

@@ -59,8 +59,10 @@ fn passeio_em_rivera() {
         for _ in 0..12 {
             h.step(1.0 / 30.0, &inp);
             let (x, y) = (h.cat.x.round() as i32, h.cat.y.round() as i32);
+            // Lá no alto (subiu correndo numa árvore ou num prédio) o gato
+            // fica em cima da coisa, e aí vale estar no pé dela.
             assert!(
-                !h.room.blocks_point(h.cat.x, h.cat.y),
+                h.cat.up_high() || !h.room.blocks_point(h.cat.x, h.cat.y),
                 "gato dentro de algo em ({x}, {y})"
             );
             let (vx, vy, vw, vh) = h.view();
