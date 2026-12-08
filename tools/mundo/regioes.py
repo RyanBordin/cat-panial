@@ -320,7 +320,7 @@ def deserto():
     ENTRY = (0, 1180)           # vem da floresta (pela esquerda)
     CAMP = (520, 1150)          # acampamento na entrada
     OASIS = (1180, 760)         # oásis no meio
-    RUINS = (2280, 620)         # vila antiga (nordeste)
+    RUINS = (2280, 620)         # a vila (nordeste), em volta das ruínas antigas
     BONES = (1640, 1720)        # vale dos ossos (sul)
     MESA = (720, 420)           # platô grande (noroeste)
     CANYON = (2380, 1640)       # cânion seco (sudeste)
@@ -339,7 +339,7 @@ def deserto():
         path |= t.route(c, 34, wobble=6)
     # Áreas abertas (onde se anda à vontade)
     open_ = np.zeros((H, W), bool)
-    for (x, y), rx, ry in [(CAMP, 260, 190), (OASIS, 420, 320), (RUINS, 380, 300), (BONES, 360, 240),
+    for (x, y), rx, ry in [(CAMP, 260, 190), (OASIS, 420, 320), (RUINS, 460, 330), (BONES, 360, 240),
                            (MESA, 330, 230), (CANYON, 300, 260), ((1700, 1080), 280, 220), ((620, 1720), 260, 180),
                            ((1980, 300), 240, 170), ((300, 640), 200, 170), ((2560, 1000), 170, 200)]:
         open_ |= t.blob(x, y, rx, ry, 0.3, int(x + y))
@@ -351,7 +351,7 @@ def deserto():
     t.height[smooth_mask(n < 0.24, 10)] = 0
     mesa = t.blob(MESA[0], MESA[1] - 20, 300, 190, 0.3, 7)
     t.height[mesa] = 2
-    ruins_hill = t.blob(RUINS[0] + 40, RUINS[1] - 60, 300, 200, 0.25, 8)
+    ruins_hill = t.blob(RUINS[0] + 40, RUINS[1] - 40, 380, 250, 0.25, 8)
     t.height[ruins_hill] = 2
     canyon = t.route(t.curve([(1900, 1520), (2150, 1500), CANYON, (2560, 1860), (W + 20, 1980)]), 230, wobble=24)
     t.height[canyon] = 0
@@ -435,14 +435,55 @@ def deserto():
                       ('jarro', 52, 66), ('placa_deserto', -190, 40), ('pedras_baixas', 140, 90),
                       ('agave', -150, 110), ('palmeira', 200, 20), ('palmeira_fina_v', -230, -40)]:
         m.thing_c(n, CAMP[0] + dx, CAMP[1] + dy, pe=8 if n != 'tenda' and n != 'tenda_v' else 18)
-    # Vila antiga em ruínas (no alto, dá para subir pela escada da trilha)
+    # A vila, no alto (sobe-se pela escada da trilha): as ruínas antigas no
+    # meio (o arco virou a entrada da praça) e casas de gente em volta.
     ruinas = [('arco_portal', -40, 10), ('casa_cupula', -230, -40), ('torre_areia', 210, -90), ('quiosque', 150, 120),
               ('casa_baixa', -260, 150), ('muro_areia', 40, -150), ('arco_pequeno', -110, 170),
               ('santuario', 290, 70), ('poco_areia', -40, 220), ('jarro', 80, 200), ('jarro', -170, 60)]
+    placed = []
     for n, dx, dy in ruinas:
         x, y = RUINS[0] + dx, RUINS[1] + dy
         h = RP[n][4]
         m.thing_c(n, x, y, pe=min(26, h // 3))
+        placed.append((x, y, RP[n][3], h))
+    vila_ok = t.blob(RUINS[0] + 20, RUINS[1] - 20, 470, 330, 0.2, 81) & (t.height == 2)
+    vila_ok &= ~ndimage.binary_dilation(t.face | t.blocked | t.water, iterations=12)
+    vila_ok &= ~ndimage.binary_dilation(path, iterations=4)
+    def cabe(x, y, w, h, folga=16):
+        x0, x1, y0 = x - w // 2 - 4, x + w // 2 + 4, y - h // 2
+        if x0 < 0 or x1 >= W or y + 6 >= H or y0 < 0:
+            return False
+        if not vila_ok[y0:y + 6, x0:x1].all():
+            return False
+        return all(abs(x - px) > (w + pw) / 2 + folga or not (y - h - folga < py and py - ph - folga < y)
+                   for px, py, pw, ph in placed)
+    def pôr(nomes, quantos, seed, folga=16, pe=None):
+        rv = random.Random(seed)
+        ys, xs = np.nonzero(vila_ok)
+        feitos = []
+        for _ in range(4000):
+            if len(feitos) >= quantos:
+                break
+            k = rv.randrange(len(xs))
+            x, y = int(xs[k]), int(ys[k])
+            n = rv.choice(nomes)
+            w, h = RP[n][3], RP[n][4]
+            if cabe(x, y, w, h, folga):
+                m.thing_c(n, x, y, pe=pe if pe is not None else min(26, h // 3))
+                placed.append((x, y, w, h))
+                feitos.append((n, x, y))
+        return feitos
+    casas = pôr(['casa_cupula', 'casa_baixa', 'casa_baixa', 'casa_cupula', 'torre_areia', 'muro_areia'], 14, 83)
+    feira = pôr(['tenda', 'tenda_v', 'quiosque'], 4, 84)
+    pôr(['palmeira', 'palmeira_v', 'palmeira_fina', 'palmeira_fina_v'], 9, 85, folga=10, pe=6)
+    pôr(['jarro', 'poco_areia', 'agave', 'agave_v', 'placa_deserto'], 10, 86, folga=8, pe=6)
+    # Moradores (cada um perto de uma casa ou barraca) e o mercador na feira.
+    papéis = ['aguadeiro', 'tecela', 'anciao_do_deserto', 'guarda_caravana', 'oleira',
+              'morador_deserto1', 'morador_deserto2', 'morador_deserto3']
+    lugares = feira + casas
+    m.points.append(('npc_mercador_deserto', lugares[0][1], lugares[0][2] + 24))
+    for papel, (_, x, y) in zip(papéis, lugares[1:]):
+        m.points.append((f'npc_{papel}', x, y + 24))
     # Vale dos ossos
     for n, dx, dy in [('cranio', -60, -20), ('fossil', 80, 30), ('ossada', -120, 60), ('cranio_v', 160, -60),
                       ('fossil_v', -200, -50), ('ossada', 40, 110), ('acacia_pequena', -10, -110),

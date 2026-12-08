@@ -68,6 +68,8 @@ fn floresta_ao_deserto_e_de_volta() {
         assert_eq!(m.kind.regiao(), "Deserto");
     }
     assert!(h.room.has_water(), "o oásis tem água de nadar");
+    // A vila no nordeste tem gente (o mercador e os moradores).
+    assert!(!h.povo.is_empty(), "a vila do deserto está vazia");
     walk_through(&mut h, "floresta");
     assert_eq!(h.place(), "floresta");
 }

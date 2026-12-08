@@ -464,6 +464,16 @@ fn vestir(p: &mut Pecas, papel: &str, d: &mut Dado) {
             roupa(p, Vestido, ROXO, None, Lenco, ROXO_E);
         }
         "mercador_deserto" => roupa(p, Vestido, 0xc89646, None, Lenco, 0xeadcb8),
+        // Gente da vila do deserto: panos claros, lenço contra o sol.
+        "aguadeiro" => roupa(p, Regata, 0xeadcb8, Some((Pernas::Bermuda, 0x9a7a52)), Chapeu, 0xc89646),
+        "tecela" => roupa(p, Vestido, d.pick(&[0xb5523a, 0x3f7a8c]), None, Lenco, 0xeadcb8),
+        "anciao_do_deserto" => {
+            roupa(p, Vestido, 0xeadcb8, None, Bengala, BENGALA);
+            p.cabelo = Careca;
+        }
+        "guarda_caravana" => roupa(p, Colete, 0x9a7a52, Some((Pernas::Calca, 0x6e5a48)), Lenco, 0xb5523a),
+        "oleira" => roupa(p, Vestido, 0xc8825a, None, Lenco, 0xd9d5bb),
+        "morador_deserto" => roupa(p, d.pick(&[Lisa, Regata]), d.pick(&[0xeadcb8, 0xd9b98a]), Some((Pernas::Calca, 0x9a7a52)), Lenco, d.pick(&[0xb5523a, 0x3f7a8c, 0xc89646])),
         "palhaco" => roupa(
             p,
             Jaqueta,
@@ -903,6 +913,18 @@ fn nome_e_fala(papel: &str) -> (&'static str, &'static str) {
             "Mercador do deserto",
             "Coisas raras de terras distantes. Olhe à vontade.",
         ),
+        "aguadeiro" => ("Aguadeiro", "Água fresca do oásis! Quem nada lá volta limpinho."),
+        "tecela" => ("Tecelã", "Esses panos aguentam o sol do meio-dia. Bonito, né?"),
+        "anciao_do_deserto" => (
+            "Ancião",
+            "As ruínas lá de cima eram uma cidade como a nossa, há muito tempo.",
+        ),
+        "guarda_caravana" => (
+            "Guarda da caravana",
+            "No vale dos ossos, ande rápido e não olhe para trás.",
+        ),
+        "oleira" => ("Oleira", "Cada jarro desses guarda água por uma semana."),
+        "morador_deserto" => ("Morador", "Bem-vindo à vila, gatinho. Aqui todo mundo se conhece."),
         "palhaco" => ("Palhaço", "O circo chegou! Mas o show é só à noite."),
         "pescador" => ("Pescador", "Peixe bom dá no fim da tarde. Quer um?"),
         "barqueiro" => ("Barqueiro", "Um dia levo você rio abaixo, até a praia."),
@@ -919,6 +941,24 @@ fn nome_e_fala(papel: &str) -> (&'static str, &'static str) {
             "Não viu nada. Não ouviu nada. Os túneis não existem.",
         ),
         _ => ("Morador", "Bom dia!"),
+    }
+}
+
+/// Passantes das vilas fora de Rivera: poucos, com fala do lugar.
+const FALAS_DESERTO: [&str; 6] = [
+    "Que calor! Vou descansar na sombra da palmeira.",
+    "A caravana chega na lua cheia.",
+    "Já nadou no oásis? A água é geladinha.",
+    "Cuidado com os escorpiões perto das pedras.",
+    "Oi, bichano! Veio de longe?",
+    "Dizem que a areia esconde tesouros das ruínas.",
+];
+
+/// Quantos passantes e o que falam, conforme o lugar.
+fn passantes_do(lugar: &str) -> (usize, &'static [&'static str]) {
+    match lugar {
+        "deserto" => (8, &FALAS_DESERTO),
+        _ => (PASSANTES, &FALAS_PASSANTE),
     }
 }
 
@@ -941,7 +981,8 @@ fn jeito_npc(papel: &str) -> Jeito {
         "feirante" | "padaria" | "mercearia" | "taverna" | "peixaria" | "alfaiate"
         | "boticario" | "loja_moveis" | "banco" | "guarda_portao" | "guarda_prefeitura"
         | "guarda_lirios" | "secretaria" | "velho_da_luneta" | "mendigo_sabe_tudo" | "pescador"
-        | "barqueiro" | "ferreiro" | "cartomante" | "mercador_deserto" => Jeito::Fixo,
+        | "barqueiro" | "ferreiro" | "cartomante" | "mercador_deserto" | "aguadeiro"
+        | "tecela" | "oleira" | "guarda_caravana" => Jeito::Fixo,
         "correio" | "menino_de_rua" | "catador" | "crianca_rica" | "jardineiro" | "garcom"
         | "contrabandista" | "aprendiz" => Jeito::Andarilho,
         _ => Jeito::Calmo,
@@ -1402,7 +1443,8 @@ impl Povo {
             .map(|p| (p.1 as f64, p.2 as f64))
             .collect();
         if gente.iter().any(|p| !p.is_gato()) && !lugares.is_empty() {
-            for k in 0..PASSANTES {
+            let (quantos, falas) = passantes_do(room.data.name);
+            for k in 0..quantos {
                 let id = format!("passante{}", k + 1);
                 let mut d = Dado::new(&id, 3);
                 let (lx, ly) = lugares[(k * 7 + 3) % lugares.len()];
@@ -1412,7 +1454,7 @@ impl Povo {
                 };
                 let p = sortear(&mut d);
                 let quadros = (0..POSES.len()).map(|i| quadro(&p, i)).collect();
-                let fala = FALAS_PASSANTE[k % FALAS_PASSANTE.len()];
+                let fala = falas[k % falas.len()];
                 let tipo = Tipo::Npc {
                     quadros,
                     jeito: Jeito::Passante,
