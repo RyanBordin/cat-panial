@@ -12,6 +12,8 @@
 #
 # Uso: python3 gen.py               -> native/src/esgoto.bin
 #      python3 gen.py previa_pasta  -> também as prévias (mapa inteiro e recortes)
+#      ESGOTO_TMX=pasta python3 gen.py -> também esgoto.tmx (+ folhas) para o
+#        Tiled; posto em pixelartpack/mapas, o jogo usa ele no lugar do embutido
 import math, os, random, struct, sys, zlib
 import numpy as np
 from PIL import Image, ImageDraw
@@ -843,6 +845,92 @@ def grava(img, solid, cz, ents):
           f'{len(out) // 1024} KB -> {os.path.normpath(SAIDA)}')
 
 
+def escreve_tmx(img, solid, cz, pasta):
+    """O mesmo mapa em Tiled (esgoto.tmx + folhas), no formato dos outros
+    mapas da pasta pixelartpack/mapas: dá para abrir e mexer no Tiled. Se
+    esgoto.tmx estiver na pasta, o jogo usa ele no lugar do embutido."""
+    os.makedirs(pasta, exist_ok=True)
+    # chão: os blocos de 16 diferentes, numa folha de 32 colunas
+    blocos = img.reshape(ROWS, T, COLS, T, 3).transpose(0, 2, 1, 3, 4).reshape(ROWS * COLS, T * T * 3)
+    ub, grid = np.unique(blocos, axis=0, return_inverse=True)
+    grid = grid.reshape(ROWS, COLS)
+    n = len(ub)
+    blk, wat = n, n + 1
+    cols = 32
+    rows = -(-(n + 2) // cols)
+    ts = np.zeros((rows * T, cols * T, 4), np.uint8)
+    for i in range(n):
+        r, c = divmod(i, cols)
+        ts[r * T:(r + 1) * T, c * T:(c + 1) * T, :3] = ub[i].reshape(T, T, 3)
+        ts[r * T:(r + 1) * T, c * T:(c + 1) * T, 3] = 255
+    for i, cor in ((blk, (255, 0, 0, 90)), (wat, (0, 90, 255, 90))):
+        r, c = divmod(i, cols)
+        ts[r * T:(r + 1) * T, c * T:(c + 1) * T] = cor
+    Image.fromarray(ts).save(os.path.join(pasta, 'esgoto-chao.png'))
+    open(os.path.join(pasta, 'esgoto-chao.tsx'), 'w').write('\n'.join([
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        f'<tileset version="1.10" tiledversion="1.11.0" name="esgoto-chao" tilewidth="{T}" tileheight="{T}" tilecount="{rows * cols}" columns="{cols}">',
+        f' <image source="esgoto-chao.png" width="{cols * T}" height="{rows * T}"/>',
+        f' <tile id="{blk}">\n  <properties>\n   <property name="solido" type="bool" value="true"/>\n  </properties>\n </tile>',
+        f' <tile id="{wat}">\n  <properties>\n   <property name="agua" type="bool" value="true"/>\n  </properties>\n </tile>',
+        '</tileset>']) + '\n')
+    # peças: uma folha só, em fila
+    lista = cz.lista
+    PW = sum(im.size[0] + 1 for _, im, *_r in lista)
+    PH = max(im.size[1] for _, im, *_r in lista)
+    folha = Image.new('RGBA', (PW, PH))
+    pos, x = [], 0
+    for _, im, *_r in lista:
+        folha.alpha_composite(im.convert('RGBA'), (x, 0))
+        pos.append((x, im.size[0], im.size[1]))
+        x += im.size[0] + 1
+    folha.save(os.path.join(pasta, 'esgoto-pecas.png'))
+    t = ['<?xml version="1.0" encoding="UTF-8"?>',
+         f'<tileset version="1.10" tiledversion="1.11.0" name="esgoto-objetos" tilewidth="64" tileheight="64" tilecount="{len(lista)}" columns="0">',
+         ' <grid orientation="orthogonal" width="1" height="1"/>']
+    for i, ((nome, *_r), (px, w, h)) in enumerate(zip(lista, pos)):
+        t.append(f' <tile id="{i}" x="{px}" y="0" width="{w}" height="{h}">\n  <properties>\n   <property name="nome" value="{nome}"/>\n  </properties>\n  <image source="esgoto-pecas.png" width="{PW}" height="{PH}"/>\n </tile>')
+    t.append('</tileset>')
+    open(os.path.join(pasta, 'esgoto-objetos.tsx'), 'w').write('\n'.join(t) + '\n')
+    FIRST = 300001
+
+    def csv(g):
+        return ',\n'.join(','.join(str(int(v)) for v in row) for row in g)
+    oid = [1]
+
+    def nid():
+        oid[0] += 1
+        return oid[0] - 1
+    s = ['<?xml version="1.0" encoding="UTF-8"?>',
+         f'<map version="1.10" tiledversion="1.11.0" orientation="orthogonal" renderorder="right-down" width="{COLS}" height="{ROWS}" tilewidth="{T}" tileheight="{T}" infinite="0" nextlayerid="7" nextobjectid="NEXTOBJ">',
+         ' <properties>\n  <property name="camera" type="int" value="288"/>\n </properties>',
+         ' <tileset firstgid="1" source="esgoto-chao.tsx"/>',
+         f' <tileset firstgid="{FIRST}" source="esgoto-objetos.tsx"/>']
+    s.append(f' <layer id="1" name="chao" width="{COLS}" height="{ROWS}">\n  <data encoding="csv">\n{csv(grid + 1)}\n</data>\n </layer>')
+    col = np.where(solid == 1, blk + 1, np.where(solid == 2, wat + 1, 0))
+    s.append(f' <layer id="2" name="bloqueio" width="{COLS}" height="{ROWS}" opacity="0.6">\n  <data encoding="csv">\n{csv(col)}\n</data>\n </layer>')
+    grupos = {'no_chao': [], 'coisas': []}
+    for i, x, y in sorted(cz.objs, key=lambda o: o[2] + lista[o[0]][1].size[1]):
+        nome, im, pe, *_r = lista[i]
+        w, h = im.size
+        kind = 'tapete' if pe < 0 else ('livre' if pe == 0 else 'chao')
+        g = 'no_chao' if kind == 'tapete' else 'coisas'
+        prop = f'>\n   <properties>\n    <property name="pe" type="int" value="{pe}"/>\n   </properties>\n  </object>' if pe > 0 else '/>'
+        grupos[g].append(f'  <object id="{nid()}" name="{nome}" type="{kind}" gid="{FIRST + i}" x="{x}" y="{y + h}" width="{w}" height="{h}"{prop}')
+    for lid, g in ((3, 'no_chao'), (4, 'coisas')):
+        s.append(f' <objectgroup id="{lid}" name="{g}">\n' + '\n'.join(grupos[g]) + '\n </objectgroup>')
+    out = [' <objectgroup id="5" name="gato">']
+    for dest, arr, x, y, w, h in cz.portas:
+        out.append(f'  <object id="{nid()}" name="{dest}" type="porta" x="{x}" y="{y}" width="{w}" height="{h}">\n   <properties>\n    <property name="chegada" value="{arr}"/>\n   </properties>\n  </object>')
+    for n_, x, y in cz.pts:
+        out.append(f'  <object id="{nid()}" name="{n_}" type="ponto" x="{x}" y="{y}">\n   <point/>\n  </object>')
+    out.append(' </objectgroup>')
+    s.append('\n'.join(out))
+    s.append('</map>')
+    open(os.path.join(pasta, 'esgoto.tmx'), 'w').write(('\n'.join(s) + '\n').replace('NEXTOBJ', str(oid[0])))
+    print(f'Tiled: {pasta}/esgoto.tmx ({n} blocos de chão, {len(cz.objs)} objetos)')
+
+
 def compoe(img, cz):
     """O mapa com as peças por cima (só para as prévias)."""
     im = Image.fromarray(img).convert('RGBA')
@@ -915,6 +1003,8 @@ def main():
     cz.pts.append(('entrada', *[q for q in cz.pts if q[0] == 'de_rivera_3'][0][1:]))
     checa(solid, cz)
     grava(img, solid, cz, ents)
+    if os.environ.get('ESGOTO_TMX'):
+        escreve_tmx(img, solid, cz, os.environ['ESGOTO_TMX'])
     if len(sys.argv) > 1:
         previas(img, cz, solid, sys.argv[1])
         Image.fromarray(img).save(os.path.join(sys.argv[1], 'esgoto-chao.png'))

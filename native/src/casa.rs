@@ -3409,8 +3409,11 @@ impl House {
 
     /// Os dados de um mapa pelo nome (no exe de teste, lidos da pasta).
     fn room_data(name: &str, exact: bool) -> Option<(&'static RoomData, Option<Watch>)> {
+        // O esgoto: o esgoto.tmx da pasta de mapas (o Ryan mexe nele no
+        // Tiled) ou, sem ele, o que vem embutido no exe.
         if name == crate::esgoto::NOME {
-            return Some((crate::esgoto::sala(), None));
+            return Self::room_data_do_disco(name, true)
+                .or_else(|| Some((crate::esgoto::sala(), None)));
         }
         let (data, w) = Self::room_data_do_disco(name, exact)?;
         // A cidade ganha as entradas do esgoto (bueiros, alçapão, poço...).

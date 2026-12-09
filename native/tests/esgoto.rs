@@ -60,6 +60,7 @@ fn desce_pelo_bueiro_e_sobe_de_volta() {
     };
     assert!(h.go_to("esgoto", "de_rivera_3"));
     assert!(h.dark(), "esgoto é escuro");
+    eprintln!("esgoto do disco: {}", !std::ptr::eq(h.room.data, esgoto::sala()));
     assert!(!h.mobs.is_empty());
     assert!(h.povo.gente.iter().any(|p| p.id.starts_with("npc_mendigo")));
     // Anda até a escada e sobe: aparece em Rivera, no bueiro da praça.
