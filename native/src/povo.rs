@@ -448,6 +448,24 @@ fn vestir(p: &mut Pecas, papel: &str, d: &mut Dado) {
             p.cab_c = 0xb8b0a0;
         }
         "lavadeira" => roupa(p, Vestido, AZUL, None, Lenco, CREME),
+        // Vila do Cano (o esgoto): roupa gasta, remendada
+        "mendigo_chefe" => {
+            roupa(p, Jaqueta, TERRA, Some((Pernas::Calca, GASTO)), Chapeu, TERRA);
+            p.cabelo = Comprido;
+            p.cab_c = 0x9a9488;
+        }
+        "mendigo_cozinheira" => roupa(p, Vestido, GASTO, None, Lenco, TERRA),
+        "mendigo_musico" => roupa(p, Colete, ROXO_E, Some((Pernas::Calca, TERRA)), Cachecol, ROSADO),
+        "mendigo_velha" => {
+            roupa(p, Vestido, ROSADO, None, Bengala, BENGALA);
+            p.cabelo = Coque;
+            p.cab_c = 0xd8d4cc;
+        }
+        "mendigo_menino" => {
+            roupa(p, Regata, TERRA, Some((Pernas::Bermuda, GASTO)), Bone, PETROLEO);
+            p.crianca = true;
+        }
+        "mendigo_contador" => roupa(p, Lisa, GASTO, Some((Pernas::Calca, TERRA)), Oculos, BENGALA),
         "curandeira" => {
             roupa(p, Vestido, ROXO_E, None, Bolsa, ROSADO);
             p.cabelo = Comprido;
@@ -1057,6 +1075,30 @@ fn nome_e_fala(papel: &str) -> (&'static str, &'static str) {
             "Mendigo",
             "O chafariz seco esconde mais do que água, sabia?",
         ),
+        "mendigo_chefe" => (
+            "Hugo",
+            "Bem-vindo à Vila do Cano. Aqui ninguém pergunta de onde você veio.",
+        ),
+        "mendigo_cozinheira" => (
+            "Rosa",
+            "Sopa de pedra de novo. Mas hoje tem um ossinho, quer?",
+        ),
+        "mendigo_musico" => (
+            "Theo",
+            "Eu toco pros ratos. Eles escutam melhor que o povo lá de cima.",
+        ),
+        "mendigo_velha" => (
+            "Edith",
+            "Eu morava na Rua das Flores. Desci atrás de um anel que caiu no ralo e fiquei.",
+        ),
+        "mendigo_menino" => (
+            "Leo",
+            "O galpão velho é dos gatos. Gente não entra, só gato.",
+        ),
+        "mendigo_contador" => (
+            "Otis",
+            "Já contei cada bueiro da cidade. Cada um solta uma luz diferente.",
+        ),
         "contrabandista" => (
             "Contrabandista",
             "Não viu nada. Não ouviu nada. Os túneis não existem.",
@@ -1098,6 +1140,7 @@ fn passantes_do(lugar: &str) -> (usize, &'static [&'static str]) {
         "deserto" => (8, &FALAS_DESERTO),
         "praia" => (8, &FALAS_PRAIA),
         "pantano" => (6, &FALAS_PANTANO),
+        "esgoto" => (0, &FALAS_PASSANTE),
         _ => (PASSANTES, &FALAS_PASSANTE),
     }
 }
@@ -1123,7 +1166,7 @@ fn jeito_npc(papel: &str) -> Jeito {
         | "guarda_lirios" | "secretaria" | "velho_da_luneta" | "mendigo_sabe_tudo" | "pescador"
         | "barqueiro" | "ferreiro" | "cartomante" | "mercador_deserto" | "aguadeiro"
         | "tecela" | "oleira" | "guarda_caravana" | "peixeira" | "rendeira" | "salva_vidas"
-        | "erveira" => Jeito::Fixo,
+        | "erveira" | "mendigo_cozinheira" | "mendigo_musico" | "mendigo_contador" => Jeito::Fixo,
         "correio" | "menino_de_rua" | "catador" | "crianca_rica" | "jardineiro" | "garcom"
         | "contrabandista" | "aprendiz" => Jeito::Andarilho,
         _ => Jeito::Calmo,
@@ -1155,7 +1198,27 @@ fn gato(nome: &str) -> (&'static str, [u32; 3], JeitoGato) {
         "praca1" => ("Gato da praça", TRICOLOR, JeitoGato::Passeador),
         "praca2" => ("Gato da praça", CREME_G, JeitoGato::Passeador),
         "do_telhado" => ("Gato do telhado", MARROM, JeitoGato::Sentado),
+        // A gangue do galpão abandonado, embaixo da cidade
+        "gangue1" => ("Gato da gangue", CINZA, JeitoGato::Dorminhoco),
+        "gangue2" => ("Gato da gangue", LARANJA, JeitoGato::Sentado),
+        "gangue3" => ("Gato da gangue", TRICOLOR, JeitoGato::Passeador),
+        "gangue4" => ("Gato da gangue", BRANCO, JeitoGato::Dorminhoco),
+        "gangue5" => ("Gato da gangue", MARROM, JeitoGato::Sentado),
+        "gangue6" => ("Gato da gangue", CREME_G, JeitoGato::Passeador),
         _ => ("Gato", CINZA, JeitoGato::Passeador),
+    }
+}
+
+/// O que o gato "diz" (os da gangue têm fala própria).
+fn fala_do_gato(nome: &str, jeito: JeitoGato) -> &'static str {
+    match nome {
+        "gangue1" => "Zzz... (dorme em cima de um cano morno)",
+        "gangue2" => "Fssst! Isso aqui é território da gangue.",
+        "gangue3" => "Miau! (aponta o focinho pro lado da toca dos ratos)",
+        "gangue4" => "Prrr... (ronrona no papelão quentinho)",
+        "gangue5" => "Mrrau. (não tira o olho de você)",
+        "gangue6" => "Mrrp? (cheira o seu cheiro de rua)",
+        _ => fala_gato(jeito),
     }
 }
 
@@ -1556,7 +1619,7 @@ impl Povo {
                 gente.push(Pessoa::new(
                     n.to_string(),
                     nome.to_string(),
-                    fala_gato(jeito),
+                    fala_do_gato(g, jeito),
                     tipo,
                     x,
                     y,

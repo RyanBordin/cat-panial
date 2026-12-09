@@ -14,6 +14,7 @@ pub mod config;
 pub mod controle_arte;
 pub mod controles;
 pub mod efeitos;
+pub mod esgoto;
 pub mod fonte;
 pub mod frames;
 pub mod layout;
