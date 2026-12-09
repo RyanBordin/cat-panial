@@ -568,7 +568,8 @@ fn make_obj(data: &'static RoomData, p: &Placed) -> Obj {
     let flat = cat == b'T' || cat == b'W' || kind == "plano";
     // Enfeite pequeno: não ocupa o chão (pode ir em cima da mesa).
     let small = matches!(cat, b'D' | b'P') && w0.max(h0) <= 20;
-    let foot = if bed || flat || small || kind == "livre" || kind == "plano" {
+    // Moitas não ocupam o chão: o gato entra nelas para se esconder.
+    let foot = if bed || flat || small || kind == "livre" || kind == "plano" || esconde(name) {
         None
     } else {
         let f = if map_foot >= 0 {
@@ -1167,6 +1168,8 @@ pub struct Cat {
     pub crit_next: bool,
     /// Assassino: sumido na sombra (segundos), e o golpe forte ao sair.
     pub invis: f64,
+    /// Dentro de uma moita (a casa liga a cada passo): fica meio apagado.
+    pub na_moita: bool,
     pub shadow_strike: bool,
     /// Tanque: modo pãozinho (segundos), e a casca (armadura que volta).
     pub pao: f64,
@@ -1478,6 +1481,7 @@ impl Cat {
             dash_kind: Dash::Passo,
             crit_next: false,
             invis: 0.0,
+            na_moita: false,
             shadow_strike: false,
             pao: 0.0,
             casca: 0,
@@ -2941,7 +2945,13 @@ pub fn render_view_with(
             let (x0, y0) = (cat.x.round() as i32, cat.y.round() as i32);
             let frame = cat.frame();
             // Sumido na sombra: só um vulto.
-            let alpha = if cat.hidden() { 0.3 } else { 1.0 };
+            let alpha = if cat.hidden() {
+                0.3
+            } else if cat.na_moita {
+                0.55
+            } else {
+                1.0
+            };
             let put_a = |out: &mut Vec<u32>, x: i32, y: i32, c: u32| {
                 if alpha >= 1.0 {
                     put(out, x, y, c);
@@ -4513,7 +4523,8 @@ impl House {
         }
         let (cx, cy) = (self.cat.x, self.cat.y);
         // Só vão atrás do gato quando alguém está jogando.
-        let target = (self.manual && !self.cat.hidden() && !self.cat.up_high()).then_some((cx, cy));
+        let target = (self.manual && !self.cat.hidden() && !self.cat.up_high() && !self.escondido())
+            .then_some((cx, cy));
         for m in &mut self.mobs {
             m.step(&self.room, target, dt);
         }
@@ -4881,9 +4892,25 @@ impl House {
         self.in_city() && !self.dark() && n != CORRIDOR && n != BACK_HALL
     }
 
+    /// O gato está escondido dentro de uma moita (arbusto, mato,
+    /// samambaia...)? Escondido, ninguém o vê: monstros perdem o alvo,
+    /// o povo não repara nele e dá para virar o gato preto perto de gente.
+    pub fn escondido(&self) -> bool {
+        let (x, y) = (self.cat.x.round() as i32, self.cat.y.round() as i32);
+        !self.cat.up_high()
+            && self
+                .room
+                .objs
+                .iter()
+                .any(|o| esconde(o.name) && (o.hit(x, y - 3) || o.hit(x, y - 1)))
+    }
+
     /// Tem humano acordado (não gato) a menos de `RAIO_HUMANOS` do Prismo?
-    /// Perto de gente o gato preto não aparece.
+    /// Perto de gente o gato preto não aparece (a não ser escondido).
     pub fn humanos_perto(&self) -> bool {
+        if self.escondido() {
+            return false;
+        }
         let r2 = crate::quest::RAIO_HUMANOS * crate::quest::RAIO_HUMANOS;
         self.povo.gente.iter().any(|p| {
             let (dx, dy) = (p.x - self.cat.x, p.y - self.cat.y);
@@ -5125,8 +5152,9 @@ impl House {
             self.step_centelhas(d);
             self.step_masmorra(d);
             self.step_cenario(d);
-            self.povo
-                .step(&self.room, Some((self.cat.x, self.cat.y)), d);
+            self.cat.na_moita = self.escondido();
+            let visto = (!self.cat.na_moita).then_some((self.cat.x, self.cat.y));
+            self.povo.step(&self.room, visto, d);
             self.check_doors();
             self.settle_look(&inp, d);
             self.follow_cam(d, false);
@@ -6493,6 +6521,12 @@ pub fn render_noite(house: &House, hora: f64, out: &mut [u32]) {
             out[i] = mul(out[i], t);
         }
     }
+}
+
+/// Peças do mapa que escondem o gato quando ele entra nelas.
+pub fn esconde(nome: &str) -> bool {
+    const MOITAS: [&str; 4] = ["arbusto", "moita", "mato", "samambaia"];
+    MOITAS.iter().any(|m| nome.starts_with(m))
 }
 
 /// O raio que o gato enxerga em volta de si à noite.
