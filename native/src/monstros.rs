@@ -61,6 +61,10 @@ pub enum Kind {
     SeixoGruta,
     SeixoRivera,
     SeixoLago,
+    Rato,
+    Ratazana,
+    Barata,
+    GosmaEsgoto,
 }
 
 /// Os Seixos, um por região (mesmo jeito, outra cor).
@@ -75,7 +79,7 @@ pub const SEIXOS: [Kind; 7] = [
 ];
 
 /// Todos, na ordem da arte (ARTES).
-pub const TODOS: [Kind; 27] = [
+pub const TODOS: [Kind; 31] = [
     Kind::Gosma,
     Kind::Cogumelo,
     Kind::Javali,
@@ -103,7 +107,14 @@ pub const TODOS: [Kind; 27] = [
     Kind::SeixoGruta,
     Kind::SeixoRivera,
     Kind::SeixoLago,
+    Kind::Rato,
+    Kind::Ratazana,
+    Kind::Barata,
+    Kind::GosmaEsgoto,
 ];
+
+/// Os do esgoto de Rivera.
+pub const DO_ESGOTO: [Kind; 4] = [Kind::Rato, Kind::Ratazana, Kind::Barata, Kind::GosmaEsgoto];
 
 /// O que o golpe faz no gato além de tirar vida.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -228,6 +239,10 @@ impl Kind {
             Kind::SeixoGruta => "seixo_gruta",
             Kind::SeixoRivera => "seixo_rivera",
             Kind::SeixoLago => "seixo_lago",
+            Kind::Rato => "rato",
+            Kind::Ratazana => "ratazana",
+            Kind::Barata => "barata",
+            Kind::GosmaEsgoto => "gosma_esgoto",
         }
     }
 
@@ -272,6 +287,9 @@ impl Kind {
 
     /// Os monstros de cada região (pelo começo do nome do mapa).
     pub fn da_regiao(mapa: &str) -> Option<[Kind; 4]> {
+        if mapa == "esgoto" {
+            return Some(DO_ESGOTO);
+        }
         let i = ["floresta", "praia", "pantano", "deserto", "caverna"]
             .iter()
             .position(|r| mapa.starts_with(r))?;
@@ -502,6 +520,50 @@ impl Kind {
                 dash_time: 0.36,
                 aggro: SEIXO_ALCANCE + 20.0,
                 mov: Mov::Mergulha,
+                ..DEF
+            },
+            // O esgoto: ratos rápidos (em bando), a ratazana que aguenta e
+            // morde forte, a barata que corre e dá bote curto, e a gosma de
+            // lodo que deixa o gato lento.
+            Kind::Rato => Stats {
+                hp: 1,
+                speed: 72.0,
+                reach: 34.0,
+                windup: 0.3,
+                dash: 190.0,
+                dash_time: 0.22,
+                aggro: 150.0,
+                ..DEF
+            },
+            Kind::Ratazana => Stats {
+                hp: 4,
+                damage: 2,
+                speed: 40.0,
+                reach: 40.0,
+                windup: 0.55,
+                dash: 200.0,
+                dash_time: 0.3,
+                aggro: 130.0,
+                heavy: true,
+                ..DEF
+            },
+            Kind::Barata => Stats {
+                hp: 1,
+                speed: 100.0,
+                reach: 56.0,
+                windup: 0.2,
+                dash: 280.0,
+                dash_time: 0.22,
+                aggro: 120.0,
+                ..DEF
+            },
+            Kind::GosmaEsgoto => Stats {
+                hp: 3,
+                speed: 70.0,
+                reach: 0.0,
+                aggro: 110.0,
+                mov: Mov::Pula,
+                efeito: Efeito::Lento,
                 ..DEF
             },
             Kind::Golem => Stats {

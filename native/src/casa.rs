@@ -43,6 +43,7 @@ pub struct DoorData {
     pub h: i32,
 }
 
+#[derive(Clone, Copy)]
 pub struct ObjData {
     pub name: &'static str,
     pub kind: &'static str,
@@ -3408,6 +3409,18 @@ impl House {
 
     /// Os dados de um mapa pelo nome (no exe de teste, lidos da pasta).
     fn room_data(name: &str, exact: bool) -> Option<(&'static RoomData, Option<Watch>)> {
+        if name == crate::esgoto::NOME {
+            return Some((crate::esgoto::sala(), None));
+        }
+        let (data, w) = Self::room_data_do_disco(name, exact)?;
+        // A cidade ganha as entradas do esgoto (bueiros, alçapão, poço...).
+        if data.name == CITY {
+            return Some((crate::esgoto::com_entradas(data), w));
+        }
+        Some((data, w))
+    }
+
+    fn room_data_do_disco(name: &str, exact: bool) -> Option<(&'static RoomData, Option<Watch>)> {
         #[cfg(feature = "mapas-ao-vivo")]
         if ao_vivo::folder().is_some() {
             if exact && !ao_vivo::exists(name) {
@@ -3427,6 +3440,9 @@ impl House {
 
     /// O exe tem o mapa `name`? (Sem ler o mapa.)
     pub fn map_exists(name: &str) -> bool {
+        if name == crate::esgoto::NOME {
+            return true;
+        }
         #[cfg(feature = "mapas-ao-vivo")]
         if ao_vivo::folder().is_some() {
             return ao_vivo::exists(name);
@@ -4876,7 +4892,8 @@ impl House {
 
     /// Mapa escuro (a caverna): só clareia em volta do gato e das luzes.
     pub fn dark(&self) -> bool {
-        self.room.data.name.starts_with("caverna")
+        let n = self.room.data.name;
+        n.starts_with("caverna") || n == crate::esgoto::NOME
     }
 
     /// As luzes do mapa escuro: (x, y, raio). O gato leva uma (tremendo um
@@ -7310,7 +7327,7 @@ pub fn tema_do_mapa(nome: &str) -> crate::musica::Tema {
         "praia" => Tema::Praia,
         "pantano" => Tema::Pantano,
         "deserto" => Tema::Deserto,
-        n if n.starts_with("caverna") => Tema::Masmorra,
+        n if n.starts_with("caverna") || n == "esgoto" => Tema::Masmorra,
         _ => Tema::Casa,
     }
 }
@@ -7414,7 +7431,9 @@ impl House {
         let q = c.frame();
         if q != self.som_quadro {
             let chao = match lugar {
-                n if n.starts_with("caverna") || n == "rivera" || n == "deserto" => E::PassoPedra,
+                n if n.starts_with("caverna") || n == "rivera" || n == "deserto" || n == "esgoto" => {
+                    E::PassoPedra
+                }
                 "jardim" | "floresta" | "fundos" | "praia" | "pantano" => E::PassoGrama,
                 _ => E::PassoMadeira,
             };
