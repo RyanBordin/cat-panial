@@ -170,7 +170,24 @@ pub struct Settings {
     pub controles: crate::controles::Controles,
     /// O jogador está usando o controle: a interface mostra os botões dele.
     pub controle: bool,
+    /// Se dá para virar o gato preto agora.
+    pub preto: TravaPreto,
 }
+
+/// O gato preto (BMO) só aparece depois da quest dele, e nunca perto de
+/// humanos.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TravaPreto {
+    #[default]
+    Livre,
+    /// A quest ainda não foi feita: a pelagem nem aparece.
+    Trancado,
+    /// Tem humano por perto: o menu pula o preto e avisa.
+    Humanos,
+}
+
+/// O aviso quando tenta virar o gato preto perto de gente.
+pub const AVISO_HUMANOS: &str = "Tem humanos por perto.";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -189,6 +206,8 @@ pub enum Action {
     Adventure,
     /// Descer a masmorra infinita, do nível 1.
     Masmorra,
+    /// Um aviso rápido na tela (ex.: humanos por perto).
+    Aviso(String),
 }
 
 /// A classe da pelagem `i` do menu (na ordem de COLORS).
@@ -653,7 +672,16 @@ impl Ui {
             Id::Quit if press => out.push(Action::Quit),
             Id::Back if press => self.back(&mut out),
             Id::Name if press => self.typing = true,
-            Id::Color => s.color = cycle(s.color, COLORS.len()),
+            Id::Color => {
+                let mut c = cycle(s.color, COLORS.len());
+                if COLORS[c].0 == crate::quest::COR_PRETO && s.preto != TravaPreto::Livre {
+                    if s.preto == TravaPreto::Humanos {
+                        out.push(Action::Aviso(AVISO_HUMANOS.to_string()));
+                    }
+                    c = (c as i32 + dir).rem_euclid(COLORS.len() as i32) as usize;
+                }
+                s.color = c;
+            }
             Id::Skin => s.skin = cycle(s.skin, SKINS.len()),
             Id::Size => s.size = cycle(s.size, SIZES.len()),
             Id::Energy => s.energy = cycle(s.energy as usize, 6) as u8,
