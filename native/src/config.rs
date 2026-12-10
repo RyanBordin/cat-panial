@@ -26,6 +26,9 @@ pub struct Config {
     /// Teclas e botões de cada ação (salvas como o texto de
     /// `Controles::to_text`).
     pub controles: crate::controles::Controles,
+    /// Período do dia preso pelo menu (índice em tempo::PERIODOS; 0 = hora
+    /// do PC).
+    pub periodo: usize,
 }
 
 /// Um nome que cabe no arquivo e na fonte: sem aspas nem barra, até 14
@@ -54,6 +57,7 @@ impl Default for Config {
             musica: 3,
             efeitos: 4,
             controles: Default::default(),
+            periodo: 0,
         }
     }
 }
@@ -116,6 +120,9 @@ impl Config {
                 ("controles", Val::Str(s)) => {
                     c.controles = crate::controles::Controles::from_text(&s)
                 }
+                ("periodo", Val::Str(s)) => {
+                    c.periodo = crate::tempo::periodo_do_id(&s).unwrap_or(0)
+                }
                 _ => {}
             }
         }
@@ -124,7 +131,7 @@ impl Config {
 
     pub fn to_json(&self) -> String {
         format!(
-            "{{\n  \"color\": \"{}\",\n  \"scale\": {},\n  \"climb\": {},\n  \"hideFullscreen\": {},\n  \"energy\": {},\n  \"energyAuto\": {},\n  \"lockDisplay\": {},\n  \"skin\": \"{}\",\n  \"shelves\": \"{}\",\n  \"name\": \"{}\",\n  \"houseFull\": {},\n  \"musica\": {},\n  \"efeitos\": {},\n  \"controles\": \"{}\"\n}}\n",
+            "{{\n  \"color\": \"{}\",\n  \"scale\": {},\n  \"climb\": {},\n  \"hideFullscreen\": {},\n  \"energy\": {},\n  \"energyAuto\": {},\n  \"lockDisplay\": {},\n  \"skin\": \"{}\",\n  \"shelves\": \"{}\",\n  \"name\": \"{}\",\n  \"houseFull\": {},\n  \"musica\": {},\n  \"efeitos\": {},\n  \"controles\": \"{}\",\n  \"periodo\": \"{}\"\n}}\n",
             self.color,
             self.scale,
             self.climb,
@@ -142,7 +149,8 @@ impl Config {
             self.house_full,
             self.musica,
             self.efeitos,
-            self.controles.to_text()
+            self.controles.to_text(),
+            crate::tempo::PERIODOS[self.periodo % crate::tempo::PERIODOS.len()].0
         )
     }
 }
@@ -247,6 +255,7 @@ mod tests {
                 musica: 3,
                 efeitos: 4,
                 controles: Default::default(),
+                periodo: 0,
             }
         );
     }
@@ -264,6 +273,7 @@ mod tests {
             house_full: true,
             musica: 1,
             efeitos: 0,
+            periodo: 4,
             ..Default::default()
         };
         assert_eq!(Config::parse(&c.to_json()), c);

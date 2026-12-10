@@ -20,6 +20,8 @@ fn settings() -> Settings {
         efeitos: 4,
         controles: Default::default(),
         controle: false,
+        preto: Default::default(),
+        periodo: 0,
     }
 }
 
@@ -99,6 +101,14 @@ fn pausa_bolinha_e_configuracoes() {
     }
     ui.step(&key(|i| i.enter = true), &mut s, &mut h);
     assert_eq!(ui.screen(), Some(Screen::Config));
+    // O primeiro item é o período do dia: Hora do PC → Amanhecer, e volta
+    // pela esquerda até a Noite.
+    ui.step(&key(|i| i.right = true), &mut s, &mut h);
+    assert_eq!(s.periodo, 1);
+    ui.step(&key(|i| i.left = true), &mut s, &mut h);
+    ui.step(&key(|i| i.left = true), &mut s, &mut h);
+    assert_eq!(prismo::tempo::PERIODOS[s.periodo].1, "Noite");
+    ui.step(&key(|i| i.down = true), &mut s, &mut h);
     ui.step(&key(|i| i.right = true), &mut s, &mut h);
     assert_eq!(s.energy, 1);
     ui.step(&key(|i| i.left = true), &mut s, &mut h);
@@ -300,7 +310,8 @@ fn previa() {
     shot(&mut ui, &h, &s, "2-prismo");
     ui.open(Screen::Pause);
     shot(&mut ui, &h, &s, "3-pausa");
-    for _ in 0..4 {
+    s.periodo = 4;
+    for _ in 0..5 {
         ui.step(&key(|i| i.down = true), &mut s, &mut h);
     }
     ui.step(&key(|i| i.enter = true), &mut s, &mut h);

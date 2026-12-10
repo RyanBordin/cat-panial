@@ -222,6 +222,8 @@ struct App {
     menu_shelf: Option<u64>,
     /// A casinha (se o exe tem mapas e o pacote de gatos) e a janela dela.
     house: Option<crate::casa::House>,
+    /// O progresso das quests (quest.txt).
+    quest: crate::quest::Quest,
     /// Efeitos e música do jogo.
     tocador: crate::tocador::Tocador,
     casa: Option<Wid>,
@@ -276,6 +278,18 @@ fn room_path(name: &str) -> Option<PathBuf> {
     os::data_dir().map(|d| d.join(format!("quarto-{name}.txt")))
 }
 
+/// O progresso das quests.
+fn quest_path() -> Option<PathBuf> {
+    os::data_dir().map(|d| d.join("quest.txt"))
+}
+
+fn load_quest() -> crate::quest::Quest {
+    quest_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|t| crate::quest::Quest::from_text(&t))
+        .unwrap_or_default()
+}
+
 /// A aventura salva (mapa e ponto onde o gato parou).
 fn save_path() -> Option<PathBuf> {
     os::data_dir().map(|d| d.join("aventura.txt"))
@@ -314,6 +328,7 @@ impl App {
             .or_else(|| os::old_config_path().and_then(|p| std::fs::read_to_string(p).ok()))
             .map(|t| Config::parse(&t))
             .unwrap_or_default();
+        crate::tempo::escolhe_periodo(config.periodo);
         let displays = os.displays();
         let dpi = os.dpi();
         let sprite = os.sprite(CW * 4, CH * 4);
@@ -364,6 +379,7 @@ impl App {
             shelf_drag: None,
             menu_shelf: None,
             house: None,
+            quest: load_quest(),
             tocador: crate::tocador::Tocador::new(),
             casa: None,
             home: false,
@@ -395,6 +411,11 @@ impl App {
         };
         for (x, y) in app.config.shelves.clone() {
             app.add_shelf_at(x, y);
+        }
+        // O gato preto só existe depois da quest dele.
+        if !app.quest.cor_liberada(&app.config.color) {
+            app.config.color = "laranja".into();
+            app.save();
         }
         let s = app.scale();
         let (x, y) = app
@@ -1577,6 +1598,20 @@ impl App {
             efeitos: c.efeitos,
             controles: c.controles.clone(),
             controle: self.usando_controle,
+            preto: self.trava_preto(),
+            periodo: c.periodo,
+        }
+    }
+
+    /// Se dá para virar o gato preto agora (a quest e os humanos por perto).
+    fn trava_preto(&self) -> crate::ui::TravaPreto {
+        use crate::ui::TravaPreto;
+        if !self.quest.cor_liberada(crate::quest::COR_PRETO) {
+            TravaPreto::Trancado
+        } else if self.house.as_ref().map_or(false, |h| h.humanos_perto()) {
+            TravaPreto::Humanos
+        } else {
+            TravaPreto::Livre
         }
     }
 
@@ -1710,6 +1745,11 @@ impl App {
                     self.keys_prev = [true; crate::controles::N];
                 }
                 crate::ui::Action::Quit => self.quit = true,
+                crate::ui::Action::Aviso(t) => {
+                    if let Some(h) = self.house.as_mut() {
+                        h.notice = Some((t, 2.4));
+                    }
+                }
                 crate::ui::Action::Ball => self.menu_command(ID_CASA_BALL),
                 crate::ui::Action::City => {
                     let mut control = false;
@@ -1803,6 +1843,11 @@ impl App {
         if a.house_full != b.house_full {
             self.config.house_full = b.house_full;
             self.os.casa_set_full(b.house_full);
+            self.save();
+        }
+        if a.periodo != b.periodo {
+            self.config.periodo = b.periodo;
+            crate::tempo::escolhe_periodo(b.periodo);
             self.save();
         }
         if a.controles != b.controles {
@@ -2159,6 +2204,7 @@ impl App {
         let colors: Vec<MenuItem> = COLORS
             .iter()
             .enumerate()
+            .filter(|(_, c)| self.quest.cor_liberada(c.0))
             .map(|(i, c)| radio(ID_COLOR + i as u32, c.1, c.0 == self.config.color, true))
             .collect();
         let ki = if self.table().k == 2 { 1 } else { 0 };
@@ -2326,7 +2372,20 @@ impl App {
                 self.save();
             }
             _ if (ID_COLOR..ID_COLOR + COLORS.len() as u32).contains(&id) => {
-                self.config.color = COLORS[(id - ID_COLOR) as usize].0.to_string();
+                let cor = COLORS[(id - ID_COLOR) as usize].0;
+                if cor == crate::quest::COR_PRETO && cor != self.config.color {
+                    match self.trava_preto() {
+                        crate::ui::TravaPreto::Livre => {}
+                        crate::ui::TravaPreto::Trancado => return,
+                        crate::ui::TravaPreto::Humanos => {
+                            if let Some(h) = self.house.as_mut() {
+                                h.notice = Some((crate::ui::AVISO_HUMANOS.to_string(), 2.4));
+                            }
+                            return;
+                        }
+                    }
+                }
+                self.config.color = cor.to_string();
                 self.casa_last = None;
                 self.save();
                 self.last_pose = None;
