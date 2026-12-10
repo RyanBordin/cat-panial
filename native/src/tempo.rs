@@ -2,7 +2,39 @@
 // jogo, de noite é noite. A noite vai das 18h às 6h; das 17h às 18h o céu
 // vai alaranjando e das 6h às 7h amanhece. Dormir não passa o tempo.
 //
-// Para testar outra hora: variável de ambiente PRISMO_HORA (ex.: 22 ou 17.5).
+// Para testar: em Configurações, "Período do dia" prende o jogo num período
+// (Amanhecer, Dia, Tarde ou Noite); "Hora do PC" volta ao normal. A variável
+// de ambiente PRISMO_HORA (ex.: 22 ou 17.5) ainda serve para uma hora exata.
+
+use std::sync::atomic::{AtomicU8, Ordering};
+
+/// Os períodos que dá para prender pelo menu: id no arquivo, nome no menu e
+/// a hora que vale enquanto está preso (None = hora do PC).
+pub const PERIODOS: [(&str, &str, Option<f64>); 5] = [
+    ("real", "Hora do PC", None),
+    ("amanhecer", "Amanhecer", Some(6.5)),
+    ("dia", "Dia", Some(12.0)),
+    ("tarde", "Tarde", Some(17.5)),
+    ("noite", "Noite", Some(23.0)),
+];
+
+/// O período escolhido no menu (índice em PERIODOS).
+static PERIODO: AtomicU8 = AtomicU8::new(0);
+
+/// Prende o jogo num período (índice em PERIODOS; 0 = hora do PC).
+pub fn escolhe_periodo(i: usize) {
+    PERIODO.store((i % PERIODOS.len()) as u8, Ordering::Relaxed);
+}
+
+/// O período escolhido agora (índice em PERIODOS).
+pub fn periodo() -> usize {
+    PERIODO.load(Ordering::Relaxed) as usize % PERIODOS.len()
+}
+
+/// O índice do período pelo id do arquivo ("noite"...).
+pub fn periodo_do_id(id: &str) -> Option<usize> {
+    PERIODOS.iter().position(|p| p.0 == id)
+}
 
 /// Começo e fim da noite (horas).
 pub const NOITE_COMECA: f64 = 18.0;
@@ -16,6 +48,9 @@ pub fn hora() -> f64 {
         .filter(|h| h.is_finite())
     {
         return h.rem_euclid(24.0);
+    }
+    if let Some(h) = PERIODOS[periodo()].2 {
+        return h;
     }
     hora_do_sistema()
 }
@@ -119,5 +154,16 @@ mod tests {
         assert_eq!(escuridao(12.0), 0.0);
         assert_eq!(escuridao(23.0), 1.0);
         assert!(escuridao(17.6) > 0.0 && escuridao(17.6) < 1.0);
+    }
+
+    #[test]
+    fn periodos_do_menu() {
+        let h = |id: &str| PERIODOS[periodo_do_id(id).unwrap()].2.unwrap();
+        assert_eq!(tom(h("dia")), None);
+        assert!(!e_noite(h("dia")));
+        assert!(!e_noite(h("tarde")) && tom(h("tarde")) == Some(TARDE));
+        assert!(!e_noite(h("amanhecer")) && tom(h("amanhecer")) == Some(AURORA));
+        assert!(e_noite(h("noite")) && escuridao(h("noite")) == 1.0);
+        assert_eq!(PERIODOS[0].2, None);
     }
 }

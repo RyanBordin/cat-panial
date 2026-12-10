@@ -328,6 +328,7 @@ impl App {
             .or_else(|| os::old_config_path().and_then(|p| std::fs::read_to_string(p).ok()))
             .map(|t| Config::parse(&t))
             .unwrap_or_default();
+        crate::tempo::escolhe_periodo(config.periodo);
         let displays = os.displays();
         let dpi = os.dpi();
         let sprite = os.sprite(CW * 4, CH * 4);
@@ -1598,6 +1599,7 @@ impl App {
             controles: c.controles.clone(),
             controle: self.usando_controle,
             preto: self.trava_preto(),
+            periodo: c.periodo,
         }
     }
 
@@ -1841,6 +1843,11 @@ impl App {
         if a.house_full != b.house_full {
             self.config.house_full = b.house_full;
             self.os.casa_set_full(b.house_full);
+            self.save();
+        }
+        if a.periodo != b.periodo {
+            self.config.periodo = b.periodo;
+            crate::tempo::escolhe_periodo(b.periodo);
             self.save();
         }
         if a.controles != b.controles {

@@ -172,6 +172,8 @@ pub struct Settings {
     pub controle: bool,
     /// Se dá para virar o gato preto agora.
     pub preto: TravaPreto,
+    /// Período do dia preso (índice em tempo::PERIODOS; 0 = hora do PC).
+    pub periodo: usize,
 }
 
 /// O gato preto (BMO) só aparece depois da quest dele, e nunca perto de
@@ -253,6 +255,7 @@ enum Id {
     Controls,
     Musica,
     Efeitos,
+    Periodo,
     Info,
 }
 
@@ -439,6 +442,13 @@ impl Ui {
                 item(Id::Back, "Voltar"),
             ],
             Some(Screen::Config) => vec![
+                opt(
+                    Id::Periodo,
+                    "Período do dia",
+                    crate::tempo::PERIODOS[s.periodo % crate::tempo::PERIODOS.len()]
+                        .1
+                        .into(),
+                ),
                 opt(
                     Id::Energy,
                     "Energia",
@@ -691,6 +701,7 @@ impl Ui {
             Id::HouseFull => s.house_full = !s.house_full,
             Id::Musica => s.musica = cycle(s.musica as usize, 5) as u8,
             Id::Efeitos => s.efeitos = cycle(s.efeitos as usize, 5) as u8,
+            Id::Periodo => s.periodo = cycle(s.periodo, crate::tempo::PERIODOS.len()),
             _ => {}
         }
         out
