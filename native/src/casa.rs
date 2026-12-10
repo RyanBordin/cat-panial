@@ -6523,10 +6523,23 @@ pub fn render_noite(house: &House, hora: f64, out: &mut [u32]) {
     }
 }
 
-/// Peças do mapa que escondem o gato quando ele entra nelas.
+/// Peças do mapa que escondem o gato quando ele entra nelas: os arbustos e o
+/// mato (da floresta e os de cada bioma, tools/cenario/moitas_bioma.py). As
+/// moitas baixas (moita_c, moita_brejo) e as samambaias não cobrem o gato.
 pub fn esconde(nome: &str) -> bool {
-    const MOITAS: [&str; 4] = ["arbusto", "moita", "mato", "samambaia"];
-    MOITAS.iter().any(|m| nome.starts_with(m))
+    const PREFIXOS: [&str; 2] = ["arbusto", "mato"];
+    const MOITAS: [&str; 8] = [
+        "moita_outono",
+        "moita_restinga",
+        "moita_capim_duna",
+        "moita_junco",
+        "moita_brejo_alta",
+        "moita_seca",
+        "moita_capim_seco",
+        "moita_brejo_alta_v",
+    ];
+    PREFIXOS.iter().any(|m| nome.starts_with(m))
+        || MOITAS.iter().any(|m| nome == *m || nome.strip_suffix("_v") == Some(m))
 }
 
 /// O raio que o gato enxerga em volta de si à noite.
