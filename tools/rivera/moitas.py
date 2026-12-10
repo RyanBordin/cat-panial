@@ -88,7 +88,8 @@ def main(pasta, previa=None):
     grp = re.search(r'(<objectgroup [^>]*name="coisas"[^>]*>)(.*?)(</objectgroup>)', tmx, re.S)
     ocup = np.zeros((H, W), bool)
     casas = []
-    for a in re.findall(r'<object ([^>]*?)/?>', grp.group(2)):
+    outros = ''.join(g for g in re.findall(r'<objectgroup [^>]*name="no_chao"[^>]*>(.*?)</objectgroup>', tmx, re.S))
+    for a in re.findall(r'<object ([^>]*?)/?>', grp.group(2) + outros):
         d = dict(re.findall(r'(\w+)="([^"]*)"', a))
         if 'width' not in d:
             continue
@@ -97,7 +98,7 @@ def main(pasta, previa=None):
             y -= h
         nome = d.get('name', '')
         grande = w >= 60 and h >= 60
-        y0 = y if grande else y + h * 0.55
+        y0 = y if grande or d.get('type') in ('parede', 'tapete') else y + h * 0.55
         ocup[max(0, int(y0 // T)):min(H, int((y + h - 1) // T) + 1),
              max(0, int(x // T)):min(W, int((x + w - 1) // T) + 1)] = True
         m = re.match(r'casa_([a-z]+)_\d+', nome)
@@ -184,6 +185,16 @@ def main(pasta, previa=None):
     ET.indent(tsx, ' ')
     tsx.write(tsx_p, encoding='UTF-8', xml_declaration=True)
 
+    def cabe(x, yb, w, h, b):
+        """Todo o pé da moita (a metade de baixo) cai em chão livre e permitido."""
+        x0, x1 = int(x // T), int((x + w - 1) // T)
+        y0, y1 = int((yb - h * 0.5) // T), int((yb - 1) // T)
+        if x0 < 0 or y0 < 0 or x1 >= W or y1 >= H:
+            return False
+        if not livre[y0:y1 + 1, x0:x1 + 1].all() or ocup[y0:y1 + 1, x0:x1 + 1].any():
+            return False
+        return b in TERRA_VALE or grama[y0:y1 + 1, x0:x1 + 1].all()
+
     # objetos novos
     nid = int(re.search(r'nextobjectid="(\d+)"', tmx).group(1))
     novos, marcas = [], []
@@ -196,6 +207,15 @@ def main(pasta, previa=None):
             _px, _py, w, h, _k = pos[nome]
             x = cx * T + (hsh(cx, cy, 'x', k) % 9) - 4 + k * (w - 4)
             yb = (cy + 2) * T - (hsh(cx, cy, 'y', k) % 5) + k * 3
+            if not cabe(x, yb, w, h, bairro(cx, cy)):
+                # tenta um pouco em volta; se não couber, essa fica de fora
+                for dx, dy in ((-8, 0), (8, 0), (0, -8), (-16, 0), (16, 0), (0, 8), (-8, -8), (8, -8)):
+                    if cabe(x + dx, yb + dy, w, h, bairro(cx, cy)):
+                        x, yb = x + dx, yb + dy
+                        break
+                else:
+                    continue
+            ocup[int((yb - h * 0.5) // T):int((yb - 1) // T) + 1, int(x // T):int((x + w - 1) // T) + 1] = True
             novos.append(f'  <object id="{nid}" name="{nome}" type="livre" gid="{first + tid[nome]}" '
                          f'x="{x}" y="{yb}" width="{w}" height="{h}"/>')
             marcas.append((nome, x, yb - h, w, h))
