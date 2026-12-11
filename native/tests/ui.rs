@@ -20,6 +20,7 @@ fn settings() -> Settings {
         efeitos: 4,
         controles: Default::default(),
         controle: false,
+        preto: Default::default(),
     }
 }
 

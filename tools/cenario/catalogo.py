@@ -155,6 +155,9 @@ def todas():
     # --- pântano (pantano.py) ---------------------------------------------
     import pantano
     out += pantano.todas()
+    # --- moitas de esconder por bioma (moitas_bioma.py): sempre no fim ------
+    import moitas_bioma
+    out += moitas_bioma.todas(Item, VENTO_N, SACODE_N, _push)
     return out
 
 

@@ -568,7 +568,8 @@ fn make_obj(data: &'static RoomData, p: &Placed) -> Obj {
     let flat = cat == b'T' || cat == b'W' || kind == "plano";
     // Enfeite pequeno: não ocupa o chão (pode ir em cima da mesa).
     let small = matches!(cat, b'D' | b'P') && w0.max(h0) <= 20;
-    let foot = if bed || flat || small || kind == "livre" || kind == "plano" {
+    // Moitas não ocupam o chão: o gato entra nelas para se esconder.
+    let foot = if bed || flat || small || kind == "livre" || kind == "plano" || esconde(name) {
         None
     } else {
         let f = if map_foot >= 0 {
@@ -1167,6 +1168,8 @@ pub struct Cat {
     pub crit_next: bool,
     /// Assassino: sumido na sombra (segundos), e o golpe forte ao sair.
     pub invis: f64,
+    /// Dentro de uma moita (a casa liga a cada passo): fica meio apagado.
+    pub na_moita: bool,
     pub shadow_strike: bool,
     /// Tanque: modo pãozinho (segundos), e a casca (armadura que volta).
     pub pao: f64,
@@ -1478,6 +1481,7 @@ impl Cat {
             dash_kind: Dash::Passo,
             crit_next: false,
             invis: 0.0,
+            na_moita: false,
             shadow_strike: false,
             pao: 0.0,
             casca: 0,
@@ -2941,7 +2945,13 @@ pub fn render_view_with(
             let (x0, y0) = (cat.x.round() as i32, cat.y.round() as i32);
             let frame = cat.frame();
             // Sumido na sombra: só um vulto.
-            let alpha = if cat.hidden() { 0.3 } else { 1.0 };
+            let alpha = if cat.hidden() {
+                0.3
+            } else if cat.na_moita {
+                0.55
+            } else {
+                1.0
+            };
             let put_a = |out: &mut Vec<u32>, x: i32, y: i32, c: u32| {
                 if alpha >= 1.0 {
                     put(out, x, y, c);
@@ -4513,7 +4523,8 @@ impl House {
         }
         let (cx, cy) = (self.cat.x, self.cat.y);
         // Só vão atrás do gato quando alguém está jogando.
-        let target = (self.manual && !self.cat.hidden() && !self.cat.up_high()).then_some((cx, cy));
+        let target = (self.manual && !self.cat.hidden() && !self.cat.up_high() && !self.escondido())
+            .then_some((cx, cy));
         for m in &mut self.mobs {
             m.step(&self.room, target, dt);
         }
@@ -4874,6 +4885,39 @@ impl House {
             || self.dark()
     }
 
+    /// Mapa ao ar livre (onde o dia e a noite aparecem): fora do quarto, do
+    /// corredor e do hall, e fora da caverna (que já é escura).
+    pub fn ao_ar_livre(&self) -> bool {
+        let n = self.room.data.name;
+        self.in_city() && !self.dark() && n != CORRIDOR && n != BACK_HALL
+    }
+
+    /// O gato está escondido dentro de uma moita (arbusto, mato,
+    /// samambaia...)? Escondido, ninguém o vê: monstros perdem o alvo,
+    /// o povo não repara nele e dá para virar o gato preto perto de gente.
+    pub fn escondido(&self) -> bool {
+        let (x, y) = (self.cat.x.round() as i32, self.cat.y.round() as i32);
+        !self.cat.up_high()
+            && self
+                .room
+                .objs
+                .iter()
+                .any(|o| esconde(o.name) && (o.hit(x, y - 3) || o.hit(x, y - 1)))
+    }
+
+    /// Tem humano acordado (não gato) a menos de `RAIO_HUMANOS` do Prismo?
+    /// Perto de gente o gato preto não aparece (a não ser escondido).
+    pub fn humanos_perto(&self) -> bool {
+        if self.escondido() {
+            return false;
+        }
+        let r2 = crate::quest::RAIO_HUMANOS * crate::quest::RAIO_HUMANOS;
+        self.povo.gente.iter().any(|p| {
+            let (dx, dy) = (p.x - self.cat.x, p.y - self.cat.y);
+            !p.is_gato() && dx * dx + dy * dy <= r2
+        })
+    }
+
     /// Mapa escuro (a caverna): só clareia em volta do gato e das luzes.
     pub fn dark(&self) -> bool {
         self.room.data.name.starts_with("caverna")
@@ -5108,8 +5152,9 @@ impl House {
             self.step_centelhas(d);
             self.step_masmorra(d);
             self.step_cenario(d);
-            self.povo
-                .step(&self.room, Some((self.cat.x, self.cat.y)), d);
+            self.cat.na_moita = self.escondido();
+            let visto = (!self.cat.na_moita).then_some((self.cat.x, self.cat.y));
+            self.povo.step(&self.room, visto, d);
             self.check_doors();
             self.settle_look(&inp, d);
             self.follow_cam(d, false);
@@ -6425,6 +6470,81 @@ pub fn light_at(lights: &[(f64, f64, f64)], x: f64, y: f64) -> f64 {
     best
 }
 
+/// O dia e a noite pela hora do PC (só ao ar livre). A cena é multiplicada
+/// pelo tom do céu; perto das luzes do mapa (`luz_<raio>`), das centelhas
+/// e do próprio gato o tom clareia, em degraus pontilhados como na caverna.
+pub fn render_noite(house: &House, hora: f64, out: &mut [u32]) {
+    if !house.ao_ar_livre() {
+        return;
+    }
+    let Some(tom) = crate::tempo::tom(hora) else {
+        return;
+    };
+    const BAYER: [[f64; 4]; 4] = [
+        [0.0, 8.0, 2.0, 10.0],
+        [12.0, 4.0, 14.0, 6.0],
+        [3.0, 11.0, 1.0, 9.0],
+        [15.0, 7.0, 13.0, 5.0],
+    ];
+    const STEPS: f64 = 3.0;
+    let escuro = crate::tempo::escuridao(hora);
+    let (vx, vy, w, h) = house.view();
+    let (vxf, vyf) = (vx as f64, vy as f64);
+    // De noite o gato enxerga um pouquinho em volta (olho de gato). A
+    // primeira luz de lights() é a do gato na caverna, grande demais aqui.
+    let mut lights: Vec<(f64, f64, f64)> = house.lights().into_iter().skip(1).collect();
+    lights.push((house.cat.x, house.cat.y - 6.0, NOITE_GATO));
+    lights.retain(|&(x, y, r)| {
+        x + r > vxf && x - r < vxf + w as f64 && y + r > vyf && y - r < vyf + h as f64
+    });
+    let mul = |c: u32, t: [f64; 3]| -> u32 {
+        let ch = |s: u32, k: f64| (((c >> s) & 0xff) as f64 * k).round().min(255.0) as u32;
+        (ch(16, t[0]) << 16) | (ch(8, t[1]) << 8) | ch(0, t[2])
+    };
+    for y in 0..h {
+        for x in 0..w {
+            let (mx, my) = (vx + x, vy + y);
+            let i = (y * w + x) as usize;
+            let mut t = tom;
+            if escuro > 0.0 {
+                let l = light_at(&lights, mx as f64, my as f64);
+                if l > 0.0 {
+                    let b = (BAYER[(my & 3) as usize][(mx & 3) as usize] + 0.5) / 16.0;
+                    let q = ((l * STEPS + b - 0.5).round() / STEPS).clamp(0.0, 1.0) * escuro * 0.8;
+                    t = [
+                        t[0] + (1.0 - t[0]) * q,
+                        t[1] + (1.0 - t[1]) * q,
+                        t[2] + (1.0 - t[2]) * q,
+                    ];
+                }
+            }
+            out[i] = mul(out[i], t);
+        }
+    }
+}
+
+/// Peças do mapa que escondem o gato quando ele entra nelas: os arbustos e o
+/// mato (da floresta e os de cada bioma, tools/cenario/moitas_bioma.py). As
+/// moitas baixas (moita_c, moita_brejo) e as samambaias não cobrem o gato.
+pub fn esconde(nome: &str) -> bool {
+    const PREFIXOS: [&str; 2] = ["arbusto", "mato"];
+    const MOITAS: [&str; 8] = [
+        "moita_outono",
+        "moita_restinga",
+        "moita_capim_duna",
+        "moita_junco",
+        "moita_brejo_alta",
+        "moita_seca",
+        "moita_capim_seco",
+        "moita_brejo_alta_v",
+    ];
+    PREFIXOS.iter().any(|m| nome.starts_with(m))
+        || MOITAS.iter().any(|m| nome == *m || nome.strip_suffix("_v") == Some(m))
+}
+
+/// O raio que o gato enxerga em volta de si à noite.
+pub const NOITE_GATO: f64 = 34.0;
+
 /// O escuro da caverna, em degraus pontilhados (pixel art, nada de
 /// degradê liso): bem perto da luz se vê tudo, longe quase nada.
 pub fn render_dark(house: &House, out: &mut [u32]) {
@@ -6803,6 +6923,7 @@ pub fn render_fx(house: &House, out: &mut [u32]) {
     if sx != 0 || sy != 0 {
         shift(out, w, h, sx, sy);
     }
+    render_noite(house, crate::tempo::hora(), out);
     render_dark(house, out);
     render_centelhas(house, out);
     // Ao trocar de mapa a tela vem do escuro.
